@@ -14,6 +14,10 @@ RUN uv sync --frozen --no-dev --no-editable
 RUN .venv/bin/python -c "from rapidocr import RapidOCR; RapidOCR()"
 
 FROM python:3.13.17-slim-trixie
+# Debian's security fixes published since the base image was built, and no pip at runtime: the service never
+# installs anything, and pip's bundled urllib3 and msgpack only add vulnerabilities (phase 5c's Trivy gate).
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+ && python -m pip uninstall -y pip
 RUN useradd --system --uid 10001 --no-create-home kitty
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
