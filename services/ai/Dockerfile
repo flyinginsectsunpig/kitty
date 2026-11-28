@@ -2,7 +2,7 @@
 # Built for amd64 and arm64 (the production VM is ARM); every Python wheel used here ships both.
 FROM ghcr.io/astral-sh/uv:0.12.24 AS uv
 
-FROM python:3.13.17-slim-trixie AS build
+FROM python:3.15.1-slim-trixie AS build
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
@@ -13,7 +13,7 @@ RUN uv sync --frozen --no-dev --no-editable
 # Fetch the OCR models now, so the running service never downloads anything.
 RUN .venv/bin/python -c "from rapidocr import RapidOCR; RapidOCR()"
 
-FROM python:3.13.17-slim-trixie AS runtime
+FROM python:3.15.1-slim-trixie AS runtime
 # Debian's security fixes published since the base image was built, and no pip at runtime: the service never
 # installs anything, and pip's bundled urllib3 and msgpack only add vulnerabilities (phase 5c's Trivy gate).
 # images.yml rebuilds this stage without cache (no-cache-filters: runtime), so each build gets that day's fixes.
