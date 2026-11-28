@@ -122,3 +122,14 @@ def test_codeql_covers_every_language_and_runs_on_prs_main_and_weekly():
     used = [s.get("uses", "") for s in steps(job)]
     assert any("github/codeql-action/init@" in u for u in used)
     assert any("github/codeql-action/analyze@" in u for u in used)
+
+
+# ---- Dependabot (dependabot.yml) ----
+
+def test_dependabot_covers_python_and_base_images():
+    updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
+    covered = {(u["package-ecosystem"], d) for u in updates for d in u.get("directories", [u.get("directory")])}
+    assert ("uv", "/services/ai") in covered
+    for d in ["/services/ledger", "/services/ai", "/services/pulse", "/apps/web"]:
+        assert ("docker", d) in covered, d
+    assert all(u["schedule"]["interval"] == "weekly" for u in updates)

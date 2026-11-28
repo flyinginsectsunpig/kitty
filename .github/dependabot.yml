@@ -31,6 +31,23 @@ updates:
       gomod-minor-and-patch:
         update-types: ["minor", "patch"]
 
+  # services/ai (phase 5c): its uv.lock was covered by nothing until now.
+  - package-ecosystem: uv
+    directory: /services/ai
+    schedule: { interval: weekly }
+    groups:
+      uv-minor-and-patch:
+        update-types: ["minor", "patch"]
+
+  # The Dockerfiles' base images (phase 5c): most of what Trivy finds lives there. Patch tags arrive together; a new
+  # minor (Python 3.14, say) or major (Node 26) is its own PR, because it can break the service.
+  - package-ecosystem: docker
+    directories: ["/services/ledger", "/services/ai", "/services/pulse", "/apps/web"]
+    schedule: { interval: weekly }
+    groups:
+      docker-patch:
+        update-types: ["patch"]
+
   - package-ecosystem: npm
     directory: /
     schedule: { interval: weekly }
