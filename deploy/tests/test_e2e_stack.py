@@ -69,3 +69,36 @@ def test_e2e_env_is_ignored_and_generated():
     up = UP.read_text(encoding="utf-8")
     assert "openssl rand" in up
     assert "KITTY_TAG=e2e" in up and "KITTY_IMAGE_PREFIX=local/" in up
+
+
+# ---- CI (.github/workflows/e2e.yml) ----
+
+def e2e_workflow() -> dict:
+    return yaml.safe_load((REPO / ".github" / "workflows" / "e2e.yml").read_text(encoding="utf-8"))
+
+
+def test_e2e_workflow_runs_on_relevant_prs():
+    wf = e2e_workflow()
+    on = wf[True]  # PyYAML reads the key `on` as True
+    paths = on["pull_request"]["paths"]
+    for p in ["apps/web/**", "services/ledger/**", "packages/**", "contracts/**", "deploy/compose/**",
+              "infra/keycloak/**", "e2e/**", ".github/workflows/e2e.yml"]:  # fmt: skip
+        assert p in paths, p
+    assert "workflow_dispatch" in on
+    assert wf["permissions"] == {"contents": "read"}
+
+
+def test_e2e_workflow_always_tears_down_and_keeps_evidence():
+    (job,) = e2e_workflow()["jobs"].values()
+    assert job["timeout-minutes"] <= 30
+    steps = job["steps"]
+    run = lambda s: s.get("run", "")  # noqa: E731
+    down = [s for s in steps if "e2e-down.sh" in run(s)]
+    assert down and down[-1].get("if") == "always()"
+    upload = next(s for s in steps if "actions/upload-artifact" in s.get("uses", ""))
+    assert upload.get("if") == "failure()"
+    assert "e2e/playwright-report" in upload["with"]["path"] and "e2e/test-results" in upload["with"]["path"]
+    logs = [s for s in steps if "-p kitty-e2e" in run(s) and " logs" in run(s)]
+    assert logs and logs[0].get("if") == "failure()"
+    tests = next(s for s in steps if "pnpm --filter e2e e2e" in run(s))
+    assert str(tests.get("env", {}).get("CI", "")) in ("1", "true", "True")

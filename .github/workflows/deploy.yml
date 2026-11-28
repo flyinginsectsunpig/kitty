@@ -7,11 +7,13 @@ on:
     branches: [main]
     # The last four are checked by deploy/tests/test_security_workflows.py (phase 5c).
     paths: ["deploy/**", "infra/keycloak/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
-            ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore"]
+            ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore",
+            ".github/workflows/e2e.yml"]
   pull_request:
     # The last four are checked by deploy/tests/test_security_workflows.py (phase 5c).
     paths: ["deploy/**", "infra/keycloak/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
-            ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore"]
+            ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore",
+            ".github/workflows/e2e.yml"]
 
 permissions:
   contents: read
