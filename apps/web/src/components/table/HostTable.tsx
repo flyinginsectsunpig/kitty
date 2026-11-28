@@ -181,7 +181,8 @@ export function HostTable({
           {/* A data: URL generated on the server, so next/image has nothing to optimise. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={qrDataUrl} alt="QR code to join this table" width={160} height={160} className="rounded-lg bg-white p-2" />
-          <div className="min-w-0 space-y-2">
+          {/* Full width on a phone: centred, this column would grow to the link's length and widen the whole page. */}
+          <div className="w-full min-w-0 space-y-2 sm:w-auto sm:flex-1">
             <h2 className="font-semibold">2. Everyone scans and taps what they had</h2>
             <p className="text-sm text-stone-600 dark:text-stone-400">No account needed. Friends in the group are recognised when signed in.</p>
             <div className="flex items-center gap-2">
