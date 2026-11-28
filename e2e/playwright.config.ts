@@ -24,7 +24,11 @@ export default defineConfig({
   retries: ci ? 1 : 0,
   failOnFlakyTests: ci,
   reporter: ci ? [["list"], ["html", { open: "never" }]] : "list",
+  // Two people, two sign-ins and a whole journey per test; a stuck click or page names its step within 10–15 s.
+  timeout: 60_000,
   use: {
+    actionTimeout: 10_000,
+    navigationTimeout: 15_000,
     baseURL: process.env.E2E_BASE_URL ?? "http://kitty.localhost",
     trace: "on-first-retry",
     screenshot: "only-on-failure",
