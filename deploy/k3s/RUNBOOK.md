@@ -41,12 +41,31 @@ scp -i ~/.ssh/kitty_oracle ubuntu@<server>:.kube/config ~/.kube/kitty && export 
 ## How a change reaches the server
 
 1. A PR merges to `main`. `images.yml` tests and publishes the four images as `sha-<commit>`.
-2. Its `deploy-tag` job runs `deploy/k3s/set-image-tag.sh sha-<commit>` and commits that to `main` (`[skip ci]`).
-3. Argo CD notices within about 3 minutes and rolls it out. Chart or values changes merged to `main` roll out the
+2. Its `scan` job runs Trivy on each image (see "Security scanning" below). Only if all four pass do they become
+   `:latest` and does the deploy continue.
+3. Its `deploy-tag` job runs `deploy/k3s/set-image-tag.sh sha-<commit>` and commits that to `main` (`[skip ci]`).
+4. Argo CD notices within about 3 minutes and rolls it out. Chart or values changes merged to `main` roll out the
    same way.
 
 **Rolling back:** revert the tag commit (or set the older tag with `set-image-tag.sh` in a PR). Argo CD rolls back.
 Check after any change with `deploy/compose/smoke.sh kitty-split.duckdns.org` (16 checks).
+
+## Security scanning
+
+- **Trivy** (`images.yml`, job `scan`) checks each new image, as the arm64 build the server runs:
+  - **What blocks a deploy:** a CRITICAL or HIGH vulnerability that already has a fix. One that has no fix yet never
+    blocks. When a scan fails, nothing is deployed and the server keeps the previous images. The failed job's log
+    shows a table of what it found.
+  - **Fixing one:** usually a newer base image or package. The fix is a normal PR; once it merges, the next `images`
+    run scans and deploys it.
+  - **Accepting one for now:** add its ID to `.trivyignore` in a PR, directly under a comment
+    `# <reason>; review by YYYY-MM-DD`. `deploy/tests` rejects an entry without one.
+- **CodeQL** (`codeql.yml`) analyses the code of every service on PRs, on `main` and every Monday. It reports and
+  doesn't block.
+- **Dependabot** opens weekly update PRs for every ecosystem, including Python and the Dockerfiles' base images. It
+  also opens security-fix PRs as soon as an advisory affects a dependency.
+- **Where to look:** the repo's Security tab. Code scanning has Trivy's results, one category per image
+  (`trivy-kitty-*`), next to CodeQL's. Dependabot has its alerts. Secret scanning, with push protection, is on too.
 
 ## Settings and secrets
 
