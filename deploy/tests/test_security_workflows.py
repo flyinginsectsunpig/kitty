@@ -133,3 +133,32 @@ def test_dependabot_covers_python_and_base_images():
     for d in ["/services/ledger", "/services/ai", "/services/pulse", "/apps/web"]:
         assert ("docker", d) in covered, d
     assert all(u["schedule"]["interval"] == "weekly" for u in updates)
+
+
+# ---- review fix pass ----
+
+def test_accepted_findings_stay_visible_in_the_security_tab():
+    # .trivyignore only stops a finding from blocking; the SARIF run must still report it.
+    scan = workflow("images.yml")["jobs"]["scan"]
+    sarif_run = next(s["run"] for s in steps(scan) if "--format sarif" in s.get("run", ""))
+    assert "--ignorefile /dev/null" in sarif_run
+    assert "--ignorefile" not in steps(scan)[gate_index(scan)]["run"]  # the gate honours .trivyignore
+
+
+def test_ai_runtime_security_updates_are_never_served_from_cache():
+    # The ai runtime stage runs apt-get upgrade: a cached layer would freeze it at the first build's packages.
+    build = workflow("images.yml")["jobs"]["build"]
+    ai = next(m for m in build["strategy"]["matrix"]["include"] if m["name"] == "kitty-ai")
+    assert ai["no-cache-filters"] == "runtime"
+    push = next(s for s in steps(build) if "docker/build-push-action" in s.get("uses", ""))
+    assert "matrix.no-cache-filters" in push["with"]["no-cache-filters"]
+    dockerfile = (REPO / "services" / "ai" / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^FROM python:\S+ AS runtime$", dockerfile, re.M)
+    assert "DEBIAN_FRONTEND=noninteractive" in dockerfile
+
+
+def test_dependabot_never_proposes_a_base_image_major():
+    # No PR builds an image, so a major (.NET 11 runtime for a net10.0 app) would merge green and break production.
+    updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
+    docker = next(u for u in updates if u["package-ecosystem"] == "docker")
+    assert {"dependency-name": "*", "update-types": ["version-update:semver-major"]} in docker.get("ignore", [])

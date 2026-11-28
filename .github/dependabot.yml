@@ -40,13 +40,17 @@ updates:
         update-types: ["minor", "patch"]
 
   # The Dockerfiles' base images (phase 5c): most of what Trivy finds lives there. Patch tags arrive together; a new
-  # minor (Python 3.14, say) or major (Node 26) is its own PR, because it can break the service.
+  # minor (Python 3.14, say) is its own PR. Majors never come from here: no PR builds an image, so a .NET 11 runtime
+  # for a net10.0 ledger (or Node 26) would merge green and fail in production. They move by hand, with the code.
   - package-ecosystem: docker
     directories: ["/services/ledger", "/services/ai", "/services/pulse", "/apps/web"]
     schedule: { interval: weekly }
     groups:
       docker-patch:
         update-types: ["patch"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: npm
     directory: /

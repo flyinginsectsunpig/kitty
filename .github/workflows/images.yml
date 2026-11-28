@@ -37,6 +37,8 @@ jobs:
             dockerfile: apps/web/Dockerfile
           - name: kitty-ai
             dockerfile: services/ai/Dockerfile
+            # Its runtime stage runs apt-get upgrade: never reuse that layer, or Debian's fixes stop arriving.
+            no-cache-filters: runtime
           - name: kitty-pulse
             dockerfile: services/pulse/Dockerfile
     steps:
@@ -62,6 +64,7 @@ jobs:
           push: true
           tags: ${{ steps.tags.outputs.image }}:${{ steps.tags.outputs.sha }}
           cache-from: type=gha,scope=${{ matrix.name }}
+          no-cache-filters: ${{ matrix.no-cache-filters }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
 
   scan:
@@ -96,7 +99,7 @@ jobs:
           curl -fsSL "$base/trivy_${v}_checksums.txt" | grep " trivy_${v}_Linux-64bit.tar.gz$" | sha256sum -c -
           tar xzf "trivy_${v}_Linux-64bit.tar.gz" -C bin trivy
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Scan (every finding, for the Security tab)
+      - name: Scan (every finding, for the Security tab, including those .trivyignore accepts)
         # The vulnerability database comes from Google's mirror first: ghcr.io rate-limits it, and a rate limit must
         # never block a deploy.
         run: |
@@ -104,7 +107,7 @@ jobs:
           trivy image --scanners vuln --platform linux/arm64 \
             --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
             --java-db-repository mirror.gcr.io/aquasec/trivy-java-db,ghcr.io/aquasecurity/trivy-java-db \
-            --format sarif --output trivy.sarif --exit-code 0 \
+            --format sarif --output trivy.sarif --exit-code 0 --ignorefile /dev/null \
             "ghcr.io/${owner}/${{ matrix.name }}:sha-${GITHUB_SHA::7}"
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
