@@ -8,7 +8,7 @@ variable "grafana_url" {
 variable "grafana_token" {
   type        = string
   sensitive   = true
-  description = "A service-account token with Editor on the stack (Administration > Service accounts)."
+  description = "A service-account token with Admin on the stack (Administration > Service accounts; Editor can't read folders through the API in Grafana 13)."
 }
 
 variable "alert_email" {

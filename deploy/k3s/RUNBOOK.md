@@ -162,7 +162,7 @@ budget; add a metric's name there before building a panel on it.
 3. On the server: `deploy/k3s/seal-env.sh ~/kitty/deploy/compose/.env --grafana > grafana-cloud.yaml`, then commit
    `grafana-cloud.yaml` into `deploy/secrets/production/`. Until it's there, the collector pod waits and the services'
    exports are simply dropped.
-4. In the stack, under Administration, create a service account with the Editor role, and a token for it.
+4. In the stack, under Administration, create a service account with the Admin role (Editor gets 403 on folders), and a token for it.
 5. Dashboard and alerts, from your PC:
    ```bash
    cd deploy/terraform/grafana
