@@ -9,6 +9,7 @@ TestResults/
 .idea/
 .env
 *.env.local
+deploy/compose/e2e.env
 .env.local
 .superpowers/
 *.tsbuildinfo

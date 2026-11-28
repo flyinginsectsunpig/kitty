@@ -269,3 +269,17 @@ To test a backup without touching the live data, restore it into a throwaway con
 (`docker run -d --network none -e POSTGRES_PASSWORD=x -v "$d":/backup:ro pgvector/pgvector:pg17`) and
 compare each table's row count with the live database. The first backup was checked this way on
 2026-11-27: every table matched.
+
+## E2E stack (phase 5d)
+
+The Playwright tests run against this same Compose file, over plain HTTP at `http://kitty.localhost`, as a separate
+Compose project (`kitty-e2e`) that never touches this stack's containers or volumes:
+
+```bash
+deploy/compose/e2e-up.sh     # builds local/kitty-{ledger,web,pulse}:e2e, starts the stack, waits until it's ready
+pnpm --filter e2e e2e        # the journeys (e2e/README.md)
+deploy/compose/e2e-down.sh   # stops it and deletes its data
+```
+
+`pnpm e2e` at the repository root does all three. Secrets are random, in `deploy/compose/e2e.env` (git-ignored).
+It needs ports 80, 443 and 127.0.0.1:8180 free. ai isn't started: the journeys don't use it.
