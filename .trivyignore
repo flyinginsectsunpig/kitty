@@ -1,0 +1,4 @@
+# Vulnerabilities Kitty accepts for now, so they don't block a deploy (.github/workflows/images.yml, job scan).
+# Only for a CRITICAL or HIGH finding that has a fix you've decided not to take yet; unfixed ones never block.
+# Each entry: the ID on its own line, directly under '# <reason>; review by YYYY-MM-DD'. Added in a PR.
+# deploy/tests/test_security_workflows.py checks the format. See deploy/k3s/RUNBOOK.md, "Security scanning".

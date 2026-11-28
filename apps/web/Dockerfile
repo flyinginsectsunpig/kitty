@@ -15,6 +15,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter web build
 
 FROM node:24-alpine
+# npm ships with the base image but never runs here (the server starts with node): removing it removes its bundled
+# dependencies' vulnerabilities too (phase 5c's Trivy gate).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 PORT=3000 HOSTNAME=0.0.0.0
 # Standalone output keeps the monorepo layout: the server lives at apps/web/server.js.

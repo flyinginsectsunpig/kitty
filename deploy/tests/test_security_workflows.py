@@ -1,0 +1,164 @@
+"""Phase 5c: the shape of the security scanning in CI (Trivy gate in images.yml, CodeQL, Dependabot), pinned so a
+later edit can't quietly weaken it. Design: docs/superpowers/specs/2026-11-28-kitty-phase5c-security-scanning-design.md"""
+
+import re
+
+import yaml
+
+from helpers import REPO
+
+WORKFLOWS = REPO / ".github" / "workflows"
+IMAGES = ["kitty-ledger", "kitty-web", "kitty-ai", "kitty-pulse"]
+IGNORE_REASON = re.compile(r"^# .+; review by \d{4}-\d{2}-\d{2}$")
+
+
+def workflow(name: str) -> dict:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def steps(job: dict) -> list[dict]:
+    return job.get("steps", [])
+
+
+def runs(job: dict) -> str:
+    return "\n".join(s.get("run", "") for s in steps(job))
+
+
+def matrix_names(job: dict) -> list[str]:
+    return [m["name"] for m in job["strategy"]["matrix"]["include"]]
+
+
+def needs(job: dict) -> list[str]:
+    n = job.get("needs", [])
+    return [n] if isinstance(n, str) else n
+
+
+def gate_index(job: dict) -> int:
+    return next(i for i, s in enumerate(steps(job)) if "--exit-code 1" in s.get("run", ""))
+
+
+# ---- Trivy gate (images.yml) ----
+
+def test_build_pushes_only_the_sha_tag():
+    build = workflow("images.yml")["jobs"]["build"]
+    push = next(s for s in steps(build) if "docker/build-push-action" in s.get("uses", ""))
+    tags = push["with"]["tags"]
+    assert "outputs.sha" in tags
+    assert ":latest" not in tags  # latest only after a clean scan
+
+
+def test_scan_gates_fixable_critical_and_high():
+    jobs = workflow("images.yml")["jobs"]
+    scan = jobs["scan"]
+    assert needs(scan) == ["build"]
+    assert scan["strategy"]["fail-fast"] is False  # one image's findings never hide the others'
+    assert matrix_names(scan) == matrix_names(jobs["build"]) == IMAGES
+    gate = steps(scan)[gate_index(scan)]["run"]
+    for flag in ("--severity CRITICAL,HIGH", "--ignore-unfixed", "--exit-code 1", "--scanners vuln",
+                 "--platform linux/arm64", ":sha-", "mirror.gcr.io/aquasec/trivy-db"):  # fmt: skip
+        assert flag in gate, flag
+
+
+def test_findings_upload_before_the_gate():
+    scan = workflow("images.yml")["jobs"]["scan"]
+    upload = next(i for i, s in enumerate(steps(scan)) if "github/codeql-action/upload-sarif" in s.get("uses", ""))
+    assert upload < gate_index(scan)
+    category = steps(scan)[upload]["with"]["category"]
+    assert "trivy-" in category and "matrix.name" in category
+    assert scan["permissions"]["security-events"] == "write"
+
+
+def test_trivy_is_pinned_and_verified():
+    images = workflow("images.yml")
+    assert re.fullmatch(r"v?\d+\.\d+\.\d+", str(images["env"]["TRIVY_VERSION"]))
+    assert "sha256sum -c" in runs(images["jobs"]["scan"])
+
+
+def test_only_scanned_images_are_deployed():
+    jobs = workflow("images.yml")["jobs"]
+    assert "scan" in needs(jobs["latest"])
+    assert "latest" in needs(jobs["deploy-tag"])
+    assert "docker buildx imagetools create" in runs(jobs["latest"])
+
+
+def test_every_action_is_pinned_by_sha():
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for uses in re.findall(r"^\s*-?\s*uses:\s*(\S+)", path.read_text(encoding="utf-8"), re.M):
+            if not uses.startswith("./"):
+                assert re.search(r"@[0-9a-f]{40}$", uses), f"{path.name}: {uses}"
+
+
+def ignore_problems(text: str) -> list[str]:
+    """Entries in a .trivyignore that aren't an ID directly under '# <reason>; review by YYYY-MM-DD'."""
+    lines = text.splitlines()
+    bad = []
+    for i, line in enumerate(lines):
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        if not re.match(r"^(CVE|GHSA)-", entry) or i == 0 or not IGNORE_REASON.match(lines[i - 1].strip()):
+            bad.append(entry)
+    return bad
+
+
+def test_trivyignore_entries_have_a_reason_and_review_date():
+    assert ignore_problems("CVE-2026-0001\n") == ["CVE-2026-0001"]  # the check itself works
+    assert ignore_problems("# no fix upstream; review by 2027-01-31\nCVE-2026-0001\n") == []
+    assert ignore_problems((REPO / ".trivyignore").read_text(encoding="utf-8")) == []
+
+
+# ---- CodeQL (codeql.yml) ----
+
+def test_codeql_covers_every_language_and_runs_on_prs_main_and_weekly():
+    codeql = workflow("codeql.yml")
+    on = codeql[True]  # PyYAML reads the key `on` as True
+    assert on["pull_request"]["branches"] == ["main"]
+    assert on["push"]["branches"] == ["main"]
+    assert on["schedule"]
+    (job,) = codeql["jobs"].values()
+    languages = {m["language"] for m in job["strategy"]["matrix"]["include"]}
+    assert languages == {"csharp", "python", "go", "javascript-typescript", "actions"}
+    assert job["permissions"]["security-events"] == "write"
+    used = [s.get("uses", "") for s in steps(job)]
+    assert any("github/codeql-action/init@" in u for u in used)
+    assert any("github/codeql-action/analyze@" in u for u in used)
+
+
+# ---- Dependabot (dependabot.yml) ----
+
+def test_dependabot_covers_python_and_base_images():
+    updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
+    covered = {(u["package-ecosystem"], d) for u in updates for d in u.get("directories", [u.get("directory")])}
+    assert ("uv", "/services/ai") in covered
+    for d in ["/services/ledger", "/services/ai", "/services/pulse", "/apps/web"]:
+        assert ("docker", d) in covered, d
+    assert all(u["schedule"]["interval"] == "weekly" for u in updates)
+
+
+# ---- review fix pass ----
+
+def test_accepted_findings_stay_visible_in_the_security_tab():
+    # .trivyignore only stops a finding from blocking; the SARIF run must still report it.
+    scan = workflow("images.yml")["jobs"]["scan"]
+    sarif_run = next(s["run"] for s in steps(scan) if "--format sarif" in s.get("run", ""))
+    assert "--ignorefile /dev/null" in sarif_run
+    assert "--ignorefile" not in steps(scan)[gate_index(scan)]["run"]  # the gate honours .trivyignore
+
+
+def test_ai_runtime_security_updates_are_never_served_from_cache():
+    # The ai runtime stage runs apt-get upgrade: a cached layer would freeze it at the first build's packages.
+    build = workflow("images.yml")["jobs"]["build"]
+    ai = next(m for m in build["strategy"]["matrix"]["include"] if m["name"] == "kitty-ai")
+    assert ai["no-cache-filters"] == "runtime"
+    push = next(s for s in steps(build) if "docker/build-push-action" in s.get("uses", ""))
+    assert "matrix.no-cache-filters" in push["with"]["no-cache-filters"]
+    dockerfile = (REPO / "services" / "ai" / "Dockerfile").read_text(encoding="utf-8")
+    assert re.search(r"^FROM python:\S+ AS runtime$", dockerfile, re.M)
+    assert "DEBIAN_FRONTEND=noninteractive" in dockerfile
+
+
+def test_dependabot_never_proposes_a_base_image_major():
+    # No PR builds an image, so a major (.NET 11 runtime for a net10.0 app) would merge green and break production.
+    updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
+    docker = next(u for u in updates if u["package-ecosystem"] == "docker")
+    assert {"dependency-name": "*", "update-types": ["version-update:semver-major"]} in docker.get("ignore", [])

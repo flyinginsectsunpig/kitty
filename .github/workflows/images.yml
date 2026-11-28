@@ -6,7 +6,9 @@ on:
 
 permissions:
   contents: read
-  packages: write
+
+env:
+  TRIVY_VERSION: v0.76.2
 
 jobs:
   ledger-tests:
@@ -19,9 +21,13 @@ jobs:
     uses: ./.github/workflows/pulse.yml
 
   build:
-    # Only images whose tests passed are published (the runbook deploys :latest).
+    # Only images whose tests passed are published, and only as sha-<commit>: :latest and the deploy also need a clean
+    # scan (job scan below).
     needs: [ledger-tests, web-tests, ai-tests, pulse-tests]
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       matrix:
         include:
@@ -31,6 +37,8 @@ jobs:
             dockerfile: apps/web/Dockerfile
           - name: kitty-ai
             dockerfile: services/ai/Dockerfile
+            # Its runtime stage runs apt-get upgrade: never reuse that layer, or Debian's fixes stop arriving.
+            no-cache-filters: runtime
           - name: kitty-pulse
             dockerfile: services/pulse/Dockerfile
     steps:
@@ -54,17 +62,96 @@ jobs:
           # Oracle Always Free A1 is ARM; developer machines and CI are usually x86.
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: |
-            ${{ steps.tags.outputs.image }}:${{ steps.tags.outputs.sha }}
-            ${{ steps.tags.outputs.image }}:latest
+          tags: ${{ steps.tags.outputs.image }}:${{ steps.tags.outputs.sha }}
           cache-from: type=gha,scope=${{ matrix.name }}
+          no-cache-filters: ${{ matrix.no-cache-filters }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+
+  scan:
+    # Trivy checks exactly what the server will run: the arm64 image of this sha- tag. Every finding goes to the
+    # Security tab; a CRITICAL or HIGH one that already has a fix fails the job, and then nothing becomes :latest or is
+    # deployed. Accepting one: .trivyignore (deploy/k3s/RUNBOOK.md, "Security scanning").
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+      security-events: write
+    strategy:
+      fail-fast: false # one image's findings never hide the others'
+      matrix:
+        include:
+          - name: kitty-ledger
+          - name: kitty-web
+          - name: kitty-ai
+          - name: kitty-pulse
+    env:
+      TRIVY_USERNAME: ${{ github.actor }}
+      TRIVY_PASSWORD: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Trivy (checksum verified)
+        run: |
+          v="${TRIVY_VERSION#v}"
+          base="https://github.com/aquasecurity/trivy/releases/download/v${v}"
+          mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/trivy_${v}_Linux-64bit.tar.gz"
+          curl -fsSL "$base/trivy_${v}_checksums.txt" | grep " trivy_${v}_Linux-64bit.tar.gz$" | sha256sum -c -
+          tar xzf "trivy_${v}_Linux-64bit.tar.gz" -C bin trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Scan (every finding, for the Security tab, including those .trivyignore accepts)
+        # The vulnerability database comes from Google's mirror first: ghcr.io rate-limits it, and a rate limit must
+        # never block a deploy.
+        run: |
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          trivy image --scanners vuln --platform linux/arm64 \
+            --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
+            --java-db-repository mirror.gcr.io/aquasec/trivy-java-db,ghcr.io/aquasecurity/trivy-java-db \
+            --format sarif --output trivy.sarif --exit-code 0 --ignorefile /dev/null \
+            "ghcr.io/${owner}/${{ matrix.name }}:sha-${GITHUB_SHA::7}"
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: trivy.sarif
+          category: trivy-${{ matrix.name }}
+      - name: Gate (fixable CRITICAL and HIGH)
+        run: |
+          owner="$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          trivy image --scanners vuln --platform linux/arm64 \
+            --db-repository mirror.gcr.io/aquasec/trivy-db,ghcr.io/aquasecurity/trivy-db \
+            --java-db-repository mirror.gcr.io/aquasec/trivy-java-db,ghcr.io/aquasecurity/trivy-java-db \
+            --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
+            "ghcr.io/${owner}/${{ matrix.name }}:sha-${GITHUB_SHA::7}"
+
+  latest:
+    # Only scanned images become :latest (what a fresh install pulls). Same manifest, no rebuild.
+    needs: scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - name: kitty-ledger
+          - name: kitty-web
+          - name: kitty-ai
+          - name: kitty-pulse
+    steps:
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: |
+          image="ghcr.io/$(echo '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')/${{ matrix.name }}"
+          docker buildx imagetools create -t "${image}:latest" "${image}:sha-${GITHUB_SHA::7}"
 
   deploy-tag:
     # Points the server at the images just published: writes their sha- tag into deploy/values/production and commits
     # it to main; Argo CD rolls it out (deploy/k3s/RUNBOOK.md). Pushes made with GITHUB_TOKEN start no workflows, and
-    # [skip ci] says so too: no loop.
-    needs: build
+    # [skip ci] says so too: no loop. Only after every image passed its scan and became :latest.
+    needs: [latest]
     runs-on: ubuntu-latest
     permissions:
       contents: write

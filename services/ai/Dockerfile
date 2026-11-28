@@ -13,7 +13,12 @@ RUN uv sync --frozen --no-dev --no-editable
 # Fetch the OCR models now, so the running service never downloads anything.
 RUN .venv/bin/python -c "from rapidocr import RapidOCR; RapidOCR()"
 
-FROM python:3.13.17-slim-trixie
+FROM python:3.13.17-slim-trixie AS runtime
+# Debian's security fixes published since the base image was built, and no pip at runtime: the service never
+# installs anything, and pip's bundled urllib3 and msgpack only add vulnerabilities (phase 5c's Trivy gate).
+# images.yml rebuilds this stage without cache (no-cache-filters: runtime), so each build gets that day's fixes.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+ && python -m pip uninstall -y pip
 RUN useradd --system --uid 10001 --no-create-home kitty
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
