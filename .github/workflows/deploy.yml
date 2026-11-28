@@ -5,9 +5,13 @@ name: deploy
 on:
   push:
     branches: [main]
-    paths: ["deploy/**", "infra/keycloak/**", ".github/workflows/deploy.yml"]
+    # The last four are checked by deploy/tests/test_security_workflows.py (phase 5c).
+    paths: ["deploy/**", "infra/keycloak/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
+            ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore"]
   pull_request:
-    paths: ["deploy/**", "infra/keycloak/**", ".github/workflows/deploy.yml"]
+    # The last four are checked by deploy/tests/test_security_workflows.py (phase 5c).
+    paths: ["deploy/**", "infra/keycloak/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
+            ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore"]
 
 permissions:
   contents: read

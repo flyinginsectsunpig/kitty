@@ -1,0 +1,107 @@
+"""Phase 5c: the shape of the security scanning in CI (Trivy gate in images.yml, CodeQL, Dependabot), pinned so a
+later edit can't quietly weaken it. Design: docs/superpowers/specs/2026-11-28-kitty-phase5c-security-scanning-design.md"""
+
+import re
+
+import yaml
+
+from helpers import REPO
+
+WORKFLOWS = REPO / ".github" / "workflows"
+IMAGES = ["kitty-ledger", "kitty-web", "kitty-ai", "kitty-pulse"]
+IGNORE_REASON = re.compile(r"^# .+; review by \d{4}-\d{2}-\d{2}$")
+
+
+def workflow(name: str) -> dict:
+    return yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))
+
+
+def steps(job: dict) -> list[dict]:
+    return job.get("steps", [])
+
+
+def runs(job: dict) -> str:
+    return "\n".join(s.get("run", "") for s in steps(job))
+
+
+def matrix_names(job: dict) -> list[str]:
+    return [m["name"] for m in job["strategy"]["matrix"]["include"]]
+
+
+def needs(job: dict) -> list[str]:
+    n = job.get("needs", [])
+    return [n] if isinstance(n, str) else n
+
+
+def gate_index(job: dict) -> int:
+    return next(i for i, s in enumerate(steps(job)) if "--exit-code 1" in s.get("run", ""))
+
+
+# ---- Trivy gate (images.yml) ----
+
+def test_build_pushes_only_the_sha_tag():
+    build = workflow("images.yml")["jobs"]["build"]
+    push = next(s for s in steps(build) if "docker/build-push-action" in s.get("uses", ""))
+    tags = push["with"]["tags"]
+    assert "outputs.sha" in tags
+    assert ":latest" not in tags  # latest only after a clean scan
+
+
+def test_scan_gates_fixable_critical_and_high():
+    jobs = workflow("images.yml")["jobs"]
+    scan = jobs["scan"]
+    assert needs(scan) == ["build"]
+    assert scan["strategy"]["fail-fast"] is False  # one image's findings never hide the others'
+    assert matrix_names(scan) == matrix_names(jobs["build"]) == IMAGES
+    gate = steps(scan)[gate_index(scan)]["run"]
+    for flag in ("--severity CRITICAL,HIGH", "--ignore-unfixed", "--exit-code 1", "--scanners vuln",
+                 "--platform linux/arm64", ":sha-", "mirror.gcr.io/aquasec/trivy-db"):  # fmt: skip
+        assert flag in gate, flag
+
+
+def test_findings_upload_before_the_gate():
+    scan = workflow("images.yml")["jobs"]["scan"]
+    upload = next(i for i, s in enumerate(steps(scan)) if "github/codeql-action/upload-sarif" in s.get("uses", ""))
+    assert upload < gate_index(scan)
+    category = steps(scan)[upload]["with"]["category"]
+    assert "trivy-" in category and "matrix.name" in category
+    assert scan["permissions"]["security-events"] == "write"
+
+
+def test_trivy_is_pinned_and_verified():
+    images = workflow("images.yml")
+    assert re.fullmatch(r"v?\d+\.\d+\.\d+", str(images["env"]["TRIVY_VERSION"]))
+    assert "sha256sum -c" in runs(images["jobs"]["scan"])
+
+
+def test_only_scanned_images_are_deployed():
+    jobs = workflow("images.yml")["jobs"]
+    assert "scan" in needs(jobs["latest"])
+    assert "latest" in needs(jobs["deploy-tag"])
+    assert "docker buildx imagetools create" in runs(jobs["latest"])
+
+
+def test_every_action_is_pinned_by_sha():
+    for path in sorted(WORKFLOWS.glob("*.yml")):
+        for uses in re.findall(r"^\s*-?\s*uses:\s*(\S+)", path.read_text(encoding="utf-8"), re.M):
+            if not uses.startswith("./"):
+                assert re.search(r"@[0-9a-f]{40}$", uses), f"{path.name}: {uses}"
+
+
+def ignore_problems(text: str) -> list[str]:
+    """Entries in a .trivyignore that aren't an ID directly under '# <reason>; review by YYYY-MM-DD'."""
+    lines = text.splitlines()
+    bad = []
+    for i, line in enumerate(lines):
+        entry = line.strip()
+        if not entry or entry.startswith("#"):
+            continue
+        if not re.match(r"^(CVE|GHSA)-", entry) or i == 0 or not IGNORE_REASON.match(lines[i - 1].strip()):
+            bad.append(entry)
+    return bad
+
+
+def test_trivyignore_entries_have_a_reason_and_review_date():
+    assert ignore_problems("CVE-2026-0001\n") == ["CVE-2026-0001"]  # the check itself works
+    assert ignore_problems("# no fix upstream; review by 2027-01-31\nCVE-2026-0001\n") == []
+    assert ignore_problems((REPO / ".trivyignore").read_text(encoding="utf-8")) == []
