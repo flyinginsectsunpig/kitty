@@ -105,3 +105,20 @@ def test_trivyignore_entries_have_a_reason_and_review_date():
     assert ignore_problems("CVE-2026-0001\n") == ["CVE-2026-0001"]  # the check itself works
     assert ignore_problems("# no fix upstream; review by 2027-01-31\nCVE-2026-0001\n") == []
     assert ignore_problems((REPO / ".trivyignore").read_text(encoding="utf-8")) == []
+
+
+# ---- CodeQL (codeql.yml) ----
+
+def test_codeql_covers_every_language_and_runs_on_prs_main_and_weekly():
+    codeql = workflow("codeql.yml")
+    on = codeql[True]  # PyYAML reads the key `on` as True
+    assert on["pull_request"]["branches"] == ["main"]
+    assert on["push"]["branches"] == ["main"]
+    assert on["schedule"]
+    (job,) = codeql["jobs"].values()
+    languages = {m["language"] for m in job["strategy"]["matrix"]["include"]}
+    assert languages == {"csharp", "python", "go", "javascript-typescript", "actions"}
+    assert job["permissions"]["security-events"] == "write"
+    used = [s.get("uses", "") for s in steps(job)]
+    assert any("github/codeql-action/init@" in u for u in used)
+    assert any("github/codeql-action/analyze@" in u for u in used)

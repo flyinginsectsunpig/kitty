@@ -1,0 +1,50 @@
+name: codeql
+
+# CodeQL reads the code of every service (and these workflows) for security problems: results land in the repo's
+# Security tab and annotate pull requests. It reports; it doesn't block merges (phase 5c design,
+# docs/superpowers/specs/2026-11-28-kitty-phase5c-security-scanning-design.md).
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 3 * * 1" # Mondays: new CodeQL queries find old code too
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - language: csharp # services/ledger, aspire
+            build-mode: none
+          - language: python # services/ai
+            build-mode: none
+          - language: go # services/pulse: CodeQL needs a build for Go
+            build-mode: autobuild
+          - language: javascript-typescript # apps/web, apps/mobile, packages
+            build-mode: none
+          - language: actions # .github/workflows
+            build-mode: none
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: matrix.language == 'go'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: services/pulse/go.mod
+          cache: false
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.build-mode }}
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          category: /language:${{ matrix.language }}
