@@ -61,6 +61,9 @@ jobs:
 
       - name: Start the stack
         run: E2E_SKIP_BUILD=1 deploy/compose/e2e-up.sh
+      # k6 is a static Go binary: it asks DNS for kitty.localhost rather than treating *.localhost as loopback.
+      - name: Resolve kitty.localhost for k6
+        run: echo "127.0.0.1 kitty.localhost" | sudo tee -a /etc/hosts
       - name: Load test
         run: |
           set -o pipefail

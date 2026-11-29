@@ -32,10 +32,9 @@ export const createInvite = (token, groupId) =>
 export const acceptInvite = (token, inviteToken) =>
   post(token, `/invites/${inviteToken}/accept`, null, "POST /invites/{token}/accept", "setup");
 
-/** An expense paid by `payerId`, split equally between `memberIds`. */
-export function addEqualExpense(token, groupId, payerId, memberIds, amountMinor) {
-  return post(token, `/groups/${groupId}/expenses`, {
-    id: uuid(),
+function expenseBody(id, payerId, memberIds, amountMinor) {
+  return {
+    id,
     description: "Load test",
     category: "food",
     currency: "ZAR",
@@ -44,8 +43,34 @@ export function addEqualExpense(token, groupId, payerId, memberIds, amountMinor)
     payers: [{ memberId: payerId, amountMinor }],
     split: { method: "equal", participants: memberIds.map((memberId) => ({ memberId, value: null })) },
     version: null,
-  }, "POST /groups/{id}/expenses");
+  };
 }
+
+/** An expense paid by `payerId`, split equally between `memberIds`. */
+export function addEqualExpense(token, groupId, payerId, memberIds, amountMinor) {
+  return post(token, `/groups/${groupId}/expenses`, expenseBody(uuid(), payerId, memberIds, amountMinor),
+    "POST /groups/{id}/expenses");
+}
+
+/**
+ * The same write as a request for http.batch, with the expense id and Idempotency-Key chosen by the caller (the
+ * concurrency probe sends several at the same instant, some of them exact duplicates).
+ */
+export function expenseRequest(token, groupId, payerId, memberIds, amountMinor, { id, key, expected }) {
+  return {
+    method: "POST",
+    url: `${API}/groups/${groupId}/expenses`,
+    body: JSON.stringify(expenseBody(id, payerId, memberIds, amountMinor)),
+    params: {
+      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Idempotency-Key": key },
+      tags: { kind: "probe", name: "POST /groups/{id}/expenses (probe)" },
+      ...(expected ? { responseCallback: http.expectedStatuses(...expected) } : {}),
+    },
+  };
+}
+
+export const getExpense = (token, groupId, expenseId) =>
+  get(token, `/groups/${groupId}/expenses/${expenseId}`, "GET /groups/{id}/expenses/{id} (probe)", "probe");
 
 export function recordSettlement(token, groupId, fromMemberId, toMemberId, amountMinor) {
   return post(token, `/groups/${groupId}/settlements`,

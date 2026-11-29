@@ -59,3 +59,31 @@ def test_load_workflow_verifies_k6_and_keeps_results():
     assert upload.get("if") == "always()" and "load/out" in upload["with"]["path"]
     down = [s for s in steps if "e2e-down.sh" in run(s)]
     assert down and down[-1].get("if") == "always()"
+
+
+# ---- review fix pass ----
+
+def test_runner_resolves_kitty_localhost_before_k6_runs():
+    # k6 is a static Go binary: it asks DNS for kitty.localhost instead of treating *.localhost as loopback.
+    steps = load_workflow()["jobs"]["load"]["steps"]
+    run = [s.get("run", "") for s in steps]
+    hosts = next(i for i, r in enumerate(run) if "kitty.localhost" in r and "/etc/hosts" in r)
+    k6 = next(i for i, r in enumerate(run) if "k6 run" in r)
+    assert hosts < k6
+
+
+def test_every_user_gets_a_fresh_admin_token():
+    # Master-realm admin tokens last 60 s; one token for all 52 users can expire mid-setup on a slow runner.
+    keycloak = (LOAD / "lib" / "keycloak.js").read_text(encoding="utf-8")
+    create = keycloak[keycloak.index("export function createUser"):]
+    assert "adminToken()" in create[: create.index("\n}")]
+
+
+def test_concurrency_is_probed_not_just_summed():
+    # Balances are recomputed from rows, so a zero sum alone can't fail: teardown also fires simultaneous writes to
+    # one group and an exact duplicate (same id and Idempotency-Key), and checks each landed exactly once, no 5xx.
+    script = (LOAD / "kitty.js").read_text(encoding="utf-8")
+    teardown = script[script.index("export function teardown"):]
+    assert "http.batch" in teardown or "concurrencyProbe" in teardown
+    probe = script[script.index("function concurrencyProbe"):]
+    assert "http.batch" in probe and "Idempotency-Key" in probe

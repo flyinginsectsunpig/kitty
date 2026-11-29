@@ -46,8 +46,12 @@ export function ensureLoadClient(admin) {
   return secret;
 }
 
-/** A verified person with nothing left to do, so no email is needed. */
-export function createUser(admin, i) {
+/**
+ * A verified person with nothing left to do, so no email is needed. A fresh admin token each time: master-realm admin
+ * tokens last 60 s, and creating 52 people (two password hashes each) can take longer on a slow runner.
+ */
+export function createUser(i) {
+  const admin = adminToken();
   const id = randomHex(4);
   const user = { email: `load-${id}@kitty.test`, password: `Load-${randomHex(12)}`, name: `Load${i} ${id}` };
   const body = JSON.stringify({

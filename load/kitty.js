@@ -3,6 +3,8 @@
 // and every group's balances still sum to zero afterwards. load/README.md;
 // docs/superpowers/specs/2026-11-29-kitty-phase5e-k6-design.md
 import { check, sleep } from "k6";
+import http from "k6/http";
+import { uuid } from "./lib/ids.js";
 import { adminToken, createUser, ensureLoadClient, userToken } from "./lib/keycloak.js";
 import * as ledger from "./lib/ledger.js";
 
@@ -47,7 +49,7 @@ export function setup() {
   const count = Math.ceil(maxVUs / GROUP_SIZE) * GROUP_SIZE;
   const people = [];
   for (let i = 0; i < count; i++) {
-    const user = createUser(admin, i);
+    const user = createUser(i);
     const token = userToken(user, secret);
     const meId = must(ledger.me(token, "setup"), 200, "GET /me").json("id");
     people.push({ token, meId });
@@ -93,11 +95,47 @@ export default function (data) {
   sleep(3 + Math.random() * 3);
 }
 
+/**
+ * Writes that really collide, which the run's spread-out visits rarely produce. All four members of a group add an
+ * expense at the same instant (http.batch), then two exact duplicates go out together (same expense id, same
+ * Idempotency-Key, as a phone retrying on a bad connection). Every expense must exist exactly once, with no 5xx.
+ */
+function concurrencyProbe(members) {
+  const { groupId, memberIds } = members[0];
+  const problems = [];
+
+  const ids = members.map(() => uuid());
+  const together = http.batch(members.map((m, i) =>
+    ledger.expenseRequest(m.token, groupId, m.memberId, memberIds, 2000, { id: ids[i], key: uuid() })));
+  together.forEach((r, i) => { if (r.status !== 201) problems.push(`simultaneous write ${i}: ${r.status}`); });
+
+  const id = uuid();
+  const key = uuid(); // the same Idempotency-Key on both copies
+  const dup = ledger.expenseRequest(members[0].token, groupId, members[0].memberId, memberIds, 3000,
+    { id, key, expected: [200, 201, 409] });
+  const pair = http.batch([dup, dup]);
+  if (pair.some((r) => r.status >= 500)) problems.push(`duplicate pair: ${pair.map((r) => r.status).join(", ")}`);
+  if (!pair.some((r) => r.status === 201)) problems.push(`duplicate pair never created it: ${pair.map((r) => r.status).join(", ")}`);
+
+  for (const expenseId of [...ids, id]) {
+    const r = ledger.getExpense(members[0].token, groupId, expenseId);
+    if (r.status !== 200) problems.push(`expense ${expenseId} missing after the probe: ${r.status}`);
+  }
+  check(problems, { "simultaneous and duplicate writes each land exactly once": (p) => p.length === 0 });
+  return problems.map((p) => `${groupId}: ${p}`);
+}
+
 /** The money stays right under concurrency: in every group, what's owed and what's due cancel out exactly. */
 export function teardown(data) {
   const groups = new Map();
   for (const u of data.users) if (!groups.has(u.groupId)) groups.set(u.groupId, u.token);
   if (groups.size === 0) throw new Error("money check: no groups to check");
+
+  const probeProblems = [];
+  for (const groupId of groups.keys()) probeProblems.push(...concurrencyProbe(data.users.filter((u) => u.groupId === groupId)));
+  if (probeProblems.length) throw new Error(`concurrency probe failed: ${probeProblems.join("; ")}`);
+  console.log(`concurrency probe: ${groups.size} groups, simultaneous and duplicate writes each landed exactly once`);
+
   const wrong = [];
   for (const [groupId, token] of groups) {
     const res = must(ledger.getBalances(token, groupId, "setup"), 200, "balances for the money check");
