@@ -14,7 +14,8 @@ Design: `docs/superpowers/specs/2026-11-29-kitty-phase5e-k6-design.md`.
 
 **It passes when:**
 - under 1% of requests fail;
-- p95 is under 500 ms for reads and 800 ms for writes;
+- p95 is under 100 ms for reads and 200 ms for writes (the first CI baseline was 6.6 ms and 10.6 ms). The 20-second
+  smoke profile keeps 500/800 ms: with so few requests, its p95 is the stack's cold start;
 - more than 99% of checks pass;
 - **and** every group's balances still sum to exactly zero afterwards.
 

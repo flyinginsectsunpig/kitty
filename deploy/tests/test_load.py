@@ -87,3 +87,15 @@ def test_concurrency_is_probed_not_just_summed():
     assert "http.batch" in teardown or "concurrencyProbe" in teardown
     probe = script[script.index("function concurrencyProbe"):]
     assert "http.batch" in probe and "Idempotency-Key" in probe
+
+
+def test_thresholds_catch_real_slowdowns():
+    # Baseline (first CI run, 2026-11-29): p95 6.6 ms reads, 10.6 ms writes at ~31 req/s. The full run's 100/200 ms
+    # leaves 15–20x for noisy runners but fails a real slowdown (500/800 only caught disasters). The 20-second smoke
+    # profile keeps 500/800: its few writes make p95 the cold start (155 ms measured), not the steady state.
+    script = (LOAD / "kitty.js").read_text(encoding="utf-8")
+    assert "full: { read: 100, write: 200 }" in script
+    assert "smoke: { read: 500, write: 800 }" in script
+    for threshold in ['http_req_failed: ["rate<0.01"]', "`p(95)<${limits.read}`", "`p(95)<${limits.write}`",
+                      'checks: ["rate>0.99"]']:  # fmt: skip
+        assert threshold in script, threshold

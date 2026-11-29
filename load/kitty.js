@@ -1,5 +1,5 @@
 // Kitty's load test (phase 5e): about 50 real people in groups of 4, using the ledger API the way the apps do, against
-// the E2E stack. It passes when errors stay under 1%, p95 stays under 500 ms (reads) / 800 ms (writes), checks pass,
+// the E2E stack. It passes when errors stay under 1%, p95 stays under 100 ms (reads) / 200 ms (writes), checks pass,
 // and every group's balances still sum to zero afterwards. load/README.md;
 // docs/superpowers/specs/2026-11-29-kitty-phase5e-k6-design.md
 import { check, sleep } from "k6";
@@ -19,14 +19,22 @@ const profile = __ENV.LOAD_PROFILE || "full";
 if (!PROFILES[profile]) throw new Error(`LOAD_PROFILE must be one of ${Object.keys(PROFILES).join(", ")}`);
 const maxVUs = profile === "full" ? 50 : PROFILES[profile].vus;
 
+// p95 limits in ms. Full: the first CI baseline was 6.6 (reads) / 10.6 (writes), so 100/200 leaves room for noisy
+// runners but fails a real slowdown. Smoke makes ~20 writes, so its p95 is the stack's cold start (155 ms measured).
+const LIMITS = {
+  full: { read: 100, write: 200 },
+  smoke: { read: 500, write: 800 },
+};
+const limits = LIMITS[profile];
+
 export const options = {
   scenarios: { visits: PROFILES[profile] },
   setupTimeout: "5m",
   teardownTimeout: "2m",
   thresholds: {
     http_req_failed: ["rate<0.01"],
-    "http_req_duration{kind:read}": ["p(95)<500"],
-    "http_req_duration{kind:write}": ["p(95)<800"],
+    "http_req_duration{kind:read}": [`p(95)<${limits.read}`],
+    "http_req_duration{kind:write}": [`p(95)<${limits.write}`],
     checks: ["rate>0.99"],
   },
 };
