@@ -85,3 +85,16 @@ def test_collects_cluster_logs_metrics_and_scrapes():
     assert {"file_log", "kubelet_stats", "k8s_cluster", "prometheus", "otlp"} <= set(receivers)  # the chart's current names
     jobs = {j["job_name"] for j in receivers["prometheus"]["config"]["scrape_configs"]}
     assert jobs >= {"opentelemetry-collector", "cert-manager", "traefik"}
+
+
+def test_ci_collector_prints_metrics_briefly():
+    # k3d's run reads the collector's own log (kubectl logs: the current file only). Detailed metrics every 10–30 s fill
+    # the kubelet's 10 MiB log in ~13 minutes, and the rotation took the ledger spans the telemetry check looks for
+    # (flaky since 2026-11-29). Metrics print one line per batch; traces and logs, which the checks read, stay detailed.
+    ci = yaml.safe_load((REPO / "deploy" / "tests" / "ci-values-otel.yaml").read_text(encoding="utf-8"))
+    exporters = ci["config"]["exporters"]
+    pipelines = ci["config"]["service"]["pipelines"]
+    detail = lambda name: exporters[name]["verbosity"]  # noqa: E731
+    assert [detail(e) for e in pipelines["metrics"]["exporters"]] == ["basic"]
+    assert [detail(e) for e in pipelines["traces"]["exporters"]] == ["detailed"]
+    assert [detail(e) for e in pipelines["logs"]["exporters"]] == ["detailed"]
