@@ -172,3 +172,11 @@ def test_dependabot_leaves_python_minors_and_the_otel_api_to_people():
     assert {"dependency-name": "python", "update-types": ["version-update:semver-minor"]} in docker.get("ignore", [])
     npm = next(u for u in updates if u["package-ecosystem"] == "npm")
     assert any(i["dependency-name"] == "@opentelemetry/api" for i in npm.get("ignore", []))
+
+
+def test_dependabot_leaves_uv_in_dockerfiles_to_people():
+    # uv is pinned in ai's Dockerfile and in three workflows (setup-uv); Dependabot's docker updates only see the
+    # Dockerfile, so its bumps would leave CI on another uv (#57, #67). uv moves by hand, everywhere at once.
+    updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
+    docker = next(u for u in updates if u["package-ecosystem"] == "docker")
+    assert any(i["dependency-name"] == "astral-sh/uv" and "update-types" not in i for i in docker.get("ignore", []))

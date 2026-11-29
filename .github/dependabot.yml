@@ -55,6 +55,9 @@ updates:
       # host's 3.13) never see. It moves by hand, with pyproject's requires-python and an image build.
       - dependency-name: python
         update-types: ["version-update:semver-minor"]
+      # uv is pinned in ai's Dockerfile and in three workflows (setup-uv), but these updates only see the Dockerfile, so
+      # they'd leave CI on another uv. It moves by hand, everywhere at once (as in #66).
+      - dependency-name: astral-sh/uv
 
   - package-ecosystem: npm
     directory: /
