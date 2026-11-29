@@ -16,3 +16,6 @@ jest.mock("expo-notifications", () => ({
   getLastNotificationResponseAsync: jest.fn(async () => null),
   unregisterForNotificationsAsync: jest.fn(async () => {}),
 }));
+// AsyncStorage (the offline cache and queue) is native: its official in-memory mock, emptied before every test.
+jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
+beforeEach(() => require("@react-native-async-storage/async-storage").clear());
