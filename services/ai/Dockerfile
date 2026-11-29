@@ -1,6 +1,6 @@
 # Build context: repository root.  docker build -f services/ai/Dockerfile .
 # Built for amd64 and arm64 (the production VM is ARM); every Python wheel used here ships both.
-FROM ghcr.io/astral-sh/uv:0.13.8 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
 
 FROM python:3.13.17-slim-trixie AS build
 COPY --from=uv /uv /usr/local/bin/uv
