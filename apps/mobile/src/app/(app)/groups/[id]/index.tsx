@@ -13,6 +13,8 @@ import { useGroup } from "../../../../group/GroupContext";
 import { problemMessage } from "../../../../hooks/useAction";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
 import { OfflineNote } from "../../../../components/OfflineNote";
+import { WaitingToSync } from "../../../../components/WaitingToSync";
+import { useOffline } from "../../../../offline/OfflineProvider";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
 import { colors, font, space } from "../../../../theme";
@@ -25,6 +27,7 @@ export default function GroupOverview() {
   const ledger = useLedger();
   const { group } = useGroup();
   const groupId = group.id;
+  const { online, pendingFor } = useOffline();
   const path = { params: { path: { groupId } } };
   const state = useCachedLoad(`group-home:${groupId}`, async () => {
     const [balances, tables, first, recurring] = await Promise.all([
@@ -44,15 +47,17 @@ export default function GroupOverview() {
     <Screen onRefresh={() => void state.reload()} refreshing={state.loading && state.data !== null}>
       <GroupNav groupId={groupId} active="" />
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
-      <PlainEntry groupId={groupId} onChanged={() => void state.reload()} />
+      {online && <PlainEntry groupId={groupId} onChanged={() => void state.reload()} />}
       <View style={styles.actions}>
         <Link href={`/groups/${groupId}/expenses/new`} asChild>
           <Button title="Add an expense" onPress={() => {}} />
         </Link>
         <Link href={`/groups/${groupId}/table/new`} asChild>
-          <Button title="Split a bill at the table" variant="secondary" onPress={() => {}} />
+          <Button title="Split a bill at the table" variant="secondary" disabled={!online} onPress={() => {}} />
         </Link>
+        {!online && <Text style={styles.muted}>Needs a connection</Text>}
       </View>
+      <WaitingToSync items={pendingFor(groupId)} />
       <LoadState state={state}>
         {({ balances, tables, first, recurring }) => (
           <>

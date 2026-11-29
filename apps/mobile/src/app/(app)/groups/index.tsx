@@ -8,13 +8,14 @@ import { PlainEntry } from "../../../components/PlainEntry";
 import { Card, LoadState, Screen } from "../../../components/Screen";
 import { useCachedLoad } from "../../../hooks/useCachedLoad";
 import { OfflineNote } from "../../../components/OfflineNote";
+import { WaitingToSync } from "../../../components/WaitingToSync";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { colors, font, space } from "../../../theme";
 
 export default function GroupsScreen() {
   const ledger = useLedger();
-  const { signOutSafely } = useOffline();
+  const { signOutSafely, queue } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
@@ -31,6 +32,7 @@ export default function GroupsScreen() {
         }}
       />
       {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
+      <WaitingToSync items={queue} showGroup />
       <Link href="/groups/new" asChild>
         <Button title="New group" onPress={() => {}} />
       </Link>
