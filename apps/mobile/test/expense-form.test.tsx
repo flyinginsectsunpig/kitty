@@ -15,6 +15,7 @@ const routes = {
 };
 
 const E = "44444444-4444-4444-8444-444444444444";
+const UNEXPECTED = require("@kitty/core").errorMessage("unexpected");
 const saved = {
   id: E,
   description: "Dinner",
@@ -36,13 +37,15 @@ async function fillNew() {
   await fireEvent.changeText(screen.getByLabelText("Amount"), "100");
 }
 
-test("retrying a failed save reuses the same Idempotency-Key", async () => {
+// A dropped connection now queues the expense (phase 6a: test/offline-save.test.tsx); a 5xx still shows here, and the
+// retry must replay the same key.
+test("retrying after a 5xx reuses the same Idempotency-Key", async () => {
   let attempts = 0;
   const { client, calls } = fakeLedger(
     groupRoutes({
       [`POST /groups/${G}/expenses`]: () => {
         attempts++;
-        if (attempts === 1) throw new TypeError("Network request failed");
+        if (attempts === 1) return json(503, { code: "unexpected" });
         return json(201, {});
       },
     }),
@@ -50,7 +53,7 @@ test("retrying a failed save reuses the same Idempotency-Key", async () => {
   const { app } = await renderApp(routes, client, `/groups/${G}/expenses/new`);
   await fillNew();
   await fireEvent.press(screen.getByText(/^Save expense/));
-  expect(await screen.findByText("Couldn't reach Kitty. Check your connection and try again.")).toBeTruthy();
+  expect(await screen.findByText(UNEXPECTED)).toBeTruthy();
   await fireEvent.press(screen.getByText(/^Save expense/));
   expect(await screen.findByText("Group home")).toBeTruthy();
   expect(app.getPathname()).toBe(`/groups/${G}`);

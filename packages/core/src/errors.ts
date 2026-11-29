@@ -15,6 +15,7 @@ const messages: Record<string, string> = {
   rate_limited: "That's a lot of changes at once. Wait a minute and try again.",
   request_in_progress: "Still saving your last change. Try again in a moment.",
   not_found: "We couldn't find that.",
+  offline: "Needs a connection.",
   session_locked: "The host has locked this bill.",
   session_closed: "This bill is already split or was cancelled.",
   host_only: "Only the person running the table can do that.",

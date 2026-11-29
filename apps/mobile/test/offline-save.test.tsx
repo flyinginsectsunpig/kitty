@@ -1,0 +1,79 @@
+import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { Alert, Text } from "react-native";
+import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
+import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
+import { listQueue } from "../src/offline/queue";
+import { fakeLedger, json } from "./support/fake-ledger";
+import { G, groupRoutes } from "./support/group";
+import { renderApp } from "./support/render-app";
+
+const routes = {
+  "(app)/groups/[id]/_layout": GroupLayout,
+  "(app)/groups/[id]/index": () => <Text>Group home</Text>,
+  "(app)/groups/[id]/expenses/new": NewExpense,
+};
+const NOTICE = "Saved. It'll sync when you're back online.";
+
+afterEach(() => {
+  jest.restoreAllMocks();
+  jest.requireMock("expo-network").getNetworkStateAsync.mockResolvedValue({ isConnected: true, isInternetReachable: true });
+});
+
+const goOffline = () =>
+  jest.requireMock("expo-network").getNetworkStateAsync.mockResolvedValue({ isConnected: false, isInternetReachable: false });
+
+async function fillNew() {
+  await fireEvent.changeText(await screen.findByLabelText("What was it for?"), "Groceries");
+  await fireEvent.changeText(screen.getByLabelText("Amount"), "100");
+}
+
+test("saving with no connection queues the expense, says so, and closes the form", async () => {
+  goOffline();
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(alert).toHaveBeenCalledWith(NOTICE);
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(0); // nothing tried while offline
+  const [item] = await listQueue("test-user");
+  expect(item).toEqual(expect.objectContaining({ groupId: G, groupName: "Flat 4B", state: "waiting" }));
+  expect(item!.body).toEqual(expect.objectContaining({ description: "Groceries", amountMinor: 10000 }));
+  expect(item!.id).toBe(item!.body.id);
+  expect(item!.idempotencyKey).toBeTruthy();
+});
+
+test("a connection that drops mid-save queues it too, with the key it was sent with", async () => {
+  jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => Promise.reject(new TypeError("Network request failed")) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  const [item] = await listQueue("test-user");
+  const sent = calls.find((c) => c.method === "POST")!;
+  expect(item!.idempotencyKey).toBe(sent.headers.get("Idempotency-Key")); // a replay can't make a second expense
+  expect(item!.id).toBe(sent.body.id);
+});
+
+test("a refusal from the ledger shows in the form and queues nothing", async () => {
+  const { client } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(400, { code: "validation_failed" }) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Some details aren't valid. Check the form and try again.")).toBeTruthy();
+  expect(await listQueue("test-user")).toEqual([]);
+});
+
+test("offline, a repeating expense can't be saved and says it needs a connection", async () => {
+  goOffline();
+  const { client, calls } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await fireEvent.press(screen.getByText("Every month"));
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Needs a connection.")).toBeTruthy();
+  await waitFor(async () => expect(await listQueue("test-user")).toEqual([]));
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+});
