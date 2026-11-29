@@ -5,6 +5,7 @@
   "engines": { "node": ">=24" },
   "scripts": {
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm -r test"
+    "test": "pnpm -r test",
+    "e2e": "bash e2e/run.sh"
   }
 }

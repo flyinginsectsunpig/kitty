@@ -49,3 +49,11 @@ dotnet user-secrets set Parameters:gemini-api-key <key> --project aspire/Kitty.A
 ```
 
 The Android app runs on an emulator or a USB phone against the same stack: see [apps/mobile](apps/mobile/README.md).
+
+End-to-end tests (Playwright, two people on two phones against the Compose stack; needs Docker and ports 80/443 free):
+
+```bash
+pnpm e2e
+```
+
+See [e2e](e2e/README.md).

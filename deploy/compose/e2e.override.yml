@@ -1,0 +1,38 @@
+# The E2E stack (phase 5d): docker-compose.yml with every public URL switched to plain HTTP on kitty.localhost, so the
+# web and ledger containers reach Keycloak at the same issuer the browser uses without trusting a local certificate.
+# Browsers treat *.localhost as a secure context. Start and stop it only with e2e-up.sh / e2e-down.sh (project
+# kitty-e2e, never "kitty"). No secrets here: they're generated into e2e.env (git-ignored).
+# Design: docs/superpowers/specs/2026-11-29-kitty-phase5d-e2e-design.md
+services:
+  keycloak:
+    environment:
+      KC_HOSTNAME: http://kitty.localhost/auth
+      KITTY_PUBLIC_URL: http://kitty.localhost
+
+  ledger:
+    environment:
+      # An http authority also turns off HTTPS-only metadata (Infrastructure/Auth/AuthSetup.cs).
+      Auth__Authority: http://kitty.localhost/auth/realms/kitty
+      Blob__PublicUrl: http://kitty.localhost/blob
+
+  web:
+    environment:
+      AUTH_URL: http://kitty.localhost
+      AUTH_KEYCLOAK_ISSUER: http://kitty.localhost/auth/realms/kitty
+      LEDGER_PUBLIC_URL: http://kitty.localhost/api
+
+  ai:
+    environment:
+      AI_AUTH_ISSUER: http://kitty.localhost/auth/realms/kitty
+      AI_MCP_PUBLIC_URL: http://kitty.localhost/ai/mcp
+      AI_WEB_URL: http://kitty.localhost
+
+  pulse:
+    environment:
+      PULSE_WEB_URL: http://kitty.localhost
+
+  caddy:
+    environment:
+      # The Caddyfile's site address: "http://" makes Caddy serve plain HTTP (no certificate). The network alias keeps
+      # the bare host name (KITTY_HOST from e2e.env), so containers still resolve kitty.localhost to Caddy.
+      KITTY_HOST: http://kitty.localhost

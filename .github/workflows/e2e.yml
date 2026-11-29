@@ -1,0 +1,89 @@
+name: e2e
+
+# Playwright journeys (phase 5d) against the Compose stack, built from this PR: two people on two phones join a group,
+# split and settle, claim a table bill live, and change an expense. e2e/README.md;
+# docs/superpowers/specs/2026-11-29-kitty-phase5d-e2e-design.md
+on:
+  pull_request:
+    paths:
+      - "apps/web/**"
+      - "services/ledger/**"
+      - "services/pulse/**"
+      - "packages/**"
+      - "contracts/**"
+      - "deploy/compose/**"
+      - "infra/keycloak/**"
+      - "e2e/**"
+      - "pnpm-lock.yaml"
+      - ".github/workflows/e2e.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  journeys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install Chromium for Playwright
+        run: pnpm --filter e2e exec playwright install --with-deps chromium
+
+      # The images the stack runs, built from this checkout with the Actions cache (e2e-up.sh then skips its own build).
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/ledger/Dockerfile
+          load: true
+          tags: local/kitty-ledger:e2e
+          cache-from: type=gha,scope=e2e-ledger
+          cache-to: type=gha,mode=max,scope=e2e-ledger
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          load: true
+          tags: local/kitty-web:e2e
+          cache-from: type=gha,scope=e2e-web
+          cache-to: type=gha,mode=max,scope=e2e-web
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: services/pulse/Dockerfile
+          load: true
+          tags: local/kitty-pulse:e2e
+          cache-from: type=gha,scope=e2e-pulse
+          cache-to: type=gha,mode=max,scope=e2e-pulse
+
+      - name: Start the stack
+        run: E2E_SKIP_BUILD=1 deploy/compose/e2e-up.sh
+      - name: Journeys
+        run: pnpm --filter e2e e2e
+        env:
+          CI: "1" # one retry for a trace; a test that needed it still fails the run
+
+      - name: Stack logs
+        if: failure()
+        run: >-
+          docker compose -p kitty-e2e -f deploy/compose/docker-compose.yml -f deploy/compose/e2e.override.yml
+          --env-file deploy/compose/e2e.env logs --no-color --tail 200
+      - name: Traces and report
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright
+          path: |
+            e2e/playwright-report
+            e2e/test-results
+          retention-days: 7
+      - name: Stop the stack
+        if: always()
+        run: deploy/compose/e2e-down.sh

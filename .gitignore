@@ -9,6 +9,7 @@ TestResults/
 .idea/
 .env
 *.env.local
+deploy/compose/e2e.env
 .env.local
 .superpowers/
 *.tsbuildinfo
@@ -23,3 +24,6 @@ apps/mobile/google-services.json
 deploy/compose/secrets/
 .expo/
 expo-env.d.ts
+# Playwright output (phase 5d)
+e2e/test-results/
+e2e/playwright-report/
