@@ -27,3 +27,5 @@ expo-env.d.ts
 # Playwright output (phase 5d)
 e2e/test-results/
 e2e/playwright-report/
+# k6 results (phase 5e)
+load/out/
