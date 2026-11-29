@@ -11,7 +11,8 @@ import { PlainEntry } from "../../../../components/PlainEntry";
 import { Card, LoadState, Screen } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
 import { problemMessage } from "../../../../hooks/useAction";
-import { useLoad } from "../../../../hooks/useLoad";
+import { useCachedLoad } from "../../../../hooks/useCachedLoad";
+import { OfflineNote } from "../../../../components/OfflineNote";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
 import { colors, font, space } from "../../../../theme";
@@ -25,7 +26,7 @@ export default function GroupOverview() {
   const { group } = useGroup();
   const groupId = group.id;
   const path = { params: { path: { groupId } } };
-  const state = useLoad(async () => {
+  const state = useCachedLoad(`group-home:${groupId}`, async () => {
     const [balances, tables, first, recurring] = await Promise.all([
       ledger.GET("/groups/{groupId}/balances", path),
       ledger.GET("/groups/{groupId}/table-sessions", path),
@@ -42,6 +43,7 @@ export default function GroupOverview() {
   return (
     <Screen onRefresh={() => void state.reload()} refreshing={state.loading && state.data !== null}>
       <GroupNav groupId={groupId} active="" />
+      {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
       <PlainEntry groupId={groupId} onChanged={() => void state.reload()} />
       <View style={styles.actions}>
         <Link href={`/groups/${groupId}/expenses/new`} asChild>

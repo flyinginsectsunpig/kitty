@@ -6,7 +6,8 @@ import { useOffline } from "../../../offline/OfflineProvider";
 import { Button } from "../../../components/Button";
 import { PlainEntry } from "../../../components/PlainEntry";
 import { Card, LoadState, Screen } from "../../../components/Screen";
-import { useLoad } from "../../../hooks/useLoad";
+import { useCachedLoad } from "../../../hooks/useCachedLoad";
+import { OfflineNote } from "../../../components/OfflineNote";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { colors, font, space } from "../../../theme";
@@ -14,7 +15,7 @@ import { colors, font, space } from "../../../theme";
 export default function GroupsScreen() {
   const ledger = useLedger();
   const { signOutSafely } = useOffline();
-  const groups = useLoad(() => ledger.GET("/groups"), [ledger]);
+  const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
   return (
@@ -29,6 +30,7 @@ export default function GroupsScreen() {
           ),
         }}
       />
+      {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
       <Link href="/groups/new" asChild>
         <Button title="New group" onPress={() => {}} />
       </Link>
