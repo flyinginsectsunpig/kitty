@@ -27,7 +27,9 @@ export function subjectOf(token: string | undefined): string | null {
   try {
     const part = token?.split(".")[1];
     if (!part) return null;
-    const sub = JSON.parse(atob(part.replace(/-/g, "+").replace(/_/g, "/")))?.sub;
+    // base64url without padding: put the "=" back, because a strict atob (Hermes) refuses it otherwise.
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const sub = JSON.parse(atob(b64 + "===".slice((b64.length + 3) % 4)))?.sub;
     return typeof sub === "string" && sub ? sub : null;
   } catch {
     return null;

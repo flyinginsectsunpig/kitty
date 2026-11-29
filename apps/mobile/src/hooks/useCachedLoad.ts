@@ -24,8 +24,12 @@ export function useCachedLoad<T>(name: string, load: () => Promise<LedgerResult<
       setOfflineSince(copy.savedAt);
       return { data: copy.data, response: new Response(null, { status: 200 }) };
     }
-    if (userKey && result.response.status === 404) await dropCache(userKey, name);
-    else if (userKey && result.data !== undefined) await writeCache(userKey, name, result.data);
+    try {
+      if (userKey && result.response.status === 404) await dropCache(userKey, name);
+      else if (userKey && result.data !== undefined) await writeCache(userKey, name, result.data);
+    } catch (e) {
+      console.warn(`offline cache: couldn't save ${name}`, e); // a full disk mustn't break a good online load
+    }
     setOfflineSince(null);
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps

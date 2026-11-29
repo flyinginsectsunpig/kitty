@@ -6,9 +6,32 @@ import { config } from "./config";
 
 const LedgerContext = createContext<LedgerClient | null>(null);
 
-/** The app's ledger client. Idempotency keys come from expo-crypto: React Native has no global `crypto`. */
-export function makeLedgerClient(baseUrl: string, getToken: () => Promise<string>, fetchFn?: (request: Request) => Promise<Response>): LedgerClient {
-  return createLedgerClient(baseUrl, getToken, fetchFn, randomUUID);
+/** How long a ledger request may take. React Native's fetch on Android never gives up on its own (one bar of signal). */
+export const REQUEST_TIMEOUT_MS = 15_000;
+
+/**
+ * The app's ledger client. Idempotency keys come from expo-crypto: React Native has no global `crypto`. Every request
+ * gives up after `timeoutMs` (it rejects like a dropped connection), so a save is queued and a sync stops instead of
+ * hanging. A request that did land meanwhile is replayed with the same key later, so giving up never duplicates.
+ */
+export function makeLedgerClient(
+  baseUrl: string,
+  getToken: () => Promise<string>,
+  fetchFn: (request: Request) => Promise<Response> = (r) => fetch(r),
+  timeoutMs = REQUEST_TIMEOUT_MS,
+): LedgerClient {
+  const timed = (request: Request): Promise<Response> => {
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const giveUp = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => {
+        abort.abort();
+        reject(new TypeError("Network request timed out"));
+      }, timeoutMs);
+    });
+    return Promise.race([fetchFn(new Request(request, { signal: abort.signal })), giveUp]).finally(() => clearTimeout(timer));
+  };
+  return createLedgerClient(baseUrl, getToken, timed, randomUUID);
 }
 
 /** The ledger API client for the signed-in user. Tests pass their own `client` (a real client over a fake fetch). */

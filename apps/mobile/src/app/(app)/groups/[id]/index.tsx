@@ -27,7 +27,7 @@ export default function GroupOverview() {
   const ledger = useLedger();
   const { group } = useGroup();
   const groupId = group.id;
-  const { online, pendingFor } = useOffline();
+  const { online, pendingFor, syncNow } = useOffline();
   const path = { params: { path: { groupId } } };
   const state = useCachedLoad(`group-home:${groupId}`, async () => {
     const [balances, tables, first, recurring] = await Promise.all([
@@ -44,7 +44,7 @@ export default function GroupOverview() {
   useReloadOnReturn(state.reload); // back from adding or editing an expense: show the change
 
   return (
-    <Screen onRefresh={() => void state.reload()} refreshing={state.loading && state.data !== null}>
+    <Screen onRefresh={() => void syncNow().finally(() => void state.reload())} refreshing={state.loading && state.data !== null}>
       <GroupNav groupId={groupId} active="" />
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
       {online && <PlainEntry groupId={groupId} onChanged={() => void state.reload()} />}

@@ -15,12 +15,12 @@ import { colors, font, space } from "../../../theme";
 
 export default function GroupsScreen() {
   const ledger = useLedger();
-  const { signOutSafely, queue } = useOffline();
+  const { signOutSafely, queue, syncNow } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
   return (
-    <Screen onRefresh={() => void groups.reload()} refreshing={groups.loading && groups.data !== null}>
+    <Screen onRefresh={() => void syncNow().finally(() => void groups.reload())} refreshing={groups.loading && groups.data !== null}>
       <Stack.Screen
         options={{
           title: "Your groups",
