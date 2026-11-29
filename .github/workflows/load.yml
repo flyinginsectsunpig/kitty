@@ -1,7 +1,7 @@
 name: load
 
 # The k6 load test (phase 5e), on demand only: about 50 real people in groups of 4 against the E2E stack built from this
-# branch. Fails on > 1% errors, p95 > 500 ms (reads) / 800 ms (writes), < 99% checks, or a group whose balances
+# branch. Fails on > 1% errors, p95 > 100 ms (reads) / 200 ms (writes), < 99% checks, or a group whose balances
 # don't sum to zero. load/README.md; docs/superpowers/specs/2026-11-29-kitty-phase5e-k6-design.md
 on:
   workflow_dispatch:

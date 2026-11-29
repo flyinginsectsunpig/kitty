@@ -28,7 +28,10 @@ It isn't a capacity estimate for the production server.
 - **Profile:** ramp up to 50 VUs over 1 minute, hold for 3 minutes, ramp down over 30 seconds.
 - **Pass/fail thresholds:**
   - `http_req_failed` < 1%;
-  - p95 < 500 ms for reads and < 800 ms for writes (tagged requests), on a GitHub runner;
+  - p95 < 100 ms for reads and < 200 ms for writes (tagged requests), on a GitHub runner. *Amended 2026-11-29,
+    with the owner's OK:* first set at 500/800 ms; the first CI run measured 6.6/10.6 ms, so 500/800 only caught
+    disasters. 100/200 leaves 15–20× for noisy runners and fails a real slowdown. The smoke profile keeps
+    500/800: its ~20 writes make p95 the cold start (155 ms measured);
   - k6 `checks` > 99%.
 - **The money stays right under concurrency.** In `teardown()`, every load group's balances must sum to exactly 0 in
   minor units. If not, the run fails.
