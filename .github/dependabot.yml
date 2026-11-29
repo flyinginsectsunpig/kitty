@@ -40,8 +40,8 @@ updates:
         update-types: ["minor", "patch"]
 
   # The Dockerfiles' base images (phase 5c): most of what Trivy finds lives there. Patch tags arrive together; a new
-  # minor (Python 3.14, say) is its own PR. Majors never come from here: no PR builds an image, so a .NET 11 runtime
-  # for a net10.0 ledger (or Node 26) would merge green and fail in production. They move by hand, with the code.
+  # minor is its own PR. Majors never come from here: no PR builds an image, so a .NET 11 runtime for a net10.0 ledger
+  # (or Node 26) would merge green and fail in production. They move by hand, with the code.
   - package-ecosystem: docker
     directories: ["/services/ledger", "/services/ai", "/services/pulse", "/apps/web"]
     schedule: { interval: weekly }
@@ -51,6 +51,10 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
+      # A Python minor (3.13 → 3.15) is a new runtime for ai's compiled wheels (OCR, ONNX), which ai's PR tests (on the
+      # host's 3.13) never see. It moves by hand, with pyproject's requires-python and an image build.
+      - dependency-name: python
+        update-types: ["version-update:semver-minor"]
 
   - package-ecosystem: npm
     directory: /
@@ -62,6 +66,10 @@ updates:
       # TypeScript 7 drops the compiler API that openapi-typescript (the API client generator) needs.
       - dependency-name: typescript
         update-types: ["version-update:semver-major"]
+      # Pinned to 1.9.x (phase 5b): the OpenTelemetry JS SDK packages under @vercel/otel accept @opentelemetry/api
+      # below 1.10. It moves when @vercel/otel's SDK does.
+      - dependency-name: "@opentelemetry/api"
+        update-types: ["version-update:semver-minor", "version-update:semver-major"]
       # The app must use the exact versions its Expo SDK expects (a mismatched React breaks it at runtime), so these
       # move only with an Expo SDK upgrade (`npx expo install --fix`). React is shared by name with web, which follows.
       - dependency-name: react
