@@ -162,3 +162,13 @@ def test_dependabot_never_proposes_a_base_image_major():
     updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
     docker = next(u for u in updates if u["package-ecosystem"] == "docker")
     assert {"dependency-name": "*", "update-types": ["version-update:semver-major"]} in docker.get("ignore", [])
+
+
+def test_dependabot_leaves_python_minors_and_the_otel_api_to_people():
+    # A Python minor (3.13 → 3.15) in ai's Dockerfile is never built on a PR, so it would merge green and could fail on
+    # main or crash ai; @opentelemetry/api must stay below what the OpenTelemetry JS SDK under @vercel/otel accepts.
+    updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
+    docker = next(u for u in updates if u["package-ecosystem"] == "docker")
+    assert {"dependency-name": "python", "update-types": ["version-update:semver-minor"]} in docker.get("ignore", [])
+    npm = next(u for u in updates if u["package-ecosystem"] == "npm")
+    assert any(i["dependency-name"] == "@opentelemetry/api" for i in npm.get("ignore", []))
