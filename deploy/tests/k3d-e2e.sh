@@ -68,8 +68,19 @@ failures=0
 expect() { # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1 (expected $2, got $3)"; failures=$((failures + 1)); fi
 }
+# Ready only means port 3000 is open (tcpSocket probes): Next.js and Traefik's endpoints can lag it by a moment, and the
+# first request through the ingress gets a 503. Poll the home page through Traefik first; a real outage still fails.
+web_ready() {
+  for _ in $(seq 60); do
+    case "$("${curl_k[@]}" -m 5 -o /dev/null -w '%{http_code}' "https://$HOST/" || true)" in 200 | 307) return 0 ;; esac
+    sleep 2
+  done
+  echo "FAIL web home page through the ingress (no 200 or 307 after 60 tries, 2 s apart)"
+  return 1
+}
 
 echo "== smoke"
+web_ready || failures=$((failures + 1))
 deploy/compose/smoke.sh "$HOST" --insecure || failures=$((failures + 1))
 
 echo "== receipt photo size limit"
@@ -101,6 +112,7 @@ kubectl -n kitty delete pods --all --wait=false
 sleep 10
 kubectl -n kitty rollout status statefulset --timeout=10m
 kubectl -n kitty wait --for=condition=Available deployment --all --timeout=15m
+web_ready || failures=$((failures + 1))
 deploy/compose/smoke.sh "$HOST" --insecure || failures=$((failures + 1))
 
 echo "== telemetry reaches the collector, scrubbed"

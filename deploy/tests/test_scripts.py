@@ -3,7 +3,7 @@ import tarfile
 
 import pytest
 
-from helpers import kinds, render, run_script
+from helpers import REPO, kinds, render, run_script
 
 APPS = ["kitty-ledger", "kitty-web", "kitty-ai", "kitty-pulse", "keycloak"]
 
@@ -229,3 +229,19 @@ def test_compare_passes_when_identical(tmp_path):
     )
     result = run_script("deploy/k3s/compare-data.sh", env=env)
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+# ---------- k3d-e2e.sh
+
+
+def test_k3d_waits_for_web_through_the_ingress_before_smoke():
+    # A tcpSocket-Ready web pod can open port 3000 before Next.js serves and before Traefik routes to it, so after every
+    # rollout wait the script polls https://$HOST/ (bounded) before running smoke.sh, or a slow start reads as a 503.
+    lines = (REPO / "deploy" / "tests" / "k3d-e2e.sh").read_text(encoding="utf-8").splitlines()
+    rollouts = [i for i, line in enumerate(lines) if "wait --for=condition=Available deployment" in line]
+    assert len(rollouts) >= 2  # the first install and the everything-restarts phase
+    for i in rollouts:
+        smoke = next(j for j in range(i, len(lines)) if "deploy/compose/smoke.sh" in lines[j])
+        assert any(line.startswith("web_ready") for line in lines[i:smoke]), f"line {i + 1}: smoke.sh without web_ready"
+    body = "\n".join(lines[next(i for i, line in enumerate(lines) if line.startswith("web_ready()")):])
+    assert '"https://$HOST/"' in body.split("\n}\n")[0] and "seq " in body.split("\n}\n")[0]  # through Traefik, bounded
