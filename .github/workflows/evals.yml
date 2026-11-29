@@ -39,7 +39,7 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: env.AI_GEMINI_API_KEY != ''
         with:
-          version: "0.12.24"
+          version: "0.13.8"
       - if: env.AI_GEMINI_API_KEY != ''
         run: uv sync --frozen --no-dev
       - name: Models this key can use
