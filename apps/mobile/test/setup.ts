@@ -1,7 +1,11 @@
 // expo-crypto is a native module (stubbed under jest); give tests real UUIDs from Node.
 jest.mock("expo-crypto", () => ({ randomUUID: () => require("node:crypto").randomUUID() }));
 // expo-network is native too: no network events under jest.
-jest.mock("expo-network", () => ({ addNetworkStateListener: () => ({ remove: () => {} }) }));
+// Online by default; tests that go offline capture the listener (jest.requireMock("expo-network")) and call it.
+jest.mock("expo-network", () => ({
+  addNetworkStateListener: jest.fn(() => ({ remove: () => {} })),
+  getNetworkStateAsync: jest.fn(async () => ({ isConnected: true, isInternetReachable: true })),
+}));
 // Hermes (React Native's engine) has no global `crypto`; Node does. Remove it so tests fail the way a phone would.
 Object.defineProperty(globalThis, "crypto", { value: undefined, configurable: true, writable: true });
 // expo-notifications is native: by default nobody has said yes to notifications, and there's no Firebase config.

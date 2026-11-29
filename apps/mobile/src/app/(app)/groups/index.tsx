@@ -2,7 +2,7 @@ import type { GroupSummaryDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { Link, Stack } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { useAuth } from "../../../auth/AuthProvider";
+import { useOffline } from "../../../offline/OfflineProvider";
 import { Button } from "../../../components/Button";
 import { PlainEntry } from "../../../components/PlainEntry";
 import { Card, LoadState, Screen } from "../../../components/Screen";
@@ -13,7 +13,7 @@ import { colors, font, space } from "../../../theme";
 
 export default function GroupsScreen() {
   const ledger = useLedger();
-  const { signOut } = useAuth();
+  const { signOutSafely } = useOffline();
   const groups = useLoad(() => ledger.GET("/groups"), [ledger]);
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
@@ -23,7 +23,7 @@ export default function GroupsScreen() {
         options={{
           title: "Your groups",
           headerRight: () => (
-            <Pressable accessibilityRole="button" onPress={() => void signOut()} hitSlop={12}>
+            <Pressable accessibilityRole="button" onPress={() => void signOutSafely()} hitSlop={12}>
               <Text style={styles.headerLink}>Sign out</Text>
             </Pressable>
           ),

@@ -8,6 +8,8 @@ import type { AuthClient } from "../../src/auth/client";
 import type { TokenStore } from "../../src/auth/tokens";
 import { AiProvider, type AiClient } from "../../src/ai";
 import { LedgerProvider } from "../../src/ledger";
+import { OfflineProvider } from "../../src/offline/OfflineProvider";
+import { fakeAccessToken } from "./token";
 
 export function memoryStore(): TokenStore & { data: Map<string, string> } {
   const data = new Map<string, string>();
@@ -24,16 +26,18 @@ export const fakeAuthClient = (): AuthClient => ({
 export async function renderApp(routes: Record<string, ComponentType<any>>, ledger: LedgerClient, initialUrl: string, ai?: AiClient) {
   const store = memoryStore();
   const expiresAt = Math.floor(Date.now() / 1000) + 3600;
-  await store.set("kitty.tokens", JSON.stringify({ accessToken: "a", refreshToken: "r", expiresAt, idToken: "id" }));
+  await store.set("kitty.tokens", JSON.stringify({ accessToken: fakeAccessToken(), refreshToken: "r", expiresAt, idToken: "id" }));
   const authClient = fakeAuthClient();
   const app = await renderRouter(
     {
       _layout: () => (
         <AuthProvider client={authClient} store={store}>
           <LedgerProvider client={ledger}>
-            <AiProvider client={ai}>
-              <Slot />
-            </AiProvider>
+            <OfflineProvider>
+              <AiProvider client={ai}>
+                <Slot />
+              </AiProvider>
+            </OfflineProvider>
           </LedgerProvider>
         </AuthProvider>
       ),
