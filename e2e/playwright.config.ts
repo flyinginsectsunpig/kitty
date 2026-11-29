@@ -26,6 +26,9 @@ export default defineConfig({
   reporter: ci ? [["list"], ["html", { open: "never" }]] : "list",
   // Two people, two sign-ins and a whole journey per test; a stuck click or page names its step within 10–15 s.
   timeout: 60_000,
+  // The first sign-in on a cold stack (Keycloak, the Auth.js callback, the ledger's first JWKS fetch) can take more than
+  // Playwright's 5 s default; with failOnFlakyTests a slow runner must not turn CI red.
+  expect: { timeout: 10_000 },
   use: {
     actionTimeout: 10_000,
     navigationTimeout: 15_000,

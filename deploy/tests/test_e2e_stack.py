@@ -102,3 +102,12 @@ def test_e2e_workflow_always_tears_down_and_keeps_evidence():
     assert logs and logs[0].get("if") == "failure()"
     tests = next(s for s in steps if "pnpm --filter e2e e2e" in run(s))
     assert str(tests.get("env", {}).get("CI", "")) in ("1", "true", "True")
+
+
+def test_assertions_have_room_for_a_cold_stack():
+    # failOnFlakyTests turns one slow first sign-in (Keycloak, Auth.js callback, the ledger's first JWKS fetch) into a
+    # red build, so assertions get the same 10 s as actions instead of Playwright's 5 s default.
+    import re
+    config = (REPO / "e2e" / "playwright.config.ts").read_text(encoding="utf-8")
+    m = re.search(r"expect:\s*\{\s*timeout:\s*([\d_]+)", config)
+    assert m and int(m.group(1).replace("_", "")) >= 10_000
