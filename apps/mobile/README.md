@@ -51,6 +51,24 @@ Configuration (all optional for local dev):
 | `EXPO_PUBLIC_AUTH_ISSUER` | `http://localhost:8180/realms/kitty` |
 | `EXPO_PUBLIC_WEB_URL` (invite and QR links) | `http://localhost:3000` |
 
+## Offline
+
+Design: `docs/superpowers/specs/2026-11-30-kitty-phase6a-offline-queue-design.md`.
+
+- **Adding an expense works with no connection.** It's queued on the phone ("Saved. It'll sync when you're back
+  online.") and sent when the connection returns, when the app comes back to the foreground, or at the next start.
+  Each queued expense keeps its id and `Idempotency-Key`, so a replay can never create a second one.
+- **Queued expenses never count in the balances.**
+  - They appear under **Waiting to sync**: on the group page for that group, and on the groups list for all groups.
+  - One the ledger refuses shows **Couldn't sync** with the reason.
+  - **Discard** removes a queued expense, waiting or failed.
+- **The groups list and the group page open offline** from the last copy the app saved, marked **"Offline · last
+  updated HH:MM"**. Only adding an expense works then; the rest says **"Needs a connection"**.
+- **Everything is per account** (`src/offline/`, AsyncStorage keys under the token's `sub`). Signing out deletes the
+  saved copies. It asks first if expenses are still waiting; those stay for that account.
+- **AsyncStorage is a native module:** after pulling this change, rebuild the app (`pnpm exec expo prebuild --clean`,
+  then run it again). A JS reload isn't enough.
+
 ## Tests
 
 ```bash
