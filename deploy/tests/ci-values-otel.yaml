@@ -1,14 +1,19 @@
 # CI's k3d run (deploy/tests/k3d-e2e.sh): layered over deploy/values/production/otel-collector.yaml. Everything the
 # collector would send to Grafana Cloud goes to its own log instead (the debug exporter), where the run checks it.
+# Traces and logs print in full (the checks read their attributes); metrics print one line per batch. In full, the
+# metrics filled the kubelet's 10 MiB log file in about 13 minutes, and `kubectl logs` (the current file only) then lost
+# the ledger spans the telemetry check looks for.
 config:
   exporters:
     debug:
       verbosity: detailed
+    debug/metrics:
+      verbosity: basic
   service:
     pipelines:
       traces:
         exporters: [debug]
       metrics:
-        exporters: [debug]
+        exporters: [debug/metrics]
       logs:
         exporters: [debug]

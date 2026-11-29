@@ -121,6 +121,10 @@ otel_logs=$(kubectl -n observability logs ds/otel-collector-agent --since=60m 2>
 # Not printf | grep -q: grep quits at the first match, printf gets SIGPIPE, and pipefail turns "found" into "no".
 has() { grep -qF "$1" <<<"$otel_logs" && echo yes || echo no; }
 expect "a ledger span reached the collector" yes "$(has 'service.name: Str(ledger)')"
+if [ "$(has 'service.name: Str(ledger)')" = no ]; then # say why, so a recurrence explains itself
+  echo "  the collector's log as read: $(wc -c <<<"$otel_logs") bytes, from $(head -c 24 <<<"$otel_logs")"
+  echo "  services seen: $(grep -oE 'service\.name: Str\([a-z-]+\)' <<<"$otel_logs" | sort | uniq -c | tr -s ' ' | tr '\n' ';')"
+fi
 expect "with Kubernetes attributes" yes "$(has 'k8s.namespace.name: Str(kitty)')"
 expect "no client address, full URL or bearer token in what would leave" 0 \
   "$(printf '%s' "$otel_logs" | grep -cE 'client\.address|url\.full|Bearer [A-Za-z0-9]' || true)"
