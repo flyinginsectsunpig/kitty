@@ -29,3 +29,33 @@ def test_load_targets_only_the_e2e_stack():
         text = path.read_text(encoding="utf-8")
         assert "duckdns" not in text, path.name
         assert "https://" not in text, path.name
+
+
+# ---- CI (.github/workflows/load.yml) ----
+
+def load_workflow() -> dict:
+    import yaml
+    return yaml.safe_load((REPO / ".github" / "workflows" / "load.yml").read_text(encoding="utf-8"))
+
+
+def test_load_workflow_is_on_demand_only():
+    wf = load_workflow()
+    on = wf[True]  # PyYAML reads the key `on` as True
+    assert set(on) == {"workflow_dispatch"}
+    profile = on["workflow_dispatch"]["inputs"]["profile"]
+    assert profile["default"] == "full" and set(profile["options"]) == {"full", "smoke"}
+    assert wf["permissions"] == {"contents": "read"}
+
+
+def test_load_workflow_verifies_k6_and_keeps_results():
+    (job,) = load_workflow()["jobs"].values()
+    assert job["timeout-minutes"] <= 30
+    steps = job["steps"]
+    run = lambda s: s.get("run", "")  # noqa: E731
+    install = next(s for s in steps if "k6-" in run(s) and "checksums" in run(s))
+    assert "load/K6_VERSION" in run(install) and "sha256sum -c" in run(install)
+    assert any("GITHUB_STEP_SUMMARY" in run(s) for s in steps)
+    upload = next(s for s in steps if "actions/upload-artifact" in s.get("uses", ""))
+    assert upload.get("if") == "always()" and "load/out" in upload["with"]["path"]
+    down = [s for s in steps if "e2e-down.sh" in run(s)]
+    assert down and down[-1].get("if") == "always()"
