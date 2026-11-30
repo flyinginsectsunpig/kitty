@@ -633,6 +633,53 @@
         }
       }
     },
+    "/groups/{groupId}/wrapped": {
+      "get": {
+        "tags": [
+          "Spending"
+        ],
+        "operationId": "GetWrapped",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "date"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WrappedDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/groups/{groupId}/spending": {
       "get": {
         "tags": [
@@ -4765,6 +4812,230 @@
               "null",
               "string"
             ]
+          }
+        }
+      },
+      "WrappedBankerDto": {
+        "required": [
+          "name",
+          "percent"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "percent": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "WrappedBigOneDto": {
+        "required": [
+          "description",
+          "amount",
+          "paidBy",
+          "date"
+        ],
+        "type": "object",
+        "properties": {
+          "description": {
+            "type": "string"
+          },
+          "amount": {
+            "$ref": "#/components/schemas/MoneyDto"
+          },
+          "paidBy": {
+            "type": "string"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "WrappedCategoryDto": {
+        "required": [
+          "category",
+          "total"
+        ],
+        "type": "object",
+        "properties": {
+          "category": {
+            "type": "string"
+          },
+          "total": {
+            "$ref": "#/components/schemas/MoneyDto"
+          }
+        }
+      },
+      "WrappedDayDto": {
+        "required": [
+          "date",
+          "count"
+        ],
+        "type": "object",
+        "properties": {
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "WrappedDto": {
+        "required": [
+          "groupName",
+          "from",
+          "to",
+          "firstOn",
+          "lastOn",
+          "empty",
+          "excludedCount",
+          "group",
+          "you"
+        ],
+        "type": "object",
+        "properties": {
+          "groupName": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "to": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "firstOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "lastOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "empty": {
+            "type": "boolean"
+          },
+          "excludedCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "group": {
+            "$ref": "#/components/schemas/WrappedGroupDto"
+          },
+          "you": {
+            "$ref": "#/components/schemas/WrappedYouDto"
+          }
+        }
+      },
+      "WrappedGroupDto": {
+        "required": [
+          "total",
+          "count",
+          "memberCount",
+          "perPerson",
+          "bigOne",
+          "banker",
+          "topCategory",
+          "busiestDay"
+        ],
+        "type": "object",
+        "properties": {
+          "total": {
+            "$ref": "#/components/schemas/MoneyDto"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "memberCount": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "perPerson": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/MoneyDto"
+              }
+            ]
+          },
+          "bigOne": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WrappedBigOneDto"
+              }
+            ]
+          },
+          "banker": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WrappedBankerDto"
+              }
+            ]
+          },
+          "topCategory": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WrappedCategoryDto"
+              }
+            ]
+          },
+          "busiestDay": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/WrappedDayDto"
+              }
+            ]
+          }
+        }
+      },
+      "WrappedYouDto": {
+        "required": [
+          "share",
+          "count"
+        ],
+        "type": "object",
+        "properties": {
+          "share": {
+            "$ref": "#/components/schemas/MoneyDto"
+          },
+          "count": {
+            "type": "integer",
+            "format": "int32"
           }
         }
       }

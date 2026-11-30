@@ -244,6 +244,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/groups/{groupId}/wrapped": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetWrapped"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/groups/{groupId}/spending": {
         parameters: {
             query?: never;
@@ -1406,6 +1422,61 @@ export interface components {
             displayName: null | string;
             paymentDetails: null | string;
         };
+        WrappedBankerDto: {
+            name: string;
+            /** Format: int32 */
+            percent: number;
+        };
+        WrappedBigOneDto: {
+            description: string;
+            amount: components["schemas"]["MoneyDto"];
+            paidBy: string;
+            /** Format: date */
+            date: string;
+        };
+        WrappedCategoryDto: {
+            category: string;
+            total: components["schemas"]["MoneyDto"];
+        };
+        WrappedDayDto: {
+            /** Format: date */
+            date: string;
+            /** Format: int32 */
+            count: number;
+        };
+        WrappedDto: {
+            groupName: string;
+            /** Format: date */
+            from: null | string;
+            /** Format: date */
+            to: null | string;
+            /** Format: date */
+            firstOn: null | string;
+            /** Format: date */
+            lastOn: null | string;
+            empty: boolean;
+            /** Format: int32 */
+            excludedCount: number;
+            group: components["schemas"]["WrappedGroupDto"];
+            you: components["schemas"]["WrappedYouDto"];
+        };
+        WrappedGroupDto: {
+            total: components["schemas"]["MoneyDto"];
+            /** Format: int32 */
+            count: number;
+            /** Format: int32 */
+            memberCount: number;
+            perPerson: null | components["schemas"]["MoneyDto"];
+            bigOne: null | components["schemas"]["WrappedBigOneDto"];
+            banker: null | components["schemas"]["WrappedBankerDto"];
+            topCategory: null | components["schemas"]["WrappedCategoryDto"];
+            busiestDay: null | components["schemas"]["WrappedDayDto"];
+        };
+        WrappedYouDto: {
+            share: components["schemas"]["MoneyDto"];
+            /** Format: int32 */
+            count: number;
+        };
     };
     responses: never;
     parameters: never;
@@ -1855,6 +1926,31 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ActivityDto"][];
+                };
+            };
+        };
+    };
+    GetWrapped: {
+        parameters: {
+            query?: {
+                from?: string;
+                to?: string;
+            };
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WrappedDto"];
                 };
             };
         };

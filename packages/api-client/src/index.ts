@@ -20,6 +20,7 @@ export type SpinDto = Schemas["SpinDto"];
 export type SpinEntryDto = Schemas["SpinEntryDto"];
 export type SpinPreviewDto = Schemas["SpinPreviewDto"];
 export type SpinWriteDto = Schemas["SpinWriteDto"];
+export type WrappedDto = Schemas["WrappedDto"];
 export type InvitePreviewDto = Schemas["InvitePreviewDto"];
 export type NotificationSettingsDto = Schemas["NotificationSettingsDto"];
 export type NotificationSettingsWriteDto = Schemas["NotificationSettingsWriteDto"];
