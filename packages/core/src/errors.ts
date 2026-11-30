@@ -1,7 +1,7 @@
 const messages: Record<string, string> = {
   validation_failed: "Some details aren't valid. Check the form and try again.",
   currency_unsupported: "That currency isn't supported yet.",
-  member_not_in_group: "Everyone on an expense must be in this group.",
+  member_not_in_group: "Everyone you pick must be in this group.",
   payers_sum_mismatch: "What people paid must add up to the total.",
   split_sum_mismatch: "The split must add up to the total.",
   split_invalid_value: "Each person's share needs a positive number.",

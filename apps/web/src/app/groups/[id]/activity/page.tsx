@@ -16,7 +16,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
         {feed.map((a) => (
           <li key={a.id} className="px-4 py-3 text-sm">
             {a.entityType === "spin" && a.after ? (
-              <SpinLine line={spinActivity(a.after as unknown as SpinDto, a.actorDisplayName)} />
+              <SpinLine line={spinActivity(a.after as unknown as SpinDto)} />
             ) : (
               <p>
                 <strong>{a.actorDisplayName}</strong> {a.action} {describeActivity(a.entityType, (a.after ?? a.before) as ActivitySnapshot)}

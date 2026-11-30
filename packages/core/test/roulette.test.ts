@@ -29,13 +29,13 @@ test("a ticket label says how many and what share", () => {
 });
 
 test("a weighted spin names who pays, who spun, and everyone's tickets", () => {
-  const line = spinActivity(spin("weighted", [entry("m1", "Sipho", 7), entry("m2", "Thandi", 4), entry("m3", "Lerato", 4)]), "Thandi");
+  const line = spinActivity(spin("weighted", [entry("m1", "Sipho", 7), entry("m2", "Thandi", 4), entry("m3", "Lerato", 4)]));
   expect(line.text).toBe("Roulette (weighted): Sipho pays. Spun by Thandi");
   expect(line.detail).toBe("Sipho 7 tickets (47%) · Thandi 4 tickets (27%) · Lerato 4 tickets (26%)");
 });
 
 test("an equal spin lists who was in it", () => {
-  const line = spinActivity(spin("equal", [entry("m1", "Sipho", 1), entry("m2", "Thandi", 1), entry("m3", "Lerato", 1)]), "Thandi");
+  const line = spinActivity(spin("equal", [entry("m1", "Sipho", 1), entry("m2", "Thandi", 1), entry("m3", "Lerato", 1)]));
   expect(line.text).toBe("Roulette (equal): Sipho pays. Spun by Thandi");
   expect(line.detail).toBe("In it: Sipho, Thandi, Lerato");
 });
@@ -62,3 +62,11 @@ test("a spin's key is kept only when the ledger may still record the first try",
   expect(keepSpinKey(409, "chances_changed")).toBe(false);
   expect(keepSpinKey(400, "member_not_in_group")).toBe(false);
 });
+
+test("the spinner is named as they are in the group, not by their account name", () => {
+  const snapshot = { ...spin("equal", [entry("m1", "Sipho", 1), entry("m2", "Gran", 1)]), spunByDisplayName: "Gran" };
+  expect(spinActivity(snapshot).text).toBe("Roulette (equal): Sipho pays. Spun by Gran");
+});
+
+test("the not-in-this-group message fits a spin as well as an expense", () =>
+  expect(errorMessage("member_not_in_group")).toBe("Everyone you pick must be in this group."));
