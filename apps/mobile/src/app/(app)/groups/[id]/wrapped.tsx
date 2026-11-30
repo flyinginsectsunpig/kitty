@@ -42,13 +42,16 @@ export default function WrappedScreen() {
   const [error, setError] = useState<string | null>(null);
   const [sharing, setSharing] = useState(false);
   const latest = useRef(0);
+  const shownFor = useRef<string | null>(null); // which group and dates the story on screen is for
 
   useEffect(() => {
+    if (!online) return; // a brief drop keeps the story where it is; nothing new can load until it's back
+    const key = `${group.id}:${preset}`;
+    if (shownFor.current === key) return; // back online with this story already up: keep the person's place
     const request = ++latest.current;
     setLoaded(null);
     setAt(0);
     setError(null);
-    if (!online) return;
     const range = wrappedRange(preset, today());
     void (async () => {
       try {
@@ -61,7 +64,10 @@ export default function WrappedScreen() {
           const said = await ai.wrapped(group.id, range.from, range.to);
           if (!("error" in said)) words = said; // the AI isn't there or refused: Kitty's own lines
         }
-        if (request === latest.current) setLoaded({ facts, words });
+        if (request === latest.current) {
+          shownFor.current = key;
+          setLoaded({ facts, words });
+        }
       } catch {
         if (request === latest.current) setError(errorMessage("network")!);
       }

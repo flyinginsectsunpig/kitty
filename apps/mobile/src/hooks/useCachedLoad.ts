@@ -13,15 +13,17 @@ import { useLoad, type Loaded } from "./useLoad";
 export function useCachedLoad<T>(name: string, load: () => Promise<LedgerResult<T>>, deps: readonly unknown[]): Loaded<T> & { offlineSince: number | null } {
   const { userKey, version } = useOffline();
   const [offlineSince, setOfflineSince] = useState<number | null>(null);
+  const latest = useRef(0); // a slow older load must not put the offline note over newer data
 
   const cachedLoad = useCallback(async (): Promise<LedgerResult<T>> => {
+    const request = ++latest.current;
     let result: LedgerResult<T>;
     try {
       result = await load();
     } catch (e) {
       const copy = userKey ? await readCache<T>(userKey, name) : null;
       if (!copy) throw e; // no copy: the usual connection error
-      setOfflineSince(copy.savedAt);
+      if (request === latest.current) setOfflineSince(copy.savedAt);
       return { data: copy.data, response: new Response(null, { status: 200 }) };
     }
     try {
@@ -30,7 +32,7 @@ export function useCachedLoad<T>(name: string, load: () => Promise<LedgerResult<
     } catch (e) {
       console.warn(`offline cache: couldn't save ${name}`, e); // a full disk mustn't break a good online load
     }
-    setOfflineSince(null);
+    if (request === latest.current) setOfflineSince(null);
     return result;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userKey, name, ...deps]);

@@ -19,15 +19,18 @@ export function useLoad<T>(load: () => Promise<LedgerResult<T>>, deps: readonly 
   const [notFound, setNotFound] = useState(false);
   const [loading, setLoading] = useState(true);
   const live = useRef(true);
+  const latest = useRef(0); // only the newest load may set the screen: a slow older answer is ignored
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const loader = useCallback(load, deps);
 
   const reload = useCallback(async () => {
+    const request = ++latest.current;
+    const current = () => live.current && request === latest.current;
     setLoading(true);
     setError(null);
     try {
       const result = await loader();
-      if (!live.current) return;
+      if (!current()) return;
       if (result.response.status === 404) {
         setNotFound(true);
       } else if (result.error !== undefined || result.data === undefined) {
@@ -37,9 +40,9 @@ export function useLoad<T>(load: () => Promise<LedgerResult<T>>, deps: readonly 
         setData(result.data);
       }
     } catch {
-      if (live.current) setError(errorMessage("network"));
+      if (current()) setError(errorMessage("network"));
     } finally {
-      if (live.current) setLoading(false);
+      if (current()) setLoading(false);
     }
   }, [loader]);
 
