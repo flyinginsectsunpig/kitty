@@ -228,7 +228,9 @@ WrappedDto { groupName, from?, to?, firstOn?, lastOn?, empty, excludedCount,
   - `e2e/README.md`: six journeys
 
 **Behaviour:**
-- `searchParams.range` (a `WrappedPreset`, default `everything`) or `from`/`to` pick the range via `wrappedRange`. Preset buttons are links.
+- `searchParams.range` (a `WrappedPreset`, default `everything`) or `from`/`to` pick the range via `wrappedRange`.
+  - Preset buttons are links.
+  - "Custom" is a small GET form with two `<input type="date">` fields, named `from` and `to`.
 - The page loads the facts from the ledger (`unwrap`) and the words from `wrappedWords`. On `{ error }` it uses `builtinWrapped`.
 - `WrappedStory` shows one moment at a time:
   - the title card first (title plus `datesLabel`);
