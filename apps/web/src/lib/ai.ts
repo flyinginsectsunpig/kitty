@@ -1,11 +1,11 @@
 import "server-only";
-import { aiErrorCode, type AskResult, type PlainDraft } from "@kitty/core";
+import { aiErrorCode, type AskResult, type PlainDraft, type WrappedWords } from "@kitty/core";
 import { getAccessToken } from "@/auth/token";
 
 export type AiResult = { draft: PlainDraft; error?: never } | { draft?: never; error: string };
 
 /** POSTs to the ai service as the signed-in person (it reads the ledger with their token): the JSON, or an error code. */
-async function post(path: "/parse" | "/resolve" | "/ask", body: unknown): Promise<{ json: unknown } | { error: string }> {
+async function post(path: "/parse" | "/resolve" | "/ask" | "/wrapped", body: unknown): Promise<{ json: unknown } | { error: string }> {
   const baseUrl = process.env.AI_URL;
   if (!baseUrl) return { error: "ai_unavailable" };
   const token = await getAccessToken();
@@ -39,6 +39,16 @@ export async function askKitty(messages: { role: "person" | "kitty"; text: strin
   const body = result.json as { answer?: string; kind?: string };
   if (body.kind === "entry") return { entry: true };
   return typeof body.answer === "string" ? { answer: body.answer } : { error: "unexpected" };
+}
+
+/** Kitty Wrapped's words for a group and dates (the AI service reads the facts itself): or an error code. */
+export async function wrappedWords(groupId: string, from?: string, to?: string): Promise<WrappedWords | { error: string }> {
+  const result = await post("/wrapped", { groupId, from: from ?? null, to: to ?? null });
+  if ("error" in result) return { error: result.error };
+  const body = result.json as { title?: unknown; lines?: unknown };
+  return typeof body.title === "string" && body.lines && typeof body.lines === "object"
+    ? { title: body.title, lines: body.lines as WrappedWords["lines"] }
+    : { error: "unexpected" };
 }
 
 /** An assistant's draft (MCP), opened from its /d/{id} link: the card, resolved afresh for the signed-in person.
