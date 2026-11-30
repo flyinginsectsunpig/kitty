@@ -1,7 +1,7 @@
 "use client";
 
 import type { SpinDto, SpinPreviewDto } from "@kitty/api-client";
-import { errorMessage, percentages, ticketsLabel } from "@kitty/core";
+import { errorMessage, highlightSteps, keepSpinKey, percentages, ticketsLabel } from "@kitty/core";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
@@ -17,6 +17,7 @@ const MODES: { value: Mode; label: string; hint: string }[] = [
 ];
 const STEP_MS = 120;
 const STEPS = 16;
+const HOLD_MS = 600; // the winner stays lit for a moment before the result shows
 
 const reducedMotion = () => typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -33,27 +34,49 @@ export function Roulette({ groupId, members }: { groupId: string; members: Membe
   const [notice, setNotice] = useState<string | null>(null);
   const [result, setResult] = useState<SpinDto | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
+  const [revealing, setRevealing] = useState(false);
   const [loading, startLoading] = useTransition();
   const [spinning, setSpinning] = useState(false);
   const key = useRef(crypto.randomUUID());
+  const latest = useRef(0); // only the newest preview request may set the chances
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const nameOf = (id: string) => members.find((m) => m.id === id)?.displayName ?? "Someone";
 
+  // From the members prop, so a refresh that drops someone also reloads the chances.
   const ids = members.map((m) => m.id).filter((id) => inIt.includes(id));
+  const idsKey = ids.join(",");
   const enough = ids.length >= 2;
+  const locked = spinning || revealing; // nothing changes while a spin is on its way or being shown
 
-  const load = (m: Mode, people: string[]) =>
+  const load = (m: Mode, people: string[]) => {
+    const request = ++latest.current;
+    setPreview(null);
+    if (people.length < 2) return;
     startLoading(async () => {
-      setPreview(null);
-      if (people.length < 2) return;
-      const r = await previewSpin(groupId, m, people);
-      if ("error" in r) setError(r.error);
-      else setPreview(r.preview);
+      try {
+        const r = await previewSpin(groupId, m, people);
+        if (request !== latest.current) return; // a newer choice of people or mode is on its way
+        if ("error" in r) setError(r.error);
+        else setPreview(r.preview);
+      } catch {
+        if (request === latest.current) setError("network");
+      }
     });
+  };
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => load(mode, ids), [mode, inIt.join(",")]);
+  useEffect(() => load(mode, ids), [mode, idsKey]);
+  useEffect(() => () => timers.current.forEach(clearTimeout), []);
+
+  const stopHighlight = () => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+    setHighlight(null);
+    setRevealing(false);
+  };
 
   const changed = (next: { mode?: Mode; inIt?: string[] }) => {
+    stopHighlight();
     setResult(null);
     setError(undefined);
     setNotice(null);
@@ -63,43 +86,52 @@ export function Roulette({ groupId, members }: { groupId: string; members: Membe
 
   const reveal = (s: SpinDto) => {
     if (reducedMotion()) return setResult(s);
-    const order = s.entries.map((e) => e.memberId);
-    const start = Math.floor(Math.random() * order.length);
-    // Step through the names and stop on the winner the ledger already picked.
-    const winnerAt = order.indexOf(s.winnerMemberId);
-    const steps = STEPS + ((winnerAt - start - STEPS) % order.length + order.length) % order.length;
-    for (let i = 0; i <= steps; i++) {
+    // Step down the list as it's shown and stop on the winner the ledger already picked; hold it, then say so.
+    const order = ids.filter((id) => s.entries.some((e) => e.memberId === id));
+    const steps = highlightSteps(order, s.winnerMemberId, Math.floor(Math.random() * order.length), STEPS);
+    setRevealing(true);
+    steps.forEach((id, i) => timers.current.push(setTimeout(() => setHighlight(id), i * STEP_MS)));
+    timers.current.push(
       setTimeout(() => {
-        setHighlight(order[(start + i) % order.length]!);
-        if (i === steps) {
-          setHighlight(null);
-          setResult(s);
-        }
-      }, i * STEP_MS);
-    }
+        setHighlight(null);
+        setRevealing(false);
+        setResult(s);
+      }, (steps.length - 1) * STEP_MS + HOLD_MS),
+    );
   };
 
   const onSpin = async () => {
-    if (!preview || !enough) return;
+    if (!preview || !enough || locked) return;
     setSpinning(true);
     setError(undefined);
     setNotice(null);
     setResult(null);
-    const r = await spin(groupId, {
-      id: key.current,
-      mode,
-      memberIds: preview.entries.map((e) => e.memberId),
-      expectedTickets: preview.entries.map((e) => ({ memberId: e.memberId, tickets: e.tickets })),
-    }, key.current);
-    key.current = crypto.randomUUID(); // every attempt after this one is a new spin
-    setSpinning(false);
-    if ("spin" in r) return reveal(r.spin);
-    if (r.error === "chances_changed") {
-      setNotice(errorMessage("chances_changed") ?? null);
-      return load(mode, ids);
+    try {
+      const r = await spin(groupId, {
+        id: key.current,
+        mode,
+        memberIds: preview.entries.map((e) => e.memberId),
+        expectedTickets: preview.entries.map((e) => ({ memberId: e.memberId, tickets: e.tickets })),
+      }, key.current);
+      if ("spin" in r) {
+        key.current = crypto.randomUUID(); // the next tap is a new spin
+        return reveal(r.spin);
+      }
+      if (!keepSpinKey(r.status, r.error)) key.current = crypto.randomUUID();
+      if (r.error === "chances_changed") {
+        setNotice(errorMessage("chances_changed") ?? null);
+        return load(mode, ids);
+      }
+      setError(r.error);
+      if (r.error === "member_not_in_group") {
+        router.refresh(); // the people may have changed: fresh list, fresh chances
+        load(mode, ids);
+      }
+    } catch {
+      setError("network"); // no answer: keep the key, so a retry replays rather than spins again
+    } finally {
+      setSpinning(false);
     }
-    setError(r.error);
-    if (r.error === "member_not_in_group") router.refresh();
   };
 
   const shares = preview ? percentages(preview.entries.map((e) => e.tickets)) : [];
@@ -112,7 +144,7 @@ export function Roulette({ groupId, members }: { groupId: string; members: Membe
         <legend className="label">How</legend>
         <div role="radiogroup" className="grid grid-cols-2 gap-1 rounded-xl bg-stone-100 p-1 text-sm dark:bg-stone-800">
           {MODES.map((m) => (
-            <button key={m.value} type="button" role="radio" aria-checked={mode === m.value} onClick={() => changed({ mode: m.value })}
+            <button key={m.value} type="button" role="radio" aria-checked={mode === m.value} disabled={locked} onClick={() => changed({ mode: m.value })}
               className="rounded-lg py-1.5 font-medium text-stone-600 aria-checked:bg-white aria-checked:text-stone-900 aria-checked:shadow-sm dark:text-stone-300 dark:aria-checked:bg-stone-900 dark:aria-checked:text-stone-100">
               {m.label}
             </button>
@@ -130,7 +162,7 @@ export function Roulette({ groupId, members }: { groupId: string; members: Membe
               <li key={m.id}
                 className={`flex items-center justify-between gap-3 rounded-lg px-2 py-1 ${highlight === m.id ? "bg-brand-100 dark:bg-brand-900" : ""}`}>
                 <label className="flex items-center gap-2">
-                  <input type="checkbox" className="size-4 accent-brand-600" checked={ticked} disabled={spinning || highlight !== null}
+                  <input type="checkbox" className="size-4 accent-brand-600" checked={ticked} disabled={locked}
                     onChange={(e) => changed({ inIt: e.target.checked ? [...inIt, m.id] : inIt.filter((id) => id !== m.id) })} />
                   <span>{m.displayName}</span>
                 </label>
@@ -154,7 +186,7 @@ export function Roulette({ groupId, members }: { groupId: string; members: Membe
       <ErrorBanner code={error} />
 
       <button type="button" className="btn-primary w-full text-base" onClick={() => void onSpin()}
-        disabled={!enough || !preview || loading || spinning || highlight !== null}>
+        disabled={!enough || !preview || loading || locked}>
         Spin
       </button>
 

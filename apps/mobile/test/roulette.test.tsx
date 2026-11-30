@@ -1,10 +1,10 @@
-import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AccessibilityInfo } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
 import Roulette from "../src/app/(app)/groups/[id]/roulette";
 import { fakeLedger, json } from "./support/fake-ledger";
-import { G, groupRoutes, ME, SAM } from "./support/group";
+import { G, group, groupRoutes, ME, SAM } from "./support/group";
 import { renderApp } from "./support/render-app";
 
 const routes = { "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/roulette": Roulette, "(app)/groups/[id]/activity": Activity };
@@ -83,8 +83,8 @@ test("unticking leaves fewer than two and disables Spin", async () => {
   expect(screen.getByRole("button", { name: "Spin" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
 });
 
-test("someone who left the group shows the ledger's reason", async () => {
-  const { client } = fakeLedger(
+test("someone who left the group shows the ledger's reason, and the people and chances reload", async () => {
+  const { client, calls } = fakeLedger(
     groupRoutes({
       [`GET /groups/${G}/spins/preview`]: () => preview("equal"),
       [`POST /groups/${G}/spins`]: () => json(400, { code: "member_not_in_group" }),
@@ -92,8 +92,86 @@ test("someone who left the group shows the ledger's reason", async () => {
   );
   await renderApp(routes, client, `/groups/${G}/roulette`);
   await screen.findByText("Sam 1 ticket (50%)");
+  const count = (path: string) => calls.filter((c) => c.method === "GET" && c.path === path).length;
+  const groupLoads = count(`/groups/${G}`);
+  const previews = count(`/groups/${G}/spins/preview`);
   await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
   expect(await screen.findByRole("alert")).toBeTruthy();
+  await waitFor(() => expect(count(`/groups/${G}`)).toBe(groupLoads + 1));
+  await waitFor(() => expect(count(`/groups/${G}/spins/preview`)).toBe(previews + 1));
+});
+
+const LEE = "55555555-5555-4555-8555-555555555555";
+const three = { ...group, members: [...group.members, { id: LEE, displayName: "Lee", userId: null, isPlaceholder: true, paymentDetails: null }] };
+const previewOf = (ids: string[]) =>
+  json(200, { mode: "equal", entries: ids.map((id) => ({ memberId: id, displayName: id === LEE ? "Lee" : id === SAM ? "Sam" : "Zee", tickets: 1, chance: 1 / ids.length })) });
+
+test("a slow answer for an older choice of people never replaces the newer one", async () => {
+  let releaseOld: (() => void) | undefined;
+  const { client, calls } = fakeLedger(
+    groupRoutes({
+      [`GET /groups/${G}`]: () => json(200, three),
+      [`GET /groups/${G}/spins/preview`]: async (req) => {
+        const ids = new URL(req.url).searchParams.getAll("memberIds");
+        if (ids.length === 2) await new Promise<void>((r) => (releaseOld = r)); // the answer without Lee arrives last
+        return previewOf(ids);
+      },
+      [`POST /groups/${G}/spins`]: () => spun("equal"),
+    }),
+  );
+  await renderApp(routes, client, `/groups/${G}/roulette`);
+  await screen.findByText("Lee 1 ticket (33%)");
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Lee" })); // out: asks for Zee and Sam (slow)
+  expect(screen.getByRole("button", { name: "Spin" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Lee" })); // back in: asks for all three
+  expect(await screen.findByText("Lee 1 ticket (33%)")).toBeTruthy();
+  await waitFor(() => expect(releaseOld).toBeDefined());
+  releaseOld!();
+  await waitFor(() => expect(calls.filter((c) => c.path.endsWith("/spins/preview")).length).toBe(3));
+  // Let the slow answer land (Node's own timer: the router's test harness may fake the global one).
+  await act(() => new Promise<void>((r) => require("timers").setTimeout(r, 200)));
+  expect(screen.getByText("Lee 1 ticket (33%)")).toBeTruthy(); // the stale answer was ignored
+  await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+  await screen.findByText("Sam pays.");
+  expect(calls.find((c) => c.method === "POST")!.body.memberIds).toHaveLength(3);
+});
+
+test("the people and the mode can't change while a spin is on its way", async () => {
+  let answer: ((r: Response) => void) | undefined;
+  const { client } = fakeLedger(
+    groupRoutes({
+      [`GET /groups/${G}/spins/preview`]: () => preview("equal"),
+      [`POST /groups/${G}/spins`]: () => new Promise<Response>((r) => (answer = r)),
+    }),
+  );
+  await renderApp(routes, client, `/groups/${G}/roulette`);
+  await screen.findByText("Sam 1 ticket (50%)");
+  await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+  await waitFor(() => expect(answer).toBeDefined());
+  expect(screen.getByRole("radio", { name: "Weighted" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  expect(screen.getByRole("checkbox", { name: "Sam" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  answer!(spun("equal"));
+  expect(await screen.findByText("Sam pays.")).toBeTruthy();
+});
+
+test("a retry after a gateway timeout and request_in_progress replays the same spin", async () => {
+  const answers = [() => json(504, {}), () => json(409, { code: "request_in_progress" }), () => spun("equal")];
+  const { client, calls } = fakeLedger(
+    groupRoutes({
+      [`GET /groups/${G}/spins/preview`]: () => preview("equal"),
+      [`POST /groups/${G}/spins`]: () => answers.shift()!(),
+    }),
+  );
+  await renderApp(routes, client, `/groups/${G}/roulette`);
+  await screen.findByText("Sam 1 ticket (50%)");
+  for (let i = 0; i < 3; i++) {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Spin" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false })));
+    await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+    await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(i + 1));
+  }
+  expect(await screen.findByText("Sam pays.")).toBeTruthy();
+  const keys = calls.filter((c) => c.method === "POST").map((c) => c.headers.get("Idempotency-Key"));
+  expect(new Set(keys).size).toBe(1);
 });
 
 test("a spin in the activity names who pays, who spun, and the chances", async () => {

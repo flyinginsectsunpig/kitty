@@ -27,3 +27,23 @@ export function spinActivity(spin: SpinDto, spunBy: string): { text: string; det
   const shares = percentages(spin.entries.map((e) => e.tickets));
   return { text, detail: spin.entries.map((e, i) => ticketsLabel(e, shares[i]!)).join(" · ") };
 }
+
+/**
+ * The names a spin's highlight steps through, in the list's own order: from `order[start]`, at least `minSteps` long,
+ * ending on the winner the ledger already picked.
+ */
+export function highlightSteps(order: readonly string[], winner: string, start: number, minSteps: number): string[] {
+  const n = order.length;
+  const at = order.indexOf(winner);
+  if (n === 0 || at < 0) return [winner];
+  const last = minSteps - 1 + ((((at - start - (minSteps - 1)) % n) + n) % n);
+  return Array.from({ length: last + 1 }, (_, i) => order[(start + i) % n]!);
+}
+
+/**
+ * Whether to send the next spin with the same Idempotency-Key: only when the ledger may still record the first try
+ * (no answer, a 5xx, or it's still working on it). Any other answer means the next tap is a new spin.
+ */
+export function keepSpinKey(status: number | null, code?: string): boolean {
+  return status === null || status >= 500 || code === "request_in_progress";
+}

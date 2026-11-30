@@ -10,13 +10,13 @@ export async function previewSpin(groupId: string, mode: "equal" | "weighted", m
   return data ? { preview: data } : { error: problemCode(error) };
 }
 
-/** Spins: the ledger picks the winner and records it in the group's activity. */
-export async function spin(groupId: string, body: SpinWriteDto, idempotencyKey: string): Promise<{ spin: SpinDto } | { error: string }> {
+/** Spins: the ledger picks the winner and records it in the group's activity. `status` says whether to keep the key. */
+export async function spin(groupId: string, body: SpinWriteDto, idempotencyKey: string): Promise<{ spin: SpinDto } | { error: string; status: number }> {
   const ledger = await getLedger();
-  const { data, error } = await ledger.POST("/groups/{groupId}/spins", {
+  const { data, error, response } = await ledger.POST("/groups/{groupId}/spins", {
     params: { path: { groupId } },
     body,
     headers: { "Idempotency-Key": idempotencyKey },
   });
-  return data ? { spin: data } : { error: problemCode(error) };
+  return data ? { spin: data } : { error: problemCode(error), status: response.status };
 }

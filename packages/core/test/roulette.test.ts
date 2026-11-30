@@ -1,7 +1,7 @@
 import type { SpinDto } from "@kitty/api-client";
 import { expect, test } from "vitest";
 import { errorMessage } from "../src/errors";
-import { percentages, spinActivity, ticketsLabel } from "../src/roulette";
+import { highlightSteps, keepSpinKey, percentages, spinActivity, ticketsLabel } from "../src/roulette";
 
 const entry = (memberId: string, displayName: string, tickets: number) => ({ memberId, displayName, tickets, chance: 0 });
 
@@ -42,3 +42,23 @@ test("an equal spin lists who was in it", () => {
 
 test("changed chances have their own message", () =>
   expect(errorMessage("chances_changed")).toBe("The chances changed. Check them and spin again."));
+
+test("the highlight walks the list in order and stops on the winner", () => {
+  const steps = highlightSteps(["a", "b", "c"], "b", 2, 5);
+  expect(steps.at(-1)).toBe("b");
+  expect(steps.length).toBeGreaterThanOrEqual(5);
+  expect(steps.slice(0, 4)).toEqual(["c", "a", "b", "c"]); // starts where it's told, then follows the list's order
+});
+
+test("the highlight lands on the winner from any start", () => {
+  for (let start = 0; start < 4; start++) expect(highlightSteps(["a", "b", "c", "d"], "a", start, 16).at(-1)).toBe("a");
+});
+
+test("a spin's key is kept only when the ledger may still record the first try", () => {
+  expect(keepSpinKey(null)).toBe(true); // no answer at all
+  expect(keepSpinKey(503)).toBe(true);
+  expect(keepSpinKey(409, "request_in_progress")).toBe(true);
+  expect(keepSpinKey(201)).toBe(false);
+  expect(keepSpinKey(409, "chances_changed")).toBe(false);
+  expect(keepSpinKey(400, "member_not_in_group")).toBe(false);
+});

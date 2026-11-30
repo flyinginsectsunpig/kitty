@@ -1,5 +1,5 @@
 import type { LedgerProblem, SpinDto, SpinPreviewDto } from "@kitty/api-client";
-import { errorMessage, percentages, ticketsLabel } from "@kitty/core";
+import { errorMessage, highlightSteps, keepSpinKey, percentages, ticketsLabel } from "@kitty/core";
 import { randomUUID } from "expo-crypto";
 import { Link, Stack } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -22,6 +22,7 @@ const MODES: { value: Mode; label: string; hint: string }[] = [
 ];
 const STEP_MS = 120;
 const STEPS = 16;
+const HOLD_MS = 600; // the winner stays lit for a moment before the result shows
 
 const codeOf = (error: unknown) => (error as LedgerProblem | undefined)?.code;
 
@@ -44,22 +45,26 @@ export default function RouletteScreen() {
   const [result, setResult] = useState<SpinDto | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [revealing, setRevealing] = useState(false);
   const key = useRef(randomUUID());
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const latest = useRef(0); // only the newest preview request may set the chances
 
   const ids = members.map((m) => m.id).filter((id) => inIt.includes(id));
   const enough = ids.length >= 2;
   const idsKey = ids.join(",");
 
   const load = useCallback(async () => {
+    const request = ++latest.current;
     setPreview(null);
     if (!online || ids.length < 2) return;
     try {
       const r = await ledger.GET("/groups/{groupId}/spins/preview", { params: { path: { groupId: group.id }, query: { mode, memberIds: ids } } });
+      if (request !== latest.current) return; // a newer choice of people or mode is on its way
       if (r.data) setPreview(r.data);
       else setError(problemMessage(r.error));
     } catch {
-      setError(errorMessage("network")!);
+      if (request === latest.current) setError(errorMessage("network")!);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ledger, group.id, mode, idsKey, online]);
@@ -67,7 +72,15 @@ export default function RouletteScreen() {
   useEffect(() => void load(), [load]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
+  const stopHighlight = () => {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+    setHighlight(null);
+    setRevealing(false);
+  };
+
   const changed = (next: { mode?: Mode; inIt?: string[] }) => {
+    stopHighlight();
     setResult(null);
     setError(null);
     setNotice(null);
@@ -77,22 +90,18 @@ export default function RouletteScreen() {
 
   const reveal = async (s: SpinDto) => {
     if (await AccessibilityInfo.isReduceMotionEnabled()) return setResult(s);
-    const order = s.entries.map((e) => e.memberId);
-    const start = Math.floor(Math.random() * order.length);
-    // Step through the names and stop on the winner the ledger already picked.
-    const winnerAt = order.indexOf(s.winnerMemberId);
-    const steps = STEPS + ((((winnerAt - start - STEPS) % order.length) + order.length) % order.length);
-    for (let i = 0; i <= steps; i++) {
-      timers.current.push(
-        setTimeout(() => {
-          setHighlight(order[(start + i) % order.length]!);
-          if (i === steps) {
-            setHighlight(null);
-            setResult(s);
-          }
-        }, i * STEP_MS),
-      );
-    }
+    // Step down the list as it's shown and stop on the winner the ledger already picked; hold it, then say so.
+    const order = members.map((m) => m.id).filter((id) => s.entries.some((e) => e.memberId === id));
+    const steps = highlightSteps(order, s.winnerMemberId, Math.floor(Math.random() * order.length), STEPS);
+    setRevealing(true);
+    steps.forEach((id, i) => timers.current.push(setTimeout(() => setHighlight(id), i * STEP_MS)));
+    timers.current.push(
+      setTimeout(() => {
+        setHighlight(null);
+        setRevealing(false);
+        setResult(s);
+      }, (steps.length - 1) * STEP_MS + HOLD_MS),
+    );
   };
 
   const spin = async () => {
@@ -112,18 +121,17 @@ export default function RouletteScreen() {
         },
         headers: { "Idempotency-Key": key.current },
       });
-      // A 5xx may not have finished: keep the key so a retry replays it. Anything else is answered: a new spin next.
-      if (r.response.status < 500) key.current = randomUUID();
-      if (r.data) return void (await reveal(r.data));
       const code = codeOf(r.error);
+      if (!keepSpinKey(r.response.status, code)) key.current = randomUUID();
+      if (r.data) return void (await reveal(r.data));
       if (code === "chances_changed") {
         setNotice(errorMessage("chances_changed")!);
         return void (await load());
       }
       setError(problemMessage(r.error));
-      if (code === "member_not_in_group") void reload();
+      if (code === "member_not_in_group") void reload().then(load); // the people may have changed: fresh list, fresh chances
     } catch {
-      setError(errorMessage("network")!);
+      setError(errorMessage("network")!); // no answer: keep the key, so a retry replays rather than spins again
     } finally {
       setBusy(false);
     }
@@ -131,7 +139,7 @@ export default function RouletteScreen() {
 
   const shares = preview ? percentages(preview.entries.map((e) => e.tickets)) : [];
   const winner = result ? nameOf(result.winnerMemberId) : null;
-  const moving = highlight !== null;
+  const locked = busy || revealing; // nothing changes while a spin is on its way or being shown
 
   return (
     <Screen>
@@ -140,7 +148,7 @@ export default function RouletteScreen() {
       <Card>
         <View accessibilityRole="radiogroup" style={styles.modes}>
           {MODES.map((m) => (
-            <Pressable key={m.value} accessibilityRole="radio" accessibilityState={{ checked: mode === m.value }}
+            <Pressable key={m.value} accessibilityRole="radio" accessibilityState={{ checked: mode === m.value, disabled: locked }} disabled={locked}
               onPress={() => changed({ mode: m.value })} style={[styles.mode, mode === m.value && styles.modeOn]}>
               <Text style={styles.body}>{m.label}</Text>
             </Pressable>
@@ -152,7 +160,7 @@ export default function RouletteScreen() {
         <Text style={styles.h2}>Who&apos;s at the table</Text>
         {members.map((m) => (
           <View key={m.id} style={[styles.person, highlight === m.id && styles.lit]}>
-            <Checkbox label={m.displayName} checked={inIt.includes(m.id)} disabled={busy || moving}
+            <Checkbox label={m.displayName} checked={inIt.includes(m.id)} disabled={locked}
               onChange={(on) => changed({ inIt: on ? [...inIt, m.id] : inIt.filter((id) => id !== m.id) })} />
           </View>
         ))}
@@ -168,7 +176,7 @@ export default function RouletteScreen() {
       )}
       {notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
       <ErrorBanner message={error} />
-      <Button title="Spin" onPress={() => void spin()} busy={busy} disabled={!online || !enough || !preview || moving} />
+      <Button title="Spin" onPress={() => void spin()} busy={busy} disabled={!online || !enough || !preview || locked} />
       {!online && <Text style={styles.muted}>Needs a connection</Text>}
       {result && winner && (
         <Card>
