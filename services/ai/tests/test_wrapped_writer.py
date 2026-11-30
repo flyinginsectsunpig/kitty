@@ -24,45 +24,45 @@ def answer(title="The Great Durban Braai Tour", **lines) -> str:
 
 
 def test_ai_lines_are_used_when_valid():
-    words = write(OneTurn(answer(total="Nine expenses and R 4 120,00 later, Durban was conquered.")), FACTS)
+    words = write(OneTurn(answer(total="Nine expenses and R 4 120,00 later, Durban was conquered.")), FACTS)[0]
     assert words.title == "The Great Durban Braai Tour"
     assert words.lines["total"] == "Nine expenses and R 4 120,00 later, Durban was conquered."
 
 
 def test_missing_lines_come_from_kitty():
-    words = write(OneTurn(answer(total="Durban, done.")), FACTS)
+    words = write(OneTurn(answer(total="Durban, done.")), FACTS)[0]
     assert words.lines["bigOne"] == "The big one: Beach house, R 2 400,00, paid by Thandi."
 
 
 def test_line_with_unknown_number_falls_back():
-    words = write(OneTurn(answer(total="R 9 999 well spent.")), FACTS)
+    words = write(OneTurn(answer(total="R 9 999 well spent.")), FACTS)[0]
     assert words.lines["total"].startswith("9 expenses, R 4 120,00 in all.")
 
 
 def test_too_long_title_falls_back():
-    assert write(OneTurn(answer(title="x" * 61)), FACTS).title == "Durban trip Wrapped"
+    assert write(OneTurn(answer(title="x" * 61)), FACTS)[0].title == "Durban trip Wrapped"
 
 
 def test_line_break_falls_back():
     assert (
-        write(OneTurn(answer(banker="Thandi\npaid")), FACTS).lines["banker"]
+        write(OneTurn(answer(banker="Thandi\npaid")), FACTS)[0].lines["banker"]
         == "Thandi covered 64% of everything. Legend."
     )
 
 
 def test_fenced_json_is_read():
-    words = write(OneTurn("```json\n" + answer(where="Mostly a beach house.") + "\n```"), FACTS)
+    words = write(OneTurn("```json\n" + answer(where="Mostly a beach house.") + "\n```"), FACTS)[0]
     assert words.lines["where"] == "Mostly a beach house."
 
 
 def test_not_json_is_unusable():
     with pytest.raises(UnusableOutput):
-        write(OneTurn("Here's your recap!"), FACTS)
+        write(OneTurn("Here's your recap!"), FACTS)[0]
 
 
 def test_the_model_never_sees_minor_units():
     chat = OneTurn(answer())
-    write(chat, FACTS)
+    write(chat, FACTS)[0]
     _, steps, _ = chat.seen[0]
     assert "412000" not in steps[0].text and '"minor"' not in steps[0].text
 

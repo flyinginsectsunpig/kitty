@@ -47,7 +47,7 @@ export default function GroupOverview() {
     <Screen onRefresh={() => void syncNow().finally(() => void state.reload())} refreshing={state.loading && state.data !== null}>
       <GroupNav groupId={groupId} active="" />
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
-      {online && <PlainEntry groupId={groupId} onChanged={() => void state.reload()} />}
+      <PlainEntry groupId={groupId} offline={!online} onChanged={() => void state.reload()} />
       <View style={styles.actions}>
         <Link href={`/groups/${groupId}/expenses/new`} asChild>
           <Button title="Add an expense" onPress={() => {}} />

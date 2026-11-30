@@ -15,7 +15,7 @@ import { colors, font, space } from "../../../theme";
 
 export default function GroupsScreen() {
   const ledger = useLedger();
-  const { signOutSafely, queue, syncNow } = useOffline();
+  const { signOutSafely, queue, syncNow, online } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
@@ -34,9 +34,10 @@ export default function GroupsScreen() {
       {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
       <WaitingToSync items={queue} showGroup />
       <Link href="/groups/new" asChild>
-        <Button title="New group" onPress={() => {}} />
+        <Button title="New group" disabled={!online} onPress={() => {}} />
       </Link>
-      {(groups.data?.length ?? 0) > 0 && <PlainEntry onChanged={() => void groups.reload()} />}
+      {!online && <Text style={styles.muted}>Needs a connection</Text>}
+      {(groups.data?.length ?? 0) > 0 && <PlainEntry offline={!online} onChanged={() => void groups.reload()} />}
       <LoadState state={groups}>
         {(list) =>
           list.length === 0 ? (

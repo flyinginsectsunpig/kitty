@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { clientIp } from "@/lib/client-ip";
-import { cardLimiter, parseCard } from "@/lib/wrapped-card";
+import { cardLimiter, declaredTooBig, limiterKey, parseCard } from "@/lib/wrapped-card";
 
 const card = { title: "The Great Durban Braai Tour", dates: "3 Jul 2026 - 6 Jul 2026", facts: ["9 expenses", "The big one", "Thandi, 64%"] };
 
@@ -64,5 +64,35 @@ describe("clientIp", () => {
     expect(clientIp(from("10.0.0.7"), false)).toBe("unknown");
     expect(clientIp(from("not-an-ip"), true)).toBe("unknown");
     expect(clientIp(from(), true)).toBe("unknown");
+  });
+});
+
+describe("limiterKey", () => {
+  test("an IPv6 address counts as its /64 network; IPv4 as itself", () => {
+    expect(limiterKey("2001:db8:1:2:aaaa:bbbb:cccc:dddd")).toBe(limiterKey("2001:db8:1:2::1"));
+    expect(limiterKey("2001:db8:1:3::1")).not.toBe(limiterKey("2001:db8:1:2::1"));
+    expect(limiterKey("10.0.0.7")).toBe("10.0.0.7");
+    expect(limiterKey("unknown")).toBe("unknown");
+    expect(limiterKey("::ffff:10.0.0.7")).toBe("10.0.0.7"); // an IPv4 address in IPv6 form is still itself
+    expect(limiterKey("::ffff:10.0.0.8")).not.toBe(limiterKey("::ffff:10.0.0.7"));
+  });
+});
+
+describe("cardLimiter when its table is full", () => {
+  test("drops expired and unthrottled windows first, so a throttled caller stays throttled", () => {
+    const allow = cardLimiter();
+    for (let i = 0; i < 30; i++) allow("a", 0);
+    expect(allow("a", 1)).toBe(false);
+    for (let i = 0; i < 10_001; i++) allow(`caller-${i}`, 2); // more callers than the table holds
+    expect(allow("a", 3)).toBe(false);
+    expect(allow("a", 60_001)).toBe(true);
+  });
+});
+
+describe("declaredTooBig", () => {
+  test("refuses a body that says it's over 2 KB before reading it", () => {
+    expect(declaredTooBig("2049")).toBe(true);
+    expect(declaredTooBig("2048")).toBe(false);
+    expect(declaredTooBig(null)).toBe(false); // no header: the read is still capped
   });
 });

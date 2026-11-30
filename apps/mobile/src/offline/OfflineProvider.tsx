@@ -51,9 +51,11 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     try {
       const result = await syncQueue(userKey, ledger);
       if (result.sent > 0 && live.current) setVersion((v) => v + 1);
+    } catch (e) {
+      console.warn("offline sync: storage failed; trying again on the next trigger", e); // never an unhandled crash
     } finally {
       if (live.current) setSyncing(false);
-      await refresh();
+      await refresh().catch((e) => console.warn("offline sync: couldn't read the queue", e));
     }
   }, [userKey, ledger, refresh]);
 

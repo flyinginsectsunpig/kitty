@@ -104,9 +104,9 @@ def accept(text: object, facts: dict, limit: int) -> bool:
     return True
 
 
-def write(chat: ChatModel, facts: dict) -> Words:
-    """The model's words where they pass, Kitty's own elsewhere. Raises the model's errors, and UnusableOutput when the
-    answer isn't the JSON asked for."""
+def write(chat: ChatModel, facts: dict) -> tuple[Words, bool]:
+    """The model's words where they pass, Kitty's own elsewhere, and whether any of the model's survived. Raises the
+    model's errors, and UnusableOutput when the answer isn't the JSON asked for."""
     seen = json.dumps(_as_text(group_facts(facts)), ensure_ascii=False)
     turn = chat.turn(SYSTEM, [Message("person", seen)], None)
     try:
@@ -119,10 +119,15 @@ def write(chat: ChatModel, facts: dict) -> Words:
     own = builtin(facts)
     title = answer.get("title")
     lines = answer.get("lines") if isinstance(answer.get("lines"), dict) else {}
-    chosen = {}
+    chosen, used = {}, False
     for key in MOMENTS:
         if key not in own.lines:
             continue
         line = lines.get(key)
-        chosen[key] = line.strip() if accept(line, facts, MAX_LINE) else own.lines[key]
-    return Words(title.strip() if accept(title, facts, MAX_TITLE) else own.title, chosen)
+        if accept(line, facts, MAX_LINE):
+            chosen[key], used = line.strip(), True
+        else:
+            chosen[key] = own.lines[key]
+    if accept(title, facts, MAX_TITLE):
+        return Words(title.strip(), chosen), True
+    return Words(own.title, chosen), used

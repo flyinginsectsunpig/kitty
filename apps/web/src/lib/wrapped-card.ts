@@ -41,14 +41,46 @@ export function parseCard(body: unknown): Card | null {
 
 const PER_MINUTE = 30;
 const WINDOW_MS = 60_000;
+const MAX_KEYS = 10_000;
 
-/** A fixed one-minute window per key (a caller's address): at most 30 cards a minute. */
+/** Refuses a body that declares itself too big, before reading any of it. */
+export function declaredTooBig(contentLength: string | null): boolean {
+  const n = contentLength === null ? NaN : Number(contentLength);
+  return Number.isFinite(n) && n > MAX_BODY_BYTES;
+}
+
+/**
+ * The limiter's key for an address: an IPv6 address counts as its /64 network (one home or phone gets a whole /64, so
+ * per-address limits there are no limit at all); IPv4 and "unknown" as they are.
+ */
+export function limiterKey(ip: string): string {
+  if (!ip.includes(":")) return ip;
+  const mapped = /^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i.exec(ip); // an IPv4 address in IPv6 form
+  if (mapped) return mapped[1]!;
+  const [head, tail = ""] = ip.split("::");
+  const left = head ? head.split(":") : [];
+  const right = tail ? tail.split(":") : [];
+  const groups = ip.includes("::") ? [...left, ...Array(8 - left.length - right.length).fill("0"), ...right] : left;
+  return `${groups.slice(0, 4).map((g) => g.replace(/^0+(?=.)/, "").toLowerCase()).join(":")}::/64`;
+}
+
+/**
+ * A fixed one-minute window per key: at most 30 cards a minute. The table is bounded: past its size, expired windows
+ * go first, then ones still under the limit, oldest first, so a caller being held back never gets a fresh start.
+ */
 export function cardLimiter(): (key: string, now: number) => boolean {
   const windows = new Map<string, { start: number; count: number }>();
+  const makeRoom = (now: number) => {
+    for (const [k, w] of windows) if (now - w.start >= WINDOW_MS) windows.delete(k);
+    for (const [k, w] of windows) {
+      if (windows.size < MAX_KEYS) break;
+      if (w.count < PER_MINUTE) windows.delete(k);
+    }
+  };
   return (key, now) => {
     const w = windows.get(key);
     if (!w || now - w.start >= WINDOW_MS) {
-      if (windows.size > 10_000) windows.clear(); // never grows without bound
+      if (!w && windows.size >= MAX_KEYS) makeRoom(now);
       windows.set(key, { start: now, count: 1 });
       return true;
     }

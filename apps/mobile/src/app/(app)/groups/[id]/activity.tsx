@@ -25,7 +25,7 @@ export default function ActivityScreen() {
             {entries.map((a) => (
               <View key={a.id} style={styles.entry}>
                 {a.entityType === "spin" && a.after ? (
-                  <SpinLine line={spinActivity(a.after as unknown as SpinDto, a.actorDisplayName)} />
+                  <SpinLine line={spinActivity(a.after as unknown as SpinDto)} />
                 ) : (
                   <Text testID="activity-line" style={styles.body}>
                     {`${a.actorDisplayName} ${a.action} ${describeActivity(a.entityType, (a.after ?? a.before) as ActivitySnapshot)}`}

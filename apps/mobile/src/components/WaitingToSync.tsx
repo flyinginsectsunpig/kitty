@@ -16,7 +16,7 @@ export function WaitingToSync({ items, showGroup = false }: { items: QueueItem[]
   if (items.length === 0) return null;
 
   const confirmDiscard = (item: QueueItem) =>
-    Alert.alert(`Discard "${item.body.description}"?`, "It was never added to the group, so nobody else will see a change.", [
+    Alert.alert(`Discard "${item.body.description}"?`, "This removes it from your phone only. If your first try reached Kitty before the connection dropped, it's already in the group.", [
       { text: "Keep", style: "cancel" },
       { text: "Discard", style: "destructive", onPress: () => void discard(item.id) },
     ]);

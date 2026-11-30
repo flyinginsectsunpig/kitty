@@ -38,9 +38,11 @@ public static class ExpenseEndpoints
         AuditWriter audit, Outbox outbox, ExpenseRates rates, Notifier notifier, TimeProvider clock, CancellationToken ct)
     {
         var caller = GroupMemberFilter.CallerMember(http);
+        // "Already saved" comes first: a phone replaying an expense whose first save landed (its idempotency record long
+        // gone) must hear that, even if the body would no longer pass, or it would invite entering it twice.
+        if (await db.Expenses.AnyAsync(x => x.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
         var validation = await ValidateAsync(groupId, body, db, ct);
         if (validation is not ExpenseValidation.Valid valid) return Invalid(validation);
-        if (await db.Expenses.AnyAsync(x => x.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
 
         var expense = NewExpense(groupId, body, valid.Shares, caller.User.Id, clock.NowMicros());
         var groupCurrency = await GroupCurrencyAsync(db, groupId, ct);

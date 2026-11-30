@@ -28,3 +28,13 @@ test("Kitty Wrapped tells the group's story one moment at a time, and draws a ca
   expect((await card.body()).subarray(1, 4).toString()).toBe("PNG");
   await close();
 });
+
+test("the share card needs no session (the Android app asks for it without one)", async ({ playwright }, info) => {
+  const anonymous = await playwright.request.newContext({ baseURL: info.project.use.baseURL });
+  const card = await anonymous.post("/wrapped/card", { data: { title: "Durban", dates: "1 Dec 2026", facts: ["R 500 in all"] } });
+  expect(card.status()).toBe(200);
+  expect(card.headers()["content-type"]).toBe("image/png");
+  const tooBig = await anonymous.post("/wrapped/card", { data: { title: "x".repeat(3000), dates: "d", facts: ["f"] } });
+  expect(tooBig.status()).toBe(400);
+  await anonymous.dispose();
+});

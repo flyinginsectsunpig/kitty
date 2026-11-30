@@ -41,6 +41,7 @@ export default function RouletteScreen() {
   const [inIt, setInIt] = useState<string[]>(members.map((m) => m.id));
   const [preview, setPreview] = useState<SpinPreviewDto | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null); // the chances' own, cleared when they load
   const [notice, setNotice] = useState<string | null>(null);
   const [result, setResult] = useState<SpinDto | null>(null);
   const [highlight, setHighlight] = useState<string | null>(null);
@@ -57,17 +58,23 @@ export default function RouletteScreen() {
   const load = useCallback(async () => {
     const request = ++latest.current;
     setPreview(null);
+    setPreviewError(null);
     if (!online || ids.length < 2) return;
     try {
       const r = await ledger.GET("/groups/{groupId}/spins/preview", { params: { path: { groupId: group.id }, query: { mode, memberIds: ids } } });
       if (request !== latest.current) return; // a newer choice of people or mode is on its way
-      if (r.data) setPreview(r.data);
-      else setError(problemMessage(r.error));
+      if (r.data) {
+        setPreview(r.data);
+        setPreviewError(null);
+      } else {
+        setPreviewError(problemMessage(r.error));
+        if (codeOf(r.error) === "member_not_in_group") void reload(); // the people changed: fresh list, then chances
+      }
     } catch {
-      if (request === latest.current) setError(errorMessage("network")!);
+      if (request === latest.current) setPreviewError(errorMessage("network")!);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ledger, group.id, mode, idsKey, online]);
+  }, [ledger, group.id, mode, idsKey, online, reload]);
 
   useEffect(() => void load(), [load]);
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
@@ -175,7 +182,7 @@ export default function RouletteScreen() {
         </Card>
       )}
       {notice && <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text>}
-      <ErrorBanner message={error} />
+      <ErrorBanner message={error ?? previewError} />
       <Button title="Spin" onPress={() => void spin()} busy={busy} disabled={!online || !enough || !preview || locked} />
       {!online && <Text style={styles.muted}>Needs a connection</Text>}
       {result && winner && (
