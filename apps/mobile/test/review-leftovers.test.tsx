@@ -7,10 +7,11 @@ import type { AiClient } from "../src/ai";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Roulette from "../src/app/(app)/groups/[id]/roulette";
 import Wrapped from "../src/app/(app)/groups/[id]/wrapped";
+import Overview from "../src/app/(app)/groups/[id]/index";
 import Groups from "../src/app/(app)/groups/index";
 import { WaitingToSync } from "../src/components/WaitingToSync";
 import { useCachedLoad } from "../src/hooks/useCachedLoad";
-import { writeCache } from "../src/offline/cache";
+import { readCache, writeCache } from "../src/offline/cache";
 import { enqueue, listQueue } from "../src/offline/queue";
 import { useOffline } from "../src/offline/OfflineProvider";
 import { fakeLedger, json } from "./support/fake-ledger";
@@ -51,8 +52,28 @@ test("offline, the groups list's New group and sentence box need a connection", 
   const { client } = fakeLedger(groupRoutes({ "GET /groups": () => json(200, [{ id: G, name: "Flat 4B", baseCurrency: "ZAR", memberCount: 2, myNet: [] }]) }));
   await renderApp({ "(app)/groups/index": Groups }, client, "/groups");
   await waitFor(() => expect(screen.getByRole("button", { name: "New group" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true })));
-  expect(screen.queryByLabelText("Add an expense or a reminder in a sentence")).toBeNull();
-  expect(screen.getByText("Needs a connection")).toBeTruthy();
+  expect(screen.getAllByText("Needs a connection").length).toBeGreaterThan(0);
+});
+
+test.each([
+  ["the groups list", "/groups"],
+  ["a group's page", `/groups/${G}`],
+])("what you typed in the sentence box survives a connection blip on %s, and Go waits for the connection", async (_name, url) => {
+  const { client } = fakeLedger(groupRoutes({
+    "GET /groups": () => json(200, [{ id: G, name: "Flat 4B", baseCurrency: "ZAR", memberCount: 2, myNet: [] }]),
+    [`GET /groups/${G}/balances`]: () => json(200, { currencies: [], converted: null }),
+    [`GET /groups/${G}/table-sessions`]: () => json(200, []),
+    [`GET /groups/${G}/recurring`]: () => json(200, []),
+    [`GET /groups/${G}/expenses`]: () => json(200, { items: [], nextCursor: null }),
+  }));
+  await renderApp({ "(app)/groups/index": Groups, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview }, client, url);
+  await fireEvent.changeText(await screen.findByLabelText("Add an expense or a reminder in a sentence"), "petrol R600 with Sam");
+  await goOnline(false);
+  expect(screen.getByLabelText("Add an expense or a reminder in a sentence").props.value).toBe("petrol R600 with Sam");
+  expect(screen.getByRole("button", { name: "Go" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  await goOnline(true);
+  expect(screen.getByLabelText("Add an expense or a reminder in a sentence").props.value).toBe("petrol R600 with Sam");
+  expect(screen.getByRole("button", { name: "Go" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
 });
 
 test("a slow failed load never replaces newer data, or puts the offline note over it", async () => {
@@ -90,6 +111,33 @@ test("a slow failed load never replaces newer data, or puts the offline note ove
   expect(screen.getByText("error: none")).toBeTruthy();
 });
 
+test("a slow older answer never overwrites the newer offline copy", async () => {
+  let answer: (() => void) | undefined;
+  let next = "first";
+  function Probe() {
+    const state = useCachedLoad<string>("copy", (): Promise<{ data: string; response: Response }> => {
+      const data = next;
+      if (data !== "old") return Promise.resolve({ data, response: new Response(null, { status: 200 }) });
+      return new Promise((resolve) => (answer = () => resolve({ data, response: new Response(null, { status: 200 }) })));
+    }, []);
+    return (
+      <Pressable accessibilityRole="button" onPress={() => void state.reload()}>
+        <Text>{`Reload ${state.data ?? "-"}`}</Text>
+      </Pressable>
+    );
+  }
+  await renderApp({ "(app)/copy": Probe }, fakeLedger(groupRoutes()).client, "/copy");
+  await screen.findByText("Reload first");
+  next = "old";
+  await fireEvent.press(screen.getByRole("button", { name: "Reload first" })); // slow
+  next = "new";
+  await fireEvent.press(screen.getByRole("button", { name: "Reload first" })); // answers at once
+  await screen.findByText("Reload new");
+  await act(async () => answer!());
+  await act(() => new Promise<void>((r) => require("timers").setTimeout(r, 50)));
+  expect((await readCache<string>("test-user", "copy"))?.data).toBe("new");
+});
+
 test("a storage failure during a sync is caught, not left to crash", async () => {
   const body = { id: "e9", description: "Taxi", category: "transport", currency: "ZAR", amountMinor: 100, occurredOn: "2026-11-30",
     payers: [{ memberId: ME, amountMinor: 100 }], split: { method: "equal", participants: [{ memberId: ME, value: null }] }, version: null } as ExpenseWriteDto;
@@ -125,11 +173,58 @@ describe("Who pays? (6b)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  test("a preview error doesn't linger once fewer than two are picked", async () => {
+    const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/spins/preview`]: () => json(503, { code: "unexpected" }) }));
+    await renderApp(routes, client, `/groups/${G}/roulette`);
+    await screen.findByRole("alert");
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Sam" }));
+    expect(await screen.findByText("Pick at least two people.")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   test("a preview refused as not-in-this-group reloads the people", async () => {
     const { client, calls } = fakeLedger(groupRoutes({ [`GET /groups/${G}/spins/preview`]: () => json(400, { code: "member_not_in_group" }) }));
     await renderApp(routes, client, `/groups/${G}/roulette`);
     await screen.findByRole("alert");
     await waitFor(() => expect(calls.filter((c) => c.method === "GET" && c.path === `/groups/${G}`).length).toBeGreaterThanOrEqual(2));
+  });
+});
+
+describe("Wrapped's dates and the story shown always match (6c)", () => {
+  const R = (minor: number) => ({ currency: "ZAR", minor, text: `R ${minor / 100},00` });
+  const story = (name: string) => ({ groupName: name, from: null, to: null, firstOn: "2026-07-03", lastOn: "2026-07-04", empty: false, excludedCount: 0,
+    group: { total: R(50000), count: 2, memberCount: 2, perPerson: R(25000), bigOne: null, banker: null, topCategory: null, busiestDay: null },
+    you: { share: R(25000), count: 2 } });
+  const ai = { wrapped: async () => ({ error: "ai_unavailable" }) } as unknown as AiClient;
+  const routes = { "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/wrapped": Wrapped };
+
+  test("switching to other dates and straight back shows the first dates' story", async () => {
+    let release: (() => void) | undefined;
+    const { client } = fakeLedger(groupRoutes({
+      [`GET /groups/${G}/wrapped`]: async (req) => {
+        if (!new URL(req.url).searchParams.get("from")) return json(200, story("All"));
+        await new Promise<void>((r) => (release = r)); // "This year" is slow
+        return json(200, story("Year"));
+      },
+    }));
+    await renderApp(routes, client, `/groups/${G}/wrapped`, ai);
+    await screen.findByText("All Wrapped");
+    await fireEvent.press(screen.getByRole("button", { name: "This year" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Everything" }));
+    await waitFor(() => expect(release).toBeDefined());
+    await act(async () => release!());
+    await act(() => new Promise<void>((r) => require("timers").setTimeout(r, 50)));
+    expect(screen.getByText("All Wrapped")).toBeTruthy();
+    expect(screen.queryByText("Year Wrapped")).toBeNull();
+  });
+
+  test("changing the dates offline doesn't leave the old story under the new dates", async () => {
+    const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/wrapped`]: () => json(200, story("All")) }));
+    await renderApp(routes, client, `/groups/${G}/wrapped`, ai);
+    await screen.findByText("All Wrapped");
+    await goOnline(false);
+    await fireEvent.press(screen.getByRole("button", { name: "This year" }));
+    expect(screen.queryByText("All Wrapped")).toBeNull();
   });
 });
 

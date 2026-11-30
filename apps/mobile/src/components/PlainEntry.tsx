@@ -50,10 +50,13 @@ export function PlainEntry({
   groupId,
   onChanged,
   initial,
+  offline = false,
 }: {
   groupId?: string;
   onChanged?: () => void;
   initial?: { draft: PlainDraft; draftId: string };
+  /** No connection: what's typed stays, but nothing can be sent until it's back. */
+  offline?: boolean;
 }) {
   const ai = useAi();
   const ledger = useLedger();
@@ -226,9 +229,9 @@ export function PlainEntry({
           placeholder={routeFirst(turns) === "ask" ? "Ask a follow-up" : "petrol R600 with Sam, or: how much do I owe?"}
           placeholderTextColor={colors.faint}
           returnKeyType="go"
-          onSubmitEditing={() => text.trim() && !reading && void say(text.trim())}
+          onSubmitEditing={() => text.trim() && !reading && !offline && void say(text.trim())}
         />
-        <Button title="Go" busy={reading} disabled={!text.trim()} onPress={() => void say(text.trim())} />
+        <Button title="Go" busy={reading} disabled={!text.trim() || offline} onPress={() => void say(text.trim())} />
       </View>
       <Text style={styles.note}>{NOTICE}</Text>
       {turns.length > 0 && <Button title="New conversation" variant="secondary" disabled={reading} onPress={startOver} />}
@@ -241,7 +244,7 @@ export function PlainEntry({
       {draft && (
         <DraftCard
           draft={draft}
-          busy={reading || save.busy || send.busy || pay.busy}
+          busy={reading || save.busy || send.busy || pay.busy || offline}
           onPick={(i, memberId) => setDraft(applyPick(draft, i, memberId))}
           onPickGroup={(id) => void read(() => ai.resolve(draft.parsed, id))}
           onPickCounterpart={(memberId) => pickCounterpart(draft, memberId)}

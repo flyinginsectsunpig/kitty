@@ -58,6 +58,7 @@ export default function RouletteScreen() {
   const load = useCallback(async () => {
     const request = ++latest.current;
     setPreview(null);
+    setPreviewError(null);
     if (!online || ids.length < 2) return;
     try {
       const r = await ledger.GET("/groups/{groupId}/spins/preview", { params: { path: { groupId: group.id }, query: { mode, memberIds: ids } } });

@@ -27,6 +27,7 @@ export function useCachedLoad<T>(name: string, load: () => Promise<LedgerResult<
       return { data: copy.data, response: new Response(null, { status: 200 }) };
     }
     try {
+      if (request !== latest.current) return result; // a newer load is on its way: it saves its own copy
       if (userKey && result.response.status === 404) await dropCache(userKey, name);
       else if (userKey && result.data !== undefined) await writeCache(userKey, name, result.data);
     } catch (e) {

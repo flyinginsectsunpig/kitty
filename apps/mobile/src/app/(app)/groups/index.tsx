@@ -37,7 +37,7 @@ export default function GroupsScreen() {
         <Button title="New group" disabled={!online} onPress={() => {}} />
       </Link>
       {!online && <Text style={styles.muted}>Needs a connection</Text>}
-      {online && (groups.data?.length ?? 0) > 0 && <PlainEntry onChanged={() => void groups.reload()} />}
+      {(groups.data?.length ?? 0) > 0 && <PlainEntry offline={!online} onChanged={() => void groups.reload()} />}
       <LoadState state={groups}>
         {(list) =>
           list.length === 0 ? (

@@ -45,13 +45,14 @@ export default function WrappedScreen() {
   const shownFor = useRef<string | null>(null); // which group and dates the story on screen is for
 
   useEffect(() => {
-    if (!online) return; // a brief drop keeps the story where it is; nothing new can load until it's back
     const key = `${group.id}:${preset}`;
-    if (shownFor.current === key) return; // back online with this story already up: keep the person's place
-    const request = ++latest.current;
+    if (shownFor.current === key) return; // this story is already up (back online after a blip): keep the place
+    const request = ++latest.current; // anything still on its way is for other dates now
+    shownFor.current = null;
     setLoaded(null);
     setAt(0);
     setError(null);
+    if (!online) return; // nothing new can load until the connection is back
     const range = wrappedRange(preset, today());
     void (async () => {
       try {
