@@ -3,6 +3,7 @@ import Link from "next/link";
 import { GroupNav } from "@/components/GroupNav";
 import { WrappedStory } from "@/components/WrappedStory";
 import { wrappedWords } from "@/lib/ai";
+import { calendarDate } from "@/lib/dates";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
 
@@ -13,8 +14,6 @@ const PRESETS: { value: WrappedPreset; label: string }[] = [
   { value: "lastMonth", label: "Last month" },
 ];
 
-const ISO = /^\d{4}-\d{2}-\d{2}$/;
-const dateOrUndefined = (v?: string) => (v && ISO.test(v) ? v : undefined);
 /** Today in South Africa, as "YYYY-MM-DD". */
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg" }).format(new Date());
 
@@ -30,8 +29,8 @@ export default async function WrappedPage({
   const { ledger, group } = await loadGroup(id);
 
   // Custom dates win over a preset; dates the wrong way round are ignored rather than an error page.
-  const from = dateOrUndefined(sp.from);
-  const to = dateOrUndefined(sp.to);
+  const from = calendarDate(sp.from); // a hand-edited 2026-02-31 is ignored, not an error page
+  const to = calendarDate(sp.to);
   const custom = (from || to) && !(from && to && from > to) ? { from, to } : null;
   const preset = PRESETS.find((p) => p.value === sp.range)?.value ?? "everything";
   const range = custom ?? wrappedRange(preset, today());

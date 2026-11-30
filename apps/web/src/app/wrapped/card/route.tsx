@@ -1,7 +1,7 @@
 import { ImageResponse } from "next/og";
 import { NextResponse, type NextRequest } from "next/server";
 import { clientIp } from "@/lib/client-ip";
-import { cardLimiter, MAX_BODY_BYTES, parseCard } from "@/lib/wrapped-card";
+import { cardLimiter, declaredTooBig, limiterKey, MAX_BODY_BYTES, parseCard } from "@/lib/wrapped-card";
 
 const allow = cardLimiter();
 const noStore = { "Cache-Control": "no-store" };
@@ -12,8 +12,11 @@ const noStore = { "Cache-Control": "no-store" };
  * tight caps, at most 30 a minute per caller.
  */
 export async function POST(request: NextRequest) {
-  if (!allow(clientIp(request.headers, process.env.TRUST_PROXY_HEADERS === "true"), Date.now())) {
+  if (!allow(limiterKey(clientIp(request.headers, process.env.TRUST_PROXY_HEADERS === "true")), Date.now())) {
     return NextResponse.json({ code: "rate_limited" }, { status: 429, headers: noStore });
+  }
+  if (declaredTooBig(request.headers.get("content-length"))) {
+    return NextResponse.json({ code: "validation_failed" }, { status: 400, headers: noStore });
   }
   const raw = await request.text();
   let card = null;
