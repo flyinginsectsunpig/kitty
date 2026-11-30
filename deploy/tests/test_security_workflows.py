@@ -157,6 +157,16 @@ def test_ai_runtime_security_updates_are_never_served_from_cache():
     assert "DEBIAN_FRONTEND=noninteractive" in dockerfile
 
 
+def test_web_runtime_gets_alpine_security_updates_never_from_cache():
+    # node:24-alpine lags Alpine's fixes (openssl, zlib): the runtime stage upgrades them, uncached like ai's.
+    build = workflow("images.yml")["jobs"]["build"]
+    web = next(m for m in build["strategy"]["matrix"]["include"] if m["name"] == "kitty-web")
+    assert web.get("no-cache-filters") == "runtime"
+    dockerfile = (REPO / "apps" / "web" / "Dockerfile").read_text(encoding="utf-8")
+    runtime = dockerfile[re.search(r"^FROM node:\S+ AS runtime$", dockerfile, re.M).end():]
+    assert re.search(r"^RUN apk upgrade --no-cache\b", runtime, re.M)
+
+
 def test_dependabot_never_proposes_a_base_image_major():
     # No PR builds an image, so a major (.NET 11 runtime for a net10.0 app) would merge green and break production.
     updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
