@@ -4,6 +4,8 @@ import { formatMoney } from "@kitty/money";
 import { Link } from "expo-router";
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ActionTile } from "../../../../components/ActionTile";
+import { BalanceSummary } from "../../../../components/BalanceSummary";
 import { Button } from "../../../../components/Button";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
 import { GroupNav } from "../../../../components/GroupNav";
@@ -17,6 +19,7 @@ import { WaitingToSync } from "../../../../components/WaitingToSync";
 import { useOffline } from "../../../../offline/OfflineProvider";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
+import { friendlyDay, localToday } from "../../../../lib/day-month";
 import { colors, font, space } from "../../../../theme";
 
 const PAGE = 30;
@@ -25,7 +28,7 @@ const pageKey = (items: ExpenseDto[]) => items.map((e) => `${e.id}:${e.version}`
 
 export default function GroupOverview() {
   const ledger = useLedger();
-  const { group } = useGroup();
+  const { group, me } = useGroup();
   const groupId = group.id;
   const { online, pendingFor, syncNow } = useOffline();
   const path = { params: { path: { groupId } } };
@@ -47,22 +50,25 @@ export default function GroupOverview() {
     <Screen onRefresh={() => void syncNow().finally(() => void state.reload())} refreshing={state.loading && state.data !== null}>
       <GroupNav groupId={groupId} active="" />
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
-      <PlainEntry groupId={groupId} offline={!online} onChanged={() => void state.reload()} />
+      {state.data && <BalanceSummary balances={state.data.balances} meId={me.id} />}
       <View style={styles.actions}>
         <Link href={`/groups/${groupId}/expenses/new`} asChild>
           <Button title="Add an expense" onPress={() => {}} />
         </Link>
-        <Link href={`/groups/${groupId}/table/new`} asChild>
-          <Button title="Split a bill at the table" variant="secondary" disabled={!online} onPress={() => {}} />
-        </Link>
-        <Link href={`/groups/${groupId}/roulette`} asChild>
-          <Button title="Who pays?" variant="secondary" disabled={!online} onPress={() => {}} />
-        </Link>
-        <Link href={`/groups/${groupId}/wrapped`} asChild>
-          <Button title="Kitty Wrapped" variant="secondary" disabled={!online} onPress={() => {}} />
-        </Link>
+        <View style={styles.tiles}>
+          <Link href={`/groups/${groupId}/table/new`} asChild>
+            <ActionTile glyph="🧾" label="At the table" accessibilityLabel="Split a bill at the table" disabled={!online} />
+          </Link>
+          <Link href={`/groups/${groupId}/roulette`} asChild>
+            <ActionTile glyph="🎲" label="Who pays?" accessibilityLabel="Who pays?" disabled={!online} />
+          </Link>
+          <Link href={`/groups/${groupId}/wrapped`} asChild>
+            <ActionTile glyph="🎁" label="Wrapped" accessibilityLabel="Kitty Wrapped" disabled={!online} />
+          </Link>
+        </View>
         {!online && <Text style={styles.muted}>Needs a connection</Text>}
       </View>
+      <PlainEntry groupId={groupId} offline={!online} onChanged={() => void state.reload()} />
       <WaitingToSync items={pendingFor(groupId)} />
       <LoadState state={state}>
         {({ balances, tables, first, recurring }) => (
@@ -169,6 +175,7 @@ function Expenses({ groupId, first }: { groupId: string; first: { items: Expense
   const [cursor, setCursor] = useState(first.nextCursor);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const today = localToday();
 
   async function more() {
     if (!cursor) return;
@@ -196,7 +203,8 @@ function Expenses({ groupId, first }: { groupId: string; first: { items: Expense
       ) : (
         items.map((e) => {
           const myShare = e.shares.find((s) => s.memberId === me.id)?.amountMinor ?? 0;
-          const payer = e.payers.length === 1 ? nameOf(e.payers[0]!.memberId) : `${e.payers.length} people`;
+          const only = e.payers.length === 1 ? e.payers[0]!.memberId : null;
+          const payer = only === null ? `${e.payers.length} people` : only === me.id ? "You" : nameOf(only);
           return (
             <Link key={e.id} href={`/groups/${groupId}/expenses/${e.id}`} asChild>
               <Pressable accessibilityRole="link">
@@ -205,7 +213,7 @@ function Expenses({ groupId, first }: { groupId: string; first: { items: Expense
                     <View style={styles.grow}>
                       <Text style={styles.name} numberOfLines={1}>{e.description}</Text>
                       <Text style={styles.small}>
-                        {e.occurredOn} · {payer} paid {expenseAmounts(e, group.baseCurrency)}
+                        {friendlyDay(e.occurredOn, today)} · {payer} paid {expenseAmounts(e, group.baseCurrency)}
                       </Text>
                     </View>
                     <Text style={styles.muted}>{myShare > 0 ? `your share ${formatMoney(myShare, e.currency)}` : "not involved"}</Text>
@@ -224,6 +232,7 @@ function Expenses({ groupId, first }: { groupId: string; first: { items: Expense
 
 const styles = StyleSheet.create({
   actions: { gap: space.sm },
+  tiles: { flexDirection: "row", gap: space.sm },
   section: { gap: space.sm },
   line: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.md },
   grow: { flex: 1, gap: 2 },

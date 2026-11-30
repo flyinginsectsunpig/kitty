@@ -151,13 +151,25 @@ test("New conversation clears it", async () => {
   expect(ai.asked[1]).toEqual([{ role: "person", text: "and Sam?" }]);
 });
 
-test("the notice says questions send what Kitty looks up", async () => {
+const NOTICE_TEXT =
+  "What you type is sent to an AI model: Google's Gemini, unless this Kitty server runs its own. For questions, so are the details Kitty looks up to answer them: amounts, descriptions and names from your groups.";
+
+test("the notice says questions send what Kitty looks up, from the moment you start typing", async () => {
   await open(fakeAi([], []).client);
-  expect(
-    await screen.findByText(
-      "What you type is sent to an AI model: Google's Gemini, unless this Kitty server runs its own. For questions, so are the details Kitty looks up to answer them: amounts, descriptions and names from your groups.",
-    ),
-  ).toBeTruthy();
+  const field = await screen.findByLabelText("Add an expense or a reminder in a sentence");
+  expect(screen.queryByText(NOTICE_TEXT)).toBeNull(); // nothing can be sent yet: the page stays short
+
+  await fireEvent(field, "focus");
+  expect(await screen.findByText(NOTICE_TEXT)).toBeTruthy();
+});
+
+test("the notice stays while there is text, even after the field loses focus", async () => {
+  await open(fakeAi([], []).client);
+  const field = await screen.findByLabelText("Add an expense or a reminder in a sentence");
+  await fireEvent(field, "focus");
+  await fireEvent.changeText(field, "petrol R600");
+  await fireEvent(field, "blur");
+  expect(screen.getByText(NOTICE_TEXT)).toBeTruthy();
 });
 
 test("after a cancelled card, the next entry goes straight to parse", async () => {

@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import * as Notifications from "expo-notifications";
 import { Text } from "react-native";
+import Account from "../src/app/(app)/account";
 import GroupsIndex from "../src/app/(app)/groups/index";
 import NotificationsScreen from "../src/app/(app)/notifications";
 import { registerDevice } from "../src/notifications/registerDevice";
@@ -64,7 +65,7 @@ test("sign-out forgets the device", async () => {
     "POST /me/devices": () => json(204),
     "POST /me/devices/forget": () => json(204),
   });
-  const { store } = await renderApp({ "(app)/groups/index": GroupsIndex }, client, "/groups");
+  const { store } = await renderApp({ "(app)/account": Account }, client, "/account");
   await fireEvent.press(await screen.findByText("Sign out"));
 
   await waitFor(() => expect(store.data.has("kitty.tokens")).toBe(false));
@@ -82,7 +83,7 @@ test("signing out offline, or with notifications switched off, still stops this 
       throw new TypeError("Network request failed");
     },
   });
-  const { store } = await renderApp({ "(app)/groups/index": GroupsIndex }, client, "/groups");
+  const { store } = await renderApp({ "(app)/account": Account }, client, "/account");
   await fireEvent.press(await screen.findByText("Sign out"));
 
   await waitFor(() => expect(store.data.has("kitty.tokens")).toBe(false));

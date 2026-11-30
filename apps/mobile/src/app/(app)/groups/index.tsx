@@ -3,6 +3,7 @@ import { formatMoney } from "@kitty/money";
 import { Link, Stack } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useOffline } from "../../../offline/OfflineProvider";
+import { Avatar } from "../../../components/Avatar";
 import { Button } from "../../../components/Button";
 import { PlainEntry } from "../../../components/PlainEntry";
 import { Card, LoadState, Screen } from "../../../components/Screen";
@@ -15,7 +16,7 @@ import { colors, font, space } from "../../../theme";
 
 export default function GroupsScreen() {
   const ledger = useLedger();
-  const { signOutSafely, queue, syncNow, online } = useOffline();
+  const { queue, syncNow, online } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
@@ -25,9 +26,11 @@ export default function GroupsScreen() {
         options={{
           title: "Your groups",
           headerRight: () => (
-            <Pressable accessibilityRole="button" onPress={() => void signOutSafely()} hitSlop={12}>
-              <Text style={styles.headerLink}>Sign out</Text>
-            </Pressable>
+            <Link href="/account" asChild>
+              <Pressable accessibilityRole="link" accessibilityLabel="Account" hitSlop={12}>
+                <Text style={styles.headerLink}>Account</Text>
+              </Pressable>
+            </Link>
           ),
         }}
       />
@@ -49,39 +52,43 @@ export default function GroupsScreen() {
           )
         }
       </LoadState>
-      <Link href="/notifications" style={styles.footerLink}>
-        Notification settings
-      </Link>
     </Screen>
   );
 }
 
 function GroupRow({ group: g }: { group: GroupSummaryDto }) {
+  const people = `${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`;
+  const balances =
+    g.myNet.length === 0
+      ? ["Settled up"]
+      : g.myNet.map((n) => `${n.netMinor > 0 ? "You're owed" : "You owe"} ${formatMoney(Math.abs(n.netMinor), n.currency)}`);
   return (
     <Link href={{ pathname: "/groups/[id]", params: { id: g.id } }} asChild>
-      <Pressable accessibilityRole="link">
-        <Card>
-          <View style={styles.row}>
-            <View style={styles.grow}>
-              <Text style={styles.name}>{g.name}</Text>
-              <Text style={styles.muted}>
-                {g.memberCount} {g.memberCount === 1 ? "person" : "people"}
-              </Text>
+      <Pressable accessibilityRole="link" accessibilityLabel={[g.name, people, ...balances].join(", ")}>
+        {({ pressed }) => (
+          <Card>
+            <View style={[styles.row, pressed && styles.pressed]}>
+              <Avatar name={g.name} />
+              <View style={styles.grow}>
+                <Text style={styles.name} numberOfLines={1}>
+                  {g.name}
+                </Text>
+                <Text style={styles.muted}>{people}</Text>
+              </View>
+              <View style={styles.right}>
+                {g.myNet.length === 0 ? (
+                  <Text style={styles.muted}>Settled up</Text>
+                ) : (
+                  g.myNet.map((n, i) => (
+                    <Text key={n.currency} style={n.netMinor > 0 ? styles.owed : styles.owes}>
+                      {balances[i]}
+                    </Text>
+                  ))
+                )}
+              </View>
             </View>
-            <View style={styles.right}>
-              {g.myNet.length === 0 ? (
-                <Text style={styles.muted}>Settled up</Text>
-              ) : (
-                g.myNet.map((n) => (
-                  <Text key={n.currency} style={n.netMinor > 0 ? styles.owed : styles.owes}>
-                    {n.netMinor > 0 ? "You're owed " : "You owe "}
-                    {formatMoney(Math.abs(n.netMinor), n.currency)}
-                  </Text>
-                ))
-              )}
-            </View>
-          </View>
-        </Card>
+          </Card>
+        )}
       </Pressable>
     </Link>
   );
@@ -93,8 +100,8 @@ const styles = StyleSheet.create({
   right: { alignItems: "flex-end", gap: space.xs },
   name: { fontSize: font.base, fontWeight: "600", color: colors.text },
   muted: { fontSize: font.sm, color: colors.muted },
-  owed: { fontSize: font.sm, color: colors.owed },
-  owes: { fontSize: font.sm, color: colors.owes },
+  owed: { fontSize: font.sm, fontWeight: "600", color: colors.owed },
+  owes: { fontSize: font.sm, fontWeight: "600", color: colors.owes },
+  pressed: { opacity: 0.7 },
   headerLink: { color: colors.brand600, fontSize: font.base, fontWeight: "600" },
-  footerLink: { color: colors.brand600, fontSize: font.sm, textAlign: "center", paddingVertical: space.md },
 });

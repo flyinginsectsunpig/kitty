@@ -71,6 +71,7 @@ test("offline, a repeating expense can't be saved and says it needs a connection
   const { client, calls } = fakeLedger(groupRoutes());
   await renderApp(routes, client, `/groups/${G}/expenses/new`);
   await fillNew();
+  await fireEvent.press(screen.getByRole("button", { name: /^More options/ }));
   await fireEvent.press(screen.getByText("Every month"));
   await fireEvent.press(screen.getByText(/^Save expense/));
   expect(await screen.findByText("Needs a connection.")).toBeTruthy();

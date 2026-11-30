@@ -11,13 +11,15 @@ import {
 } from "@kitty/core";
 import { convertMinor, formatMoney, parseMoney, parseRate, previewSplit, type SplitMethod } from "@kitty/money";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAction, type LedgerResult } from "../hooks/useAction";
 import { colors, font, radius, space } from "../theme";
 import { Button } from "./Button";
 import { Checkbox } from "./Checkbox";
 import { Chips } from "./Chips";
 import { CurrencyPicker } from "./CurrencyPicker";
+import { DateField } from "./DateField";
 import { ErrorBanner } from "./ErrorBanner";
 import { Card } from "./Screen";
 import { TextField } from "./TextField";
@@ -44,13 +46,15 @@ const METHODS: { value: SplitMethod; label: string; hint: string }[] = [
 ];
 
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** What `newExpenseForm` starts with (packages/core). */
+const DEFAULT_CATEGORY = "other";
 const title = (c: string) => c[0]!.toUpperCase() + c.slice(1);
 
 /**
  * The expense form (web's, natively). The same id and Idempotency-Key are kept until the save succeeds, so a retry
  * after a dropped connection can't create a second expense.
  */
-export function ExpenseForm({ members, initial, submitLabel, save, saveRecurring, onSaved, groupCurrency, fetchRate, saved, repeat: repeatOptions }: {
+export function ExpenseForm({ members, initial, submitLabel, save, saveRecurring, onSaved, groupCurrency, fetchRate, saved, repeat: repeatOptions, stickySubmit = false }: {
   members: Member[];
   initial: ExpenseFormState;
   submitLabel: string;
@@ -63,9 +67,19 @@ export function ExpenseForm({ members, initial, submitLabel, save, saveRecurring
   fetchRate: FetchRate;
   saved?: SavedRate;
   repeat?: RepeatOptions;
+  /**
+   * The form fills the screen and scrolls on its own, with Save (and any problem) fixed below it. For a screen that
+   * shows only this form; leave it off where other buttons follow the form.
+   */
+  stickySubmit?: boolean;
 }) {
+  const insets = useSafeAreaInsets();
   const [state, setState] = useState<ExpenseFormState>(initial);
   const [repeat, setRepeat] = useState<Repeat>(repeatOptions?.initial ?? "none");
+  // Repeat and Category start folded away only while they hold their defaults; anything chosen stays in view.
+  const [moreOpen, setMoreOpen] = useState(
+    () => !!repeatOptions?.required || (repeatOptions?.initial ?? "none") !== "none" || initial.category !== DEFAULT_CATEGORY,
+  );
   const [endsOn, setEndsOn] = useState(repeatOptions?.endsOn ?? "");
   const [quote, setQuote] = useState<Quote>(null);
   const foreign = state.currency !== groupCurrency;
@@ -129,36 +143,20 @@ export function ExpenseForm({ members, initial, submitLabel, save, saveRecurring
   }
 
   const method = METHODS.find((m) => m.value === state.method)!;
-  return (
-    <Card>
-      <ErrorBanner message={action.error} />
+  const fields = (
+    <>
       <TextField label="What was it for?" value={state.description} onChangeText={(v) => set("description", v)} maxLength={120} placeholder="Groceries, Uber, electricity…" />
       <TextField label="Amount" value={state.amount} onChangeText={(v) => set("amount", v)} keyboardType="decimal-pad" placeholder="0.00" />
       <CurrencyPicker label="Currency" value={state.currency} onChange={(v) => setState((s) => ({ ...s, currency: v, fxRate: "" }))} />
       <Chips label="Paid by" options={members.map((m) => m.id)} value={state.payerId} onChange={(v) => set("payerId", v)} render={nameOf} />
-      <TextField label="Date" value={state.occurredOn} onChangeText={(v) => setState((s) => ({ ...s, occurredOn: v, fxRate: "" }))} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation"
-        editable={!repeatOptions?.dateLocked} />
+      <DateField label="Date" value={state.occurredOn} onChange={(v) => setState((s) => ({ ...s, occurredOn: v, fxRate: "" }))}
+        disabled={repeatOptions?.dateLocked} />
       {repeatOptions?.dateLocked && <Text style={styles.note}>It has already added expenses, so the start date stays.</Text>}
-      {repeatOptions && (
-        <>
-          <Chips label="Repeat" options={repeatOptions.required ? (["weekly", "monthly"] as const) : (["none", "weekly", "monthly"] as const)}
-            value={repeat} onChange={setRepeat} render={(r) => REPEAT_LABELS[r]} />
-          {repeat !== "none" && DATE.test(state.occurredOn) && (
-            <Text style={styles.note}>
-              {describeRule(repeat, state.occurredOn)}, starting {state.occurredOn}. Each one is added automatically on its day.
-            </Text>
-          )}
-          {repeat !== "none" && (
-            <TextField label="Ends (optional)" value={endsOn} onChangeText={setEndsOn} placeholder="YYYY-MM-DD" keyboardType="numbers-and-punctuation" />
-          )}
-        </>
-      )}
       {foreign && repeat === "none" && (
         <RatePanel state={state} groupCurrency={groupCurrency} quote={quote} saved={keepsSaved ? saved : undefined}
           amountMinor={amountMinor} onRate={(v) => set("fxRate", v)} />
       )}
       {foreign && repeat !== "none" && <Text style={styles.note}>Each time it repeats, it uses that day's ECB exchange rate.</Text>}
-      <Chips label="Category" options={CATEGORIES} value={state.category as (typeof CATEGORIES)[number]} onChange={(v) => set("category", v)} render={title} />
       <Chips label="Split" options={METHODS.map((m) => m.value)} value={state.method} onChange={(v) => set("method", v)} render={(v) => METHODS.find((m) => m.value === v)!.label} />
       <View style={styles.people}>
         {state.participants.map((p) => {
@@ -182,6 +180,40 @@ export function ExpenseForm({ members, initial, submitLabel, save, saveRecurring
           );
         })}
       </View>
+      {moreOpen ? (
+        <>
+          {repeatOptions && (
+            <>
+              <Chips label="Repeat" options={repeatOptions.required ? (["weekly", "monthly"] as const) : (["none", "weekly", "monthly"] as const)}
+                value={repeat} onChange={setRepeat} render={(r) => REPEAT_LABELS[r]} />
+              {repeat !== "none" && DATE.test(state.occurredOn) && (
+                <Text style={styles.note}>
+                  {describeRule(repeat, state.occurredOn)}, starting {state.occurredOn}. Each one is added automatically on its day.
+                </Text>
+              )}
+              {repeat !== "none" && <DateField label="Ends (optional)" value={endsOn} onChange={setEndsOn} optional />}
+            </>
+          )}
+          <Chips label="Category" options={CATEGORIES} value={state.category as (typeof CATEGORIES)[number]} onChange={(v) => set("category", v)} render={title} />
+        </>
+      ) : (
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={`More options: ${[title(state.category), repeatOptions ? REPEAT_LABELS[repeat].toLowerCase() : null].filter(Boolean).join(", ")}`}
+          onPress={() => setMoreOpen(true)}
+          style={({ pressed }) => [styles.more, pressed && styles.morePressed]}
+        >
+          <Text style={styles.moreText}>More options</Text>
+          <Text style={styles.moreSummary}>
+            {[title(state.category), repeatOptions ? REPEAT_LABELS[repeat] : null].filter(Boolean).join(" · ")} ›
+          </Text>
+        </Pressable>
+      )}
+    </>
+  );
+
+  const submit = (
+    <>
       {touched && problem && !action.error && (
         <Text accessibilityLiveRegion="polite" style={styles.problem}>
           {problem}
@@ -192,7 +224,28 @@ export function ExpenseForm({ members, initial, submitLabel, save, saveRecurring
         busy={action.busy}
         onPress={() => void onSubmit()}
       />
-    </Card>
+    </>
+  );
+
+  if (!stickySubmit)
+    return (
+      <Card>
+        <ErrorBanner message={action.error} />
+        {fields}
+        {submit}
+      </Card>
+    );
+
+  return (
+    <View style={styles.page}>
+      <ScrollView testID="expense-fields" style={styles.page} contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+        <Card>{fields}</Card>
+      </ScrollView>
+      <View style={[styles.footer, { paddingBottom: space.md + insets.bottom }]}>
+        <ErrorBanner message={action.error} />
+        {submit}
+      </View>
+    </View>
   );
 }
 
@@ -235,4 +288,22 @@ const styles = StyleSheet.create({
   value: { width: 96, minHeight: 40, borderWidth: 1, borderColor: colors.fieldBorder, borderRadius: radius.field, paddingHorizontal: space.sm, textAlign: "right", fontSize: font.base, color: colors.text, backgroundColor: colors.card },
   share: { width: 96, textAlign: "right", fontSize: font.sm, color: colors.muted },
   problem: { fontSize: font.sm, color: colors.owes },
+  more: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    borderRadius: radius.field,
+    borderWidth: 1,
+    borderColor: colors.border,
+    borderStyle: "dashed",
+  },
+  morePressed: { backgroundColor: colors.brand50 },
+  moreText: { fontSize: font.base, fontWeight: "600", color: colors.text },
+  moreSummary: { flexShrink: 1, fontSize: font.sm, color: colors.muted, textAlign: "right" },
+  page: { flex: 1, backgroundColor: colors.bg },
+  scroll: { padding: space.lg, gap: space.md },
+  footer: { gap: space.sm, paddingTop: space.md, paddingHorizontal: space.lg, backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.border },
 });
