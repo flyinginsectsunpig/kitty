@@ -7,8 +7,9 @@ on:
   push:
     tags: ["mobile-v*"]
     branches-ignore: [main]
-    # A branch that changes the app (or what it's built from) proves it still builds.
-    paths: [".github/workflows/android.yml", "apps/mobile/**", "packages/**", "pnpm-lock.yaml"]
+    # A branch that changes what the native build is made from proves it still builds (arm64 only, below). JS-only
+    # changes don't need it: web.yml exports the mobile bundle and runs its tests on every app change.
+    paths: [".github/workflows/android.yml", "apps/mobile/package.json", "apps/mobile/app.config.ts", "pnpm-lock.yaml"]
 
 permissions:
   contents: read
@@ -74,6 +75,16 @@ jobs:
         working-directory: apps/mobile
         run: pnpm exec expo prebuild --platform android --no-install --clean
 
+      # Gradle's downloads (dependencies, the wrapper's Gradle) for this set of native inputs. Keyed on prebuild's
+      # inputs rather than on Gradle files, which only exist once prebuild has run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/package.json', 'apps/mobile/app.config.ts') }}
+          restore-keys: gradle-${{ runner.os }}-
+
       - name: Build and sign
         working-directory: apps/mobile/android
         env:
@@ -83,13 +94,19 @@ jobs:
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
+          # A branch push only proves the app still builds, so it compiles native code for arm64 alone (every real phone);
+          # a tag or a run by hand is a release and builds all four CPU types.
+          ARCHS=""
+          if [ "$GITHUB_EVENT_NAME" = "push" ] && [[ "$GITHUB_REF" == refs/heads/* ]]; then
+            ARCHS="-PreactNativeArchitectures=arm64-v8a"
+          fi
           if [ "$SIGNED" != "true" ]; then
-            ./gradlew assembleRelease --no-daemon # the generated project signs release builds with the debug key
+            ./gradlew assembleRelease --no-daemon $ARCHS # the generated project signs release builds with the debug key
             exit 0
           fi
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
           trap 'rm -f "$RUNNER_TEMP/release.keystore"' EXIT
-          ./gradlew assembleRelease --no-daemon \
+          ./gradlew assembleRelease --no-daemon $ARCHS \
             -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
             -Pandroid.injected.signing.store.password="$STORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \

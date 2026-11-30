@@ -8,12 +8,14 @@ on:
     # The last four are checked by deploy/tests/test_security_workflows.py (phase 5c).
     paths: ["deploy/**", "infra/keycloak/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
             ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore",
-            ".github/workflows/e2e.yml", ".github/workflows/load.yml", "load/**"]
+            ".github/workflows/e2e.yml", ".github/workflows/load.yml", "load/**",
+            ".github/workflows/android.yml"]
   pull_request:
     # The last four are checked by deploy/tests/test_security_workflows.py (phase 5c).
     paths: ["deploy/**", "infra/keycloak/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
             ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore",
-            ".github/workflows/e2e.yml", ".github/workflows/load.yml", "load/**"]
+            ".github/workflows/e2e.yml", ".github/workflows/load.yml", "load/**",
+            ".github/workflows/android.yml"]
 
 permissions:
   contents: read

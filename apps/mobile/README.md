@@ -95,6 +95,11 @@ it from the Actions tab, or push a `mobile-v*` tag to attach the APK to that tag
 at `https://kitty-split.duckdns.org` unless the repository variables `EXPO_PUBLIC_WEB_URL`, `EXPO_PUBLIC_API_URL`
 and `EXPO_PUBLIC_AUTH_ISSUER` say otherwise.
 
+A branch push that changes the native build's inputs (`package.json`, `app.config.ts`, the lockfile) also runs it,
+to prove the app still builds. Those runs compile native code for arm64 only, so they're faster; releases build all
+four CPU types. Gradle's downloads are cached between runs. JS-only changes are checked by `web.yml`'s bundle export
+and the tests.
+
 Signing needs four repository secrets, made once from a keystore you keep (losing it means everyone has to uninstall
 and reinstall to update):
 
