@@ -1,5 +1,6 @@
 import io
 import tarfile
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -36,7 +37,9 @@ def test_smoke_connect_to_passes_through(tmp_path):
     assert curl_calls
     for c in curl_calls:
         assert "--connect-to h.test:443:127.0.0.1:30443" in c
-        assert "https://h.test/" in c
+        urls = [arg for arg in c.split() if arg.startswith("https://")]
+        assert urls
+        assert all(urlsplit(u).hostname == "h.test" for u in urls)
         assert " -k " not in f"{c} "
 
 
