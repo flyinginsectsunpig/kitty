@@ -2,6 +2,10 @@ packages:
   - "apps/*"
   - "packages/*"
   - "e2e" # Playwright journeys (phase 5d)
+overrides:
+  # Jest's coverage (babel-plugin-istanbul) asks for test-exclude 7, which pulls in glob 10 (GHSA-3g3m-2fjr-6pw4).
+  # test-exclude 8 has the same API on glob 13, which has the fix; Dependabot can't move a transitive dependency.
+  "test-exclude": "^8.0.0"
 allowBuilds:
   # Optional file watcher for jest; it ships prebuilt binaries, so its install script is not needed.
   "@parcel/watcher": false
