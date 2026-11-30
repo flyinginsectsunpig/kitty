@@ -46,6 +46,63 @@ test("balances show who owes whom with formatMoney", async () => {
   expect(screen.getByText("See the simplest way to settle up")).toBeTruthy();
 });
 
+const withMyBalance = (currencies: unknown[]) =>
+  groupRoutes({
+    [`GET /groups/${G}/balances`]: () => json(200, { currencies }),
+    [`GET /groups/${G}/table-sessions`]: () => json(200, []),
+    [`GET /groups/${G}/recurring`]: () => json(200, []),
+    [`GET /groups/${G}/expenses`]: () => json(200, { items: [], nextCursor: null }),
+  });
+
+test("the summary at the top says what you owe", async () => {
+  const { client } = fakeLedger(overviewRoutes({ "": { items: [], nextCursor: null } }));
+  await renderApp(routes, client, `/groups/${G}`);
+  const summary = await screen.findByLabelText(/^Your balance:/);
+  expect(summary.props.accessibilityLabel).toMatch(/^Your balance: you owe R\s50,00$/);
+  expect(screen.getByText("You owe")).toBeTruthy();
+});
+
+test("the summary says what you're owed, in each currency", async () => {
+  const { client } = fakeLedger(
+    withMyBalance([
+      { currency: "ZAR", members: [{ memberId: ME, netMinor: 5000 }, { memberId: SAM, netMinor: -5000 }], transfers: [] },
+      { currency: "EUR", members: [{ memberId: ME, netMinor: 1200 }, { memberId: SAM, netMinor: -1200 }], transfers: [] },
+    ]),
+  );
+  await renderApp(routes, client, `/groups/${G}`);
+  const summary = await screen.findByLabelText(/^Your balance:/);
+  expect(summary.props.accessibilityLabel).toMatch(/^Your balance: you're owed R\s50,00 and €\s?12,00$/);
+  expect(screen.getByText("You're owed")).toBeTruthy();
+});
+
+test("the summary says when you're settled up", async () => {
+  const { client } = fakeLedger(withMyBalance([]));
+  await renderApp(routes, client, `/groups/${G}`);
+  expect(await screen.findByText("You're all settled up")).toBeTruthy();
+});
+
+test("the summary splits owing and owed when they're in different currencies", async () => {
+  const { client } = fakeLedger(
+    withMyBalance([
+      { currency: "ZAR", members: [{ memberId: ME, netMinor: 5000 }, { memberId: SAM, netMinor: -5000 }], transfers: [] },
+      { currency: "EUR", members: [{ memberId: ME, netMinor: -1200 }, { memberId: SAM, netMinor: 1200 }], transfers: [] },
+    ]),
+  );
+  await renderApp(routes, client, `/groups/${G}`);
+  const summary = await screen.findByLabelText(/^Your balance:/);
+  expect(summary.props.accessibilityLabel).toMatch(/^Your balance: you're owed R\s50,00, you owe €\s?12,00$/);
+});
+
+test("the group's other things to do are compact tiles with full names for screen readers", async () => {
+  const { client } = fakeLedger(overviewRoutes({ "": { items: [], nextCursor: null } }));
+  await renderApp(routes, client, `/groups/${G}`);
+  expect(await screen.findByRole("button", { name: "Split a bill at the table" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Who pays?" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Kitty Wrapped" })).toBeTruthy();
+  expect(screen.getByText("At the table")).toBeTruthy();
+  expect(screen.getByText("Wrapped")).toBeTruthy();
+});
+
 test("expenses list loads the next page at the end", async () => {
   const { client, calls } = fakeLedger(
     overviewRoutes({ "": { items: [expense("e1", "Groceries")], nextCursor: "c2" }, c2: { items: [expense("e2", "Petrol")], nextCursor: null } }),

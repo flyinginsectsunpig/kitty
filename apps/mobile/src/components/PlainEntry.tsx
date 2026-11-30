@@ -62,6 +62,7 @@ export function PlainEntry({
   const ledger = useLedger();
   const router = useRouter();
   const [text, setText] = useState("");
+  const [focused, setFocused] = useState(false);
   const [turns, setTurns] = useState<Turn[]>(() => (initial ? [{ role: "draft", draft: initial.draft }] : []));
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
@@ -226,6 +227,8 @@ export function PlainEntry({
           value={text}
           maxLength={500}
           onChangeText={setText}
+          onFocus={() => setFocused(true)}
+          onBlur={() => setFocused(false)}
           placeholder={routeFirst(turns) === "ask" ? "Ask a follow-up" : "petrol R600 with Sam, or: how much do I owe?"}
           placeholderTextColor={colors.faint}
           returnKeyType="go"
@@ -233,7 +236,8 @@ export function PlainEntry({
         />
         <Button title="Go" busy={reading} disabled={!text.trim() || offline} onPress={() => void say(text.trim())} />
       </View>
-      <Text style={styles.note}>{NOTICE}</Text>
+      {/* Shown before anything can be sent (Go needs text), without taking four lines of every page at rest. */}
+      {(focused || text !== "" || turns.length > 0) && <Text style={styles.note}>{NOTICE}</Text>}
       {turns.length > 0 && <Button title="New conversation" variant="secondary" disabled={reading} onPress={startOver} />}
       <ErrorBanner message={readError ?? save.error ?? send.error ?? pay.error} />
       {done?.map((line) => (
