@@ -38,45 +38,30 @@ a single free Oracle Cloud server: **[kitty-split.duckdns.org](https://kitty-spl
 ## Architecture
 
 ```mermaid
-flowchart LR
-  subgraph clients["Clients"]
-    web["Web · Next.js 16"]
-    app["Android · Expo / React Native"]
-    llm["ChatGPT · Claude (MCP)"]
-  end
-
+flowchart TB
+  clients["<b>Clients</b><br/>Web · Next.js 16<br/>Android · Expo<br/>ChatGPT / Claude · MCP"]
   kc["Keycloak<br/>OIDC · PKCE"]
 
   subgraph cluster["k3s on Oracle Cloud · Argo CD (GitOps)"]
-    ledger["ledger · .NET 10<br/>REST · SignalR · outbox"]
-    ai["ai · Python FastAPI<br/>OCR · agent · MCP · evals"]
-    pulse["pulse · Go<br/>FX rates · schedules · notifications"]
-    pg[("Postgres")]
-    redis[("Redis")]
+    ledger["<b>ledger</b> · .NET 10<br/>REST · SignalR · outbox"]
+    ai["<b>ai</b> · Python FastAPI<br/>OCR · agent · MCP · evals"]
+    pulse["<b>pulse</b> · Go<br/>FX rates · schedules · notifications"]
     kafka{{"Redpanda (Kafka)<br/>Protobuf events"}}
-    blob[("Blob storage<br/>receipt photos")]
-    otel["OpenTelemetry Collector"]
+    stores[("Postgres · Redis<br/>Blob storage")]
   end
 
-  web & app -- "REST · WebSocket" --> ledger
-  web & app -- "parse · ask · Wrapped" --> ai
-  llm -- "MCP" --> ai
-  web & app & llm -. "sign in" .-> kc
-  ledger --> pg
-  ledger -- "SignalR backplane" --> redis
+  clients -- "REST · WebSocket" --> ledger
+  clients -- "sentences · Ask Kitty · Wrapped · MCP" --> ai
+  clients -. "sign in" .-> kc
   ledger -- "outbox relay" --> kafka
-  kafka -- "receipt.uploaded" --> ai
-  ai -- "receipt.parsed" --> kafka
-  kafka -- "receipt.parsed (inbox)" --> ledger
-  kafka -- "recurring · notifications" --> pulse
+  kafka <-- "receipt.uploaded / receipt.parsed" --> ai
+  kafka -- "schedules · notifications" --> pulse
   ledger -- "gRPC: FX rates" --> pulse
-  pulse -- "adds each period" --> ledger
   ai -- "reads as the person" --> ledger
-  ai --> blob
-  app & web -- "upload" --> blob
+  ledger & ai --> stores
   ai -- "redacted text only" --> gemini["Gemini / Ollama"]
   pulse --> out["ECB rates · Firebase push · email"]
-  ledger & ai & pulse & web --> otel --> grafana["Grafana Cloud"]
+  cluster -. "OpenTelemetry Collector" .-> grafana["Grafana Cloud"]
 ```
 
 | Part | What it is | Read more |
