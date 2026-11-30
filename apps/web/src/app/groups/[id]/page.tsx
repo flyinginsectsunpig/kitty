@@ -36,6 +36,9 @@ export default async function GroupPage({
         <Link href={`/groups/${id}/table/new`} className="btn-secondary text-base">
           Split a bill at the table
         </Link>
+        <Link href={`/groups/${id}/roulette`} className="btn-secondary col-span-2 text-base">
+          Who pays?
+        </Link>
       </div>
 
       {tables.length > 0 && (

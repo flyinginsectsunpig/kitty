@@ -9,10 +9,10 @@ export default async function NewExpensePage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ error?: string; draft?: string }>;
+  searchParams: Promise<{ error?: string; draft?: string; payer?: string }>;
 }) {
   const { id } = await params;
-  const { error, draft } = await searchParams;
+  const { error, draft, payer } = await searchParams;
   const { group, me } = await loadGroup(id);
 
   return (
@@ -36,6 +36,7 @@ export default async function NewExpensePage({
           currency: group.baseCurrency,
           meId: me.id,
           memberIds: group.members.map((m) => m.id),
+          payerId: payer, // "Add the bill" after a roulette spin
         })}
       />
     </section>
