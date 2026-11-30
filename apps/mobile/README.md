@@ -102,6 +102,12 @@ it from the Actions tab, or push a `mobile-v*` tag to attach the APK to that tag
 at `https://kitty-split.duckdns.org` unless the repository variables `EXPO_PUBLIC_WEB_URL`, `EXPO_PUBLIC_API_URL`
 and `EXPO_PUBLIC_AUTH_ISSUER` say otherwise.
 
+- **A tag on a `[skip ci]` commit starts nothing.** The image bot's `chore(deploy): images …` commits, often the tip
+  of `main`, are skipped by GitHub's runners. Tag the feature commit before it, or start the workflow by hand on the
+  tag: `gh workflow run android.yml --ref mobile-v0.1.0`. A run on the tag still attaches the APK to the release.
+- **Set `android.versionCode`** in `app.config.ts` (it defaults to 1) and raise it for every release after the
+  first, so phones can update.
+
 A branch push that changes the native build's inputs (`package.json`, `app.config.ts`, the lockfile) also runs it,
 to prove the app still builds. Those runs compile native code for arm64 only, so they're faster; releases build all
 four CPU types. Gradle's downloads are cached between runs. JS-only changes are checked by `web.yml`'s bundle export
