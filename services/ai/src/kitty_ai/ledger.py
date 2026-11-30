@@ -88,6 +88,11 @@ class LedgerReader:
         params = {k: v for k, v in {"from": from_, "to": to, "category": category, "q": q}.items() if v is not None}
         return self._get(f"/groups/{group_id}/spending", params)
 
+    def wrapped(self, group_id: str, from_: str | None, to: str | None) -> dict:
+        """A group's Kitty Wrapped facts: the ledger's /groups/{id}/wrapped JSON. Dates left as None are not sent."""
+        params = {k: v for k, v in {"from": from_, "to": to}.items() if v is not None}
+        return self._get(f"/groups/{group_id}/wrapped", params)
+
     def open_items(self, group_id: str, from_member: str, to_member: str) -> dict:
         """What's still open between two members: the ledger's /groups/{id}/open-items JSON."""
         return self._get(f"/groups/{group_id}/open-items", {"from": from_member, "to": to_member})
