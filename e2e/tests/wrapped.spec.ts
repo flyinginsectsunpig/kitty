@@ -18,6 +18,7 @@ test("Kitty Wrapped tells the group's story one moment at a time, and draws a ca
   await expect(moment).toHaveText(/Wrapped$/);
   await page.getByRole("button", { name: "Next" }).click();
   await expect(moment).toHaveText(new RegExp(`^2 expenses, ${zar(50000).source} in all\\.`));
+  await expect(page.getByTestId("wrapped-figure")).toHaveText(new RegExp(`^${zar(50000).source}$`)); // the big fact
   await page.getByRole("button", { name: "Next" }).click();
   await expect(moment).toHaveText(new RegExp(`^The big one: Braai, ${zar(30000).source}, paid by ${escape(t)}\\.$`));
 

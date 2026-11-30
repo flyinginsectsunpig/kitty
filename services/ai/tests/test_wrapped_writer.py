@@ -60,6 +60,13 @@ def test_not_json_is_unusable():
         write(OneTurn("Here's your recap!"), FACTS)
 
 
+def test_the_model_never_sees_minor_units():
+    chat = OneTurn(answer())
+    write(chat, FACTS)
+    _, steps, _ = chat.seen[0]
+    assert "412000" not in steps[0].text and '"minor"' not in steps[0].text
+
+
 def test_the_model_gets_only_the_group_facts():
     chat = OneTurn(answer())
     write(chat, {**FACTS, "you": {"share": {"currency": "ZAR", "minor": 77777, "text": "R 777,77"}, "count": 3}})
@@ -73,8 +80,17 @@ def test_the_model_gets_only_the_group_facts():
     [
         ("Thandi covered 64% of it all.", True),
         ("4 Jul 2026 went wild.", True),
-        ("R 1 million on snacks.", True),  # "1" appears in the facts' amounts
+        ("R 1 million on snacks.", False),  # an amount that isn't one of the facts' amounts
         ("R 8 888 on snacks.", False),
+        # Numbers stitched from pieces of real ones are still made up (final review).
+        ("The total hit R412000 this trip.", False),
+        ("Thandi dropped R 2 120,00 on the beach house.", False),
+        ("The braai alone was R 64.", False),
+        ("Everyone chipped in R 4 120 400!", False),
+        ("R 4 120,00 later, Durban was conquered.", True),
+        ("9 expenses over 4 days.", True),
+        ("Thandi, legend‮!", False),  # a right-to-left override isn't plain text
+        ("See kitty.example/win", True),
         ("", False),
         ("a" * 141, False),
         ("two\nlines", False),

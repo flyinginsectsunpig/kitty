@@ -3,6 +3,8 @@ import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { useAuth } from "./auth/AuthProvider";
 import { config } from "./config";
 
+const WRAPPED_TIMEOUT_MS = 6000;
+
 export type AiResult = { draft: PlainDraft; error?: never } | { draft?: never; error: string };
 
 /**
@@ -22,17 +24,23 @@ export type AiClient = {
 };
 
 export function makeAiClient(baseUrl: string, getToken: () => Promise<string>, fetchFn: typeof fetch = fetch): AiClient {
-  const post = async (path: string, body: unknown): Promise<{ json: unknown } | { error: string }> => {
+  /** timeoutMs: give up (as ai_unavailable) rather than keep the screen waiting. */
+  const post = async (path: string, body: unknown, timeoutMs?: number): Promise<{ json: unknown } | { error: string }> => {
+    const abort = new AbortController();
+    const timer = timeoutMs === undefined ? undefined : setTimeout(() => abort.abort(), timeoutMs);
     try {
       const response = await fetchFn(`${baseUrl.replace(/\/$/, "")}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${await getToken()}` },
         body: JSON.stringify(body),
+        signal: abort.signal,
       });
       if (!response.ok) return { error: aiErrorCode(response.status) };
       return { json: await response.json() };
     } catch {
       return { error: "ai_unavailable" };
+    } finally {
+      clearTimeout(timer);
     }
   };
   const call = async (path: string, body: unknown): Promise<AiResult> => {
@@ -59,7 +67,8 @@ export function makeAiClient(baseUrl: string, getToken: () => Promise<string>, f
       }
     },
     wrapped: async (groupId, from, to) => {
-      const r = await post("/wrapped", { groupId, from: from ?? null, to: to ?? null });
+      // Wrapped never waits long on the AI: Kitty's own lines are always there instead.
+      const r = await post("/wrapped", { groupId, from: from ?? null, to: to ?? null }, WRAPPED_TIMEOUT_MS);
       if ("error" in r) return { error: r.error };
       const body = r.json as { title?: unknown; lines?: unknown };
       return typeof body.title === "string" && body.lines && typeof body.lines === "object"

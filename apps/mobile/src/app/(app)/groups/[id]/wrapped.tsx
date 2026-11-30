@@ -1,10 +1,10 @@
 import type { WrappedDto } from "@kitty/api-client";
-import { builtinWrapped, datesLabel, errorMessage, moments, wrappedRange, type WrappedPreset, type WrappedWords } from "@kitty/core";
+import { builtinWrapped, cardFacts, datesLabel, errorMessage, moments, wrappedRange, type WrappedPreset, type WrappedWords } from "@kitty/core";
 import { File, Paths } from "expo-file-system";
 import { Stack } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useEffect, useRef, useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
 import { useAi } from "../../../../ai";
 import { Button } from "../../../../components/Button";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
@@ -22,7 +22,6 @@ const PRESETS: { value: WrappedPreset; label: string }[] = [
   { value: "thisMonth", label: "This month" },
   { value: "lastMonth", label: "Last month" },
 ];
-const SHARED = ["total", "bigOne", "banker"] as const; // the card's three facts: no balances, nothing of yours
 const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
 const today = () => {
   const d = new Date();
@@ -78,7 +77,8 @@ export default function WrappedScreen() {
     setSharing(true);
     setError(null);
     try {
-      const facts = SHARED.map((key) => shown.find((m) => m.key === key)?.line).filter((l): l is string => !!l).map((l) => clip(l, 80));
+      // Kitty's own lines for the total, the big one and the banker: each carries its number. No balances, nothing of yours.
+      const facts = cardFacts(loaded.facts).map((l) => clip(l, 80));
       const response = await fetch(`${config.webUrl.replace(/\/$/, "")}/wrapped/card`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -111,9 +111,16 @@ export default function WrappedScreen() {
       </View>
       {!online && <Text style={styles.muted}>Needs a connection</Text>}
       <ErrorBanner message={error} />
+      {online && !loaded && !error && <ActivityIndicator accessibilityLabel="Loading" color={colors.brand600} />}
       {loaded?.facts.empty && (
         <Card>
-          <Text style={styles.body}>Nothing was spent in these dates.</Text>
+          <Text style={styles.body}>
+            {`Nothing was spent in these dates.${
+              loaded.facts.excludedCount > 0
+                ? ` ${loaded.facts.excludedCount} ${loaded.facts.excludedCount === 1 ? "expense has" : "expenses have"} no exchange rate yet.`
+                : ""
+            }`}
+          </Text>
         </Card>
       )}
       {loaded && !loaded.facts.empty && moment && (
@@ -132,7 +139,10 @@ export default function WrappedScreen() {
                 )}
               </>
             ) : (
-              <Text style={styles.line}>{moment.line}</Text>
+              <>
+                {!!moment.figure && <Text style={styles.figure}>{moment.figure}</Text>}
+                <Text style={styles.line}>{moment.line}</Text>
+              </>
             )}
           </View>
           <View style={styles.nav}>
@@ -157,7 +167,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 28, fontWeight: "800", color: "#fff" },
   dates: { fontSize: font.sm, color: "#fff", opacity: 0.9 },
   note: { fontSize: 12, color: "#fff", opacity: 0.85 },
-  line: { fontSize: font.xl, fontWeight: "700", color: "#fff" },
+  figure: { fontSize: font.title, fontWeight: "800", color: "#fff" },
+  line: { fontSize: font.lg, fontWeight: "600", color: "#fff" },
   nav: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
   body: { fontSize: font.sm, color: colors.text },
   muted: { fontSize: font.sm, color: colors.muted },

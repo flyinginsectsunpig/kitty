@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import type { WrappedDto } from "@kitty/api-client";
 import { describe, expect, test } from "vitest";
-import { builtinWrapped, datesLabel, formatDay, moments, wrappedRange } from "../src/wrapped";
+import { builtinWrapped, cardFacts, datesLabel, formatDay, moments, wrappedRange } from "../src/wrapped";
 
 type Case = { name: string; facts: Omit<WrappedDto, "you">; expected: { title: string; lines: Record<string, string> } };
 const cases: Case[] = JSON.parse(readFileSync(fileURLToPath(new URL("../../../contracts/fixtures/wrapped-lines.json", import.meta.url)), "utf8"));
@@ -48,4 +48,26 @@ test("ranges", () => {
   expect(wrappedRange("lastMonth", "2026-01-15")).toEqual({ from: "2025-12-01", to: "2025-12-31" });
   expect(wrappedRange("lastMonth", "2026-03-31")).toEqual({ from: "2026-02-01", to: "2026-02-28" });
   expect(wrappedRange("thisYear", "2026-11-30")).toEqual({ from: "2026-01-01", to: "2026-12-31" });
+});
+
+test("every moment but the title carries its big fact from the ledger, whatever the words say", () => {
+  const facts = withYou(cases[0]!.facts); // Durban trip
+  const shown = moments(facts, { title: "Durban!", lines: { banker: "Thandi, queen of the tab." } });
+  const figure = Object.fromEntries(shown.map((m) => [m.key, m.figure]));
+  expect(figure).toEqual({
+    title: undefined,
+    total: facts.group.total.text,
+    bigOne: facts.group.bigOne!.amount.text,
+    banker: "64%",
+    where: facts.group.topCategory!.total.text,
+    busiest: "4 Jul 2026",
+    you: facts.you.share.text,
+  });
+});
+
+test("the card's facts are Kitty's own lines, so each carries its number", () => {
+  const facts = withYou(cases[0]!.facts);
+  const own = builtinWrapped(facts).lines;
+  expect(cardFacts(facts)).toEqual([own.total, own.bigOne, own.banker]);
+  expect(cardFacts(withYou(cases[1]!.facts))).toHaveLength(3);
 });

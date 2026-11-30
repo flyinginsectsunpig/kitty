@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import time
+import uuid
 from collections import OrderedDict
 from collections.abc import Callable
 from datetime import date
@@ -57,7 +58,11 @@ def _body(raw: dict) -> WrappedBody | None:
                 date.fromisoformat(d)
     except (ValidationError, ValueError, TypeError):
         return None
-    return body if body.groupId else None
+    try:
+        uuid.UUID(body.groupId)  # it goes into the ledger's path: an id and nothing else
+    except (ValueError, TypeError, AttributeError):
+        return None
+    return body
 
 
 def make_wrapped_router(

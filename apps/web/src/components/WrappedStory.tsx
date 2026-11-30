@@ -1,12 +1,13 @@
 "use client";
 
 import type { WrappedDto } from "@kitty/api-client";
-import { datesLabel, moments, type WrappedWords } from "@kitty/core";
-import { useCallback, useEffect, useState } from "react";
+import { cardFacts, datesLabel, moments, type WrappedWords } from "@kitty/core";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ErrorBanner } from "./ErrorBanner";
 
-const SHARED = ["total", "bigOne", "banker"] as const; // the card's three facts: no balances, nothing of yours
 const clip = (s: string, max: number) => (s.length <= max ? s : `${s.slice(0, max - 1).trimEnd()}…`);
+
+type Picture = { file: File } | { error: string };
 
 /** Kitty Wrapped (phase 6c): the group's story, one moment at a time, and a card to share. */
 export function WrappedStory({ facts, words }: { facts: WrappedDto; words: WrappedWords }) {
@@ -16,6 +17,37 @@ export function WrappedStory({ facts, words }: { facts: WrappedDto; words: Wrapp
   const [error, setError] = useState<string | undefined>();
   const dates = datesLabel(facts.firstOn, facts.lastOn);
   const moment = shown[at]!;
+  const title = shown[0]!.line;
+
+  // The picture is made as the story opens, so Share can hand it over straight away: Safari only lets a page share
+  // inside the tap itself, not after waiting on a download.
+  const picture = useRef<Promise<Picture> | null>(null);
+  const makePicture = useCallback((): Promise<Picture> => {
+    picture.current ??= fetch("/wrapped/card", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      // Kitty's own lines on the card, so each fact carries its number; no balances, nothing of yours.
+      body: JSON.stringify({ title: clip(title, 60), dates: clip(dates || "All time", 40), facts: cardFacts(facts).map((l) => clip(l, 80)) }),
+    })
+      .then(async (r): Promise<Picture> => {
+        if (!r.ok) return { error: ((await r.json().catch(() => null)) as { code?: string } | null)?.code ?? "unexpected" };
+        return { file: new File([await r.blob()], "kitty-wrapped.png", { type: "image/png" }) };
+      })
+      .catch((): Picture => ({ error: "network" }))
+      .then((p) => {
+        if ("error" in p) picture.current = null; // try again on the next tap
+        return p;
+      });
+    return picture.current;
+  }, [title, dates, facts]);
+  const [ready, setReady] = useState<File | null>(null);
+  useEffect(() => {
+    let live = true;
+    void makePicture().then((p) => live && "file" in p && setReady(p.file));
+    return () => {
+      live = false;
+    };
+  }, [makePicture]);
 
   const go = useCallback((step: number) => setAt((i) => Math.min(shown.length - 1, Math.max(0, i + step))), [shown.length]);
   useEffect(() => {
@@ -27,36 +59,32 @@ export function WrappedStory({ facts, words }: { facts: WrappedDto; words: Wrapp
     return () => window.removeEventListener("keydown", onKey);
   }, [go]);
 
+  const download = (file: File) => {
+    const url = URL.createObjectURL(file);
+    const a = Object.assign(document.createElement("a"), { href: url, download: file.name });
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
+
+  const shareFile = (file: File) => {
+    if (!navigator.canShare?.({ files: [file] })) return download(file);
+    // Called within the tap when the picture was ready; anything the browser refuses falls back to a download.
+    navigator.share({ files: [file], title }).catch((e: unknown) => {
+      if ((e as Error).name !== "AbortError") download(file); // closing the share sheet isn't an error
+    });
+  };
+
   const share = async () => {
-    setSharing(true);
     setError(undefined);
-    try {
-      const facts = SHARED.map((key) => shown.find((m) => m.key === key)?.line).filter((l): l is string => !!l).map((l) => clip(l, 80));
-      const response = await fetch("/wrapped/card", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ title: clip(shown[0]!.line, 60), dates: clip(dates || "All time", 40), facts }),
-      });
-      if (!response.ok) {
-        setError(((await response.json().catch(() => null)) as { code?: string } | null)?.code ?? "unexpected");
-        return;
-      }
-      const file = new File([await response.blob()], "kitty-wrapped.png", { type: "image/png" });
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file], title: shown[0]!.line }).catch((e: unknown) => {
-          if ((e as Error).name !== "AbortError") throw e; // closing the share sheet isn't an error
-        });
-      } else {
-        const url = URL.createObjectURL(file);
-        const a = Object.assign(document.createElement("a"), { href: url, download: file.name });
-        a.click();
-        URL.revokeObjectURL(url);
-      }
-    } catch {
-      setError("network");
-    } finally {
-      setSharing(false);
-    }
+    if (ready) return shareFile(ready);
+    setSharing(true);
+    const p = await makePicture();
+    setSharing(false);
+    if ("error" in p) return setError(p.error);
+    setReady(p.file);
+    shareFile(p.file);
   };
 
   return (
@@ -74,7 +102,10 @@ export function WrappedStory({ facts, words }: { facts: WrappedDto; words: Wrapp
             )}
           </>
         ) : (
-          <p data-testid="wrapped-moment" className="text-2xl font-bold leading-snug">{moment.line}</p>
+          <>
+            {moment.figure && <p data-testid="wrapped-figure" className="text-4xl font-extrabold tabular-nums">{moment.figure}</p>}
+            <p data-testid="wrapped-moment" className="text-xl font-semibold leading-snug">{moment.line}</p>
+          </>
         )}
       </div>
 

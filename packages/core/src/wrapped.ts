@@ -43,20 +43,47 @@ export function builtinWrapped(facts: WrappedDto): { title: string; lines: Parti
   return { title: `${facts.groupName} Wrapped`, lines };
 }
 
+/** Each moment's one big fact, straight from the ledger: shown above the line, whatever the words say. */
+function figureOf(facts: WrappedDto, key: Moment): string | undefined {
+  const g = facts.group;
+  switch (key) {
+    case "total":
+      return g.total.text;
+    case "bigOne":
+      return g.bigOne?.amount.text;
+    case "banker":
+      return g.banker ? `${g.banker.percent}%` : undefined;
+    case "where":
+      return g.topCategory?.total.text;
+    case "busiest":
+      return g.busiestDay ? formatDay(g.busiestDay.date) : undefined;
+    case "you":
+      return facts.you.share.text;
+    default:
+      return undefined;
+  }
+}
+
 /**
- * What to show, in order: the AI's words where it gave them, Kitty's own otherwise, and always Kitty's own for `you`
- * (the AI never sees it). A moment with nothing to say is left out.
+ * What to show, in order: each moment's big fact from the ledger, with the AI's line where it gave one and Kitty's
+ * own otherwise; always Kitty's own for `you` (the AI never sees it). A moment with nothing to say is left out.
  */
-export function moments(facts: WrappedDto, words: WrappedWords): { key: Moment; line: string }[] {
+export function moments(facts: WrappedDto, words: WrappedWords): { key: Moment; line: string; figure?: string }[] {
   const own = builtinWrapped(facts);
-  const shown: { key: Moment; line: string }[] = [{ key: "title", line: words.title.trim() || own.title }];
+  const shown: { key: Moment; line: string; figure?: string }[] = [{ key: "title", line: words.title.trim() || own.title }];
   for (const key of MOMENTS.slice(1) as readonly LineKey[]) {
     const fallback = own.lines[key];
     if (!fallback) continue;
     const ai = key === "you" ? undefined : words.lines[key]?.trim();
-    shown.push({ key, line: ai || fallback });
+    shown.push({ key, line: ai || fallback, figure: figureOf(facts, key) });
   }
   return shown;
+}
+
+/** The share card's three facts: Kitty's own lines for the total, the big one and the banker, so each has its number. */
+export function cardFacts(facts: WrappedDto): string[] {
+  const own = builtinWrapped(facts).lines;
+  return [own.total, own.bigOne, own.banker].filter((l): l is string => !!l);
 }
 
 export type WrappedPreset = "thisMonth" | "lastMonth" | "thisYear" | "everything";

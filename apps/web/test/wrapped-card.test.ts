@@ -17,6 +17,18 @@ describe("parseCard", () => {
     expect(parseCard({ ...card, facts: ["f".repeat(79) + "…"] })?.facts).toEqual(["f".repeat(79) + "..."]);
   });
 
+  test("drops what the built-in font can't draw, so nothing is fetched from font or emoji servers", () => {
+    expect(parseCard({ ...card, title: "Durban \u{1F3D6}️ trip", facts: ["Zoë and 中文 paid"] })).toEqual({
+      ...card,
+      title: "Durban trip",
+      facts: ["Zoë and paid"],
+    });
+  });
+
+  test("a line of only undrawable characters is refused", () => {
+    expect(parseCard({ ...card, title: "\u{1F389}\u{1F389}" })).toBeNull();
+  });
+
   test("accepts a card, trimmed", () => {
     expect(parseCard({ ...card, title: "  Durban  " })).toEqual({ ...card, title: "Durban" });
   });

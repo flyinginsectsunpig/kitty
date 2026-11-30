@@ -13,7 +13,7 @@ from kitty_ai.wrapped.routes import CALLS_PER_HOUR, cache_key, make_wrapped_rout
 from tests.test_wrapped_lines import _fixture
 from tests.tokens import ISSUER, TestIssuer
 
-G = "g-durban"
+G = "11111111-1111-4111-8111-111111111111"
 YOU = {"share": {"currency": "ZAR", "minor": 77777, "text": "R 777,77"}, "count": 3}
 AI = {"title": "The Great Durban Braai Tour", "lines": {"total": "Durban, done."}}
 
@@ -164,6 +164,15 @@ def test_empty_range_skips_the_model(keys):
     r = c.post("/wrapped", json={"groupId": G})
     assert (r.status_code, r.json()["source"]) == (200, "built-in")
     assert chat.seen == []
+
+
+@pytest.mark.parametrize("group_id", ["x/../../me", "not-a-uuid", ""])
+def test_group_id_must_be_a_uuid(keys, group_id):
+    seen: list[httpx.Request] = []
+    c, _ = client_for(FakeChat(), ledger(facts(), seen), keys)
+    r = c.post("/wrapped", json={"groupId": group_id})
+    assert (r.status_code, r.json()) == (400, {"code": "validation_failed"})
+    assert seen == []
 
 
 def test_ledger_404_is_404(keys):

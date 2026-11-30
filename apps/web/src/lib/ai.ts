@@ -5,7 +5,12 @@ import { getAccessToken } from "@/auth/token";
 export type AiResult = { draft: PlainDraft; error?: never } | { draft?: never; error: string };
 
 /** POSTs to the ai service as the signed-in person (it reads the ledger with their token): the JSON, or an error code. */
-async function post(path: "/parse" | "/resolve" | "/ask" | "/wrapped", body: unknown): Promise<{ json: unknown } | { error: string }> {
+/** timeoutMs: give up (as ai_unavailable) rather than keep the page waiting. */
+async function post(
+  path: "/parse" | "/resolve" | "/ask" | "/wrapped",
+  body: unknown,
+  timeoutMs?: number,
+): Promise<{ json: unknown } | { error: string }> {
   const baseUrl = process.env.AI_URL;
   if (!baseUrl) return { error: "ai_unavailable" };
   const token = await getAccessToken();
@@ -16,6 +21,7 @@ async function post(path: "/parse" | "/resolve" | "/ask" | "/wrapped", body: unk
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify(body),
       cache: "no-store",
+      signal: timeoutMs === undefined ? undefined : AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) return { error: aiErrorCode(response.status) };
     return { json: await response.json() };
@@ -43,7 +49,8 @@ export async function askKitty(messages: { role: "person" | "kitty"; text: strin
 
 /** Kitty Wrapped's words for a group and dates (the AI service reads the facts itself): or an error code. */
 export async function wrappedWords(groupId: string, from?: string, to?: string): Promise<WrappedWords | { error: string }> {
-  const result = await post("/wrapped", { groupId, from: from ?? null, to: to ?? null });
+  // Wrapped never waits long on the AI: Kitty's own lines are always there instead.
+  const result = await post("/wrapped", { groupId, from: from ?? null, to: to ?? null }, 6000);
   if ("error" in result) return { error: result.error };
   const body = result.json as { title?: unknown; lines?: unknown };
   return typeof body.title === "string" && body.lines && typeof body.lines === "object"
