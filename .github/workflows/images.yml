@@ -35,6 +35,8 @@ jobs:
             dockerfile: services/ledger/Dockerfile
           - name: kitty-web
             dockerfile: apps/web/Dockerfile
+            # Its runtime stage runs apk upgrade: never reuse that layer, or Alpine's fixes stop arriving.
+            no-cache-filters: runtime
           - name: kitty-ai
             dockerfile: services/ai/Dockerfile
             # Its runtime stage runs apt-get upgrade: never reuse that layer, or Debian's fixes stop arriving.

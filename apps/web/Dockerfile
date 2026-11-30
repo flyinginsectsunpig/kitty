@@ -14,7 +14,10 @@ COPY apps/web/ apps/web/
 ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm --filter web build
 
-FROM node:24-alpine
+FROM node:24-alpine AS runtime
+# Alpine's security fixes published since the base image was built (openssl, zlib). images.yml rebuilds this stage
+# without cache (no-cache-filters: runtime), so each build gets that day's fixes.
+RUN apk upgrade --no-cache
 # npm ships with the base image but never runs here (the server starts with node): removing it removes its bundled
 # dependencies' vulnerabilities too (phase 5c's Trivy gate).
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
