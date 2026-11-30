@@ -130,6 +130,19 @@ public class SpinTests(LedgerApiFactory factory)
         Assert.Equal("already_exists", await again.ReadCodeAsync());
     }
 
+    /// <summary>The repeat-spin check looks only at this group's activity (it filters on the indexed group id).</summary>
+    [Fact]
+    public async Task A_spin_id_used_in_another_group_is_not_a_repeat_here()
+    {
+        var (owner, g, me, gran, sam) = await GroupAsync();
+        var (other, g2, me2, gran2, sam2) = await GroupAsync();
+        var id = Guid.NewGuid();
+        var p1 = await PreviewAsync(owner, g, "equal", me, gran, sam);
+        Assert.Equal(HttpStatusCode.Created, (await owner.PostJsonAsync($"/groups/{g}/spins", Body(id, "equal", [me, gran, sam], p1.Entries))).StatusCode);
+        var p2 = await PreviewAsync(other, g2, "equal", me2, gran2, sam2);
+        Assert.Equal(HttpStatusCode.Created, (await other.PostJsonAsync($"/groups/{g2}/spins", Body(id, "equal", [me2, gran2, sam2], p2.Entries))).StatusCode);
+    }
+
     [Fact]
     public async Task Replaying_the_same_key_records_one_spin()
     {

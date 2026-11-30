@@ -106,6 +106,21 @@ public class ExpenseTests(LedgerApiFactory factory)
         Assert.Equal("already_exists", await r.ReadCodeAsync());
     }
 
+    /// <summary>
+    /// A phone replaying a saved expense days later (its idempotency record gone) must hear "already saved", even if the
+    /// body would no longer pass (someone on it isn't in the group any more), or it would offer to re-enter it.
+    /// </summary>
+    [Fact]
+    public async Task Existing_id_is_already_exists_even_when_the_body_no_longer_validates()
+    {
+        var (owner, g, me, gran, _) = await ThreePersonGroupAsync();
+        var id = Guid.NewGuid();
+        (await owner.PostJsonAsync($"/groups/{g.Id}/expenses", ExpenseData.Equal(id, 500, me, [me, gran]))).EnsureSuccessStatusCode();
+        var r = await owner.PostJsonAsync($"/groups/{g.Id}/expenses", ExpenseData.Equal(id, 500, me, [me, Guid.NewGuid()]));
+        Assert.Equal(HttpStatusCode.Conflict, r.StatusCode);
+        Assert.Equal("already_exists", await r.ReadCodeAsync());
+    }
+
     [Fact]
     public async Task Put_updates_and_increments_version()
     {

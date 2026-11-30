@@ -58,7 +58,7 @@ public static class SpinEndpoints
         if (problem is not null) return problem;
         if (body.ExpectedTickets is null || body.ExpectedTickets.Any(t => t is null))
             return ApiError.Validation("expectedTickets must list the tickets each person was shown.");
-        if (await db.AuditEntries.AnyAsync(a => a.EntityType == EntityType && a.EntityId == body.Id, ct))
+        if (await db.AuditEntries.AnyAsync(a => a.GroupId == groupId && a.EntityType == EntityType && a.EntityId == body.Id, ct))
             return ApiError.Conflict(ErrorCodes.AlreadyExists);
 
         var shown = body.ExpectedTickets.Select(t => (t.MemberId, t.Tickets)).ToHashSet();
