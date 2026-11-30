@@ -23,3 +23,16 @@ jest.mock("expo-notifications", () => ({
 // AsyncStorage (the offline cache and queue) is native: its official in-memory mock, emptied before every test.
 jest.mock("@react-native-async-storage/async-storage", () => require("@react-native-async-storage/async-storage/jest/async-storage-mock"));
 beforeEach(() => require("@react-native-async-storage/async-storage").clear());
+
+// Kitty Wrapped's share (phase 6c): native modules, so stand-ins that record what was written and shared.
+jest.mock("expo-sharing", () => ({ shareAsync: jest.fn(async () => {}), isAvailableAsync: jest.fn(async () => true) }));
+jest.mock("expo-file-system", () => ({
+  Paths: { cache: "file:///cache" },
+  File: class {
+    uri: string;
+    write = jest.fn(async () => {});
+    constructor(...parts: string[]) {
+      this.uri = parts.join("/");
+    }
+  },
+}));

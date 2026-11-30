@@ -1,0 +1,242 @@
+[
+  {
+    "name": "full",
+    "facts": {
+      "groupName": "Durban trip",
+      "from": null,
+      "to": null,
+      "firstOn": "2026-07-03",
+      "lastOn": "2026-07-06",
+      "empty": false,
+      "excludedCount": 0,
+      "group": {
+        "total": {
+          "currency": "ZAR",
+          "minor": 412000,
+          "text": "R 4 120,00"
+        },
+        "count": 9,
+        "memberCount": 4,
+        "perPerson": {
+          "currency": "ZAR",
+          "minor": 103000,
+          "text": "R 1 030,00"
+        },
+        "bigOne": {
+          "description": "Beach house",
+          "amount": {
+            "currency": "ZAR",
+            "minor": 240000,
+            "text": "R 2 400,00"
+          },
+          "paidBy": "Thandi",
+          "date": "2026-07-03"
+        },
+        "banker": {
+          "name": "Thandi",
+          "percent": 64
+        },
+        "topCategory": {
+          "category": "accommodation",
+          "total": {
+            "currency": "ZAR",
+            "minor": 240000,
+            "text": "R 2 400,00"
+          }
+        },
+        "busiestDay": {
+          "date": "2026-07-04",
+          "count": 4
+        }
+      }
+    },
+    "expected": {
+      "title": "Durban trip Wrapped",
+      "lines": {
+        "total": "9 expenses, R 4 120,00 in all. That's about R 1 030,00 each.",
+        "bigOne": "The big one: Beach house, R 2 400,00, paid by Thandi.",
+        "banker": "Thandi covered 64% of everything. Legend.",
+        "where": "Most of it went on accommodation: R 2 400,00.",
+        "busiest": "4 Jul 2026 was the busiest day, with 4 expenses."
+      }
+    }
+  },
+  {
+    "name": "one expense",
+    "facts": {
+      "groupName": "Flat 4B",
+      "from": null,
+      "to": null,
+      "firstOn": "2026-11-30",
+      "lastOn": "2026-11-30",
+      "empty": false,
+      "excludedCount": 0,
+      "group": {
+        "total": {
+          "currency": "ZAR",
+          "minor": 30000,
+          "text": "R 300,00"
+        },
+        "count": 1,
+        "memberCount": 2,
+        "perPerson": {
+          "currency": "ZAR",
+          "minor": 15000,
+          "text": "R 150,00"
+        },
+        "bigOne": {
+          "description": "Pizza",
+          "amount": {
+            "currency": "ZAR",
+            "minor": 30000,
+            "text": "R 300,00"
+          },
+          "paidBy": "Sam",
+          "date": "2026-11-30"
+        },
+        "banker": {
+          "name": "Sam",
+          "percent": 100
+        },
+        "topCategory": {
+          "category": "food",
+          "total": {
+            "currency": "ZAR",
+            "minor": 30000,
+            "text": "R 300,00"
+          }
+        },
+        "busiestDay": null
+      }
+    },
+    "expected": {
+      "title": "Flat 4B Wrapped",
+      "lines": {
+        "total": "1 expense, R 300,00 in all. That's about R 150,00 each.",
+        "bigOne": "The big one: Pizza, R 300,00, paid by Sam.",
+        "banker": "Sam covered 100% of everything. Legend.",
+        "where": "Most of it went on food: R 300,00."
+      }
+    }
+  },
+  {
+    "name": "one person",
+    "facts": {
+      "groupName": "Me, myself",
+      "from": null,
+      "to": null,
+      "firstOn": "2026-02-01",
+      "lastOn": "2026-02-01",
+      "empty": false,
+      "excludedCount": 0,
+      "group": {
+        "total": {
+          "currency": "ZAR",
+          "minor": 5000,
+          "text": "R 50,00"
+        },
+        "count": 2,
+        "memberCount": 1,
+        "perPerson": {
+          "currency": "ZAR",
+          "minor": 5000,
+          "text": "R 50,00"
+        },
+        "bigOne": {
+          "description": "Coffee",
+          "amount": {
+            "currency": "ZAR",
+            "minor": 3000,
+            "text": "R 30,00"
+          },
+          "paidBy": "Zee",
+          "date": "2026-02-01"
+        },
+        "banker": {
+          "name": "Zee",
+          "percent": 100
+        },
+        "topCategory": {
+          "category": "food",
+          "total": {
+            "currency": "ZAR",
+            "minor": 5000,
+            "text": "R 50,00"
+          }
+        },
+        "busiestDay": {
+          "date": "2026-02-01",
+          "count": 2
+        }
+      }
+    },
+    "expected": {
+      "title": "Me, myself Wrapped",
+      "lines": {
+        "total": "2 expenses, R 50,00 in all.",
+        "bigOne": "The big one: Coffee, R 30,00, paid by Zee.",
+        "banker": "Zee covered 100% of everything. Legend.",
+        "where": "Most of it went on food: R 50,00.",
+        "busiest": "1 Feb 2026 was the busiest day, with 2 expenses."
+      }
+    }
+  },
+  {
+    "name": "foreign big one paid by several",
+    "facts": {
+      "groupName": "Bali",
+      "from": null,
+      "to": null,
+      "firstOn": "2026-12-20",
+      "lastOn": "2026-12-31",
+      "empty": false,
+      "excludedCount": 1,
+      "group": {
+        "total": {
+          "currency": "ZAR",
+          "minor": 900000,
+          "text": "R 9 000,00"
+        },
+        "count": 3,
+        "memberCount": 3,
+        "perPerson": {
+          "currency": "ZAR",
+          "minor": 300000,
+          "text": "R 3 000,00"
+        },
+        "bigOne": {
+          "description": "Villa",
+          "amount": {
+            "currency": "USD",
+            "minor": 30000,
+            "text": "US$300,00"
+          },
+          "paidBy": "2 people",
+          "date": "2026-12-24"
+        },
+        "banker": {
+          "name": "Ama",
+          "percent": 50
+        },
+        "topCategory": {
+          "category": "accommodation",
+          "total": {
+            "currency": "ZAR",
+            "minor": 540000,
+            "text": "R 5 400,00"
+          }
+        },
+        "busiestDay": null
+      }
+    },
+    "expected": {
+      "title": "Bali Wrapped",
+      "lines": {
+        "total": "3 expenses, R 9 000,00 in all. That's about R 3 000,00 each.",
+        "bigOne": "The big one: Villa, US$300,00, paid by 2 people.",
+        "banker": "Ama covered 50% of everything. Legend.",
+        "where": "Most of it went on accommodation: R 5 400,00."
+      }
+    }
+  }
+]

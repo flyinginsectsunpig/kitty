@@ -69,6 +69,13 @@ Design: `docs/superpowers/specs/2026-11-30-kitty-phase6a-offline-queue-design.md
 - **AsyncStorage is a native module:** after pulling this change, rebuild the app (`pnpm exec expo prebuild --clean`,
   then run it again). A JS reload isn't enough.
 
+## Kitty Wrapped
+
+Design: `docs/superpowers/specs/2026-11-30-kitty-phase6c-wrapped-design.md`. The share button posts the card's
+text to the web app's `/wrapped/card` (at `EXPO_PUBLIC_WEB_URL`), saves the picture in the app's cache
+(`expo-file-system`) and opens Android's share sheet (`expo-sharing`). Both are native modules: after pulling this
+change, rebuild the app (`pnpm exec expo prebuild --clean`, then run it again).
+
 ## Tests
 
 ```bash

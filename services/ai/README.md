@@ -18,6 +18,15 @@ Kitty's AI service:
   quotes it. The conversation and the lookup results (amounts, descriptions, names) reach the model; logs record only
   the lookups used, the number of model calls and the time. Limits: 15 questions per person per hour; at most 12
   messages, a person's 1–500 characters. See `docs/superpowers/specs/2026-11-25-kitty-phase4b-ask-kitty-design.md`.
+- **Kitty Wrapped (phase 6c):** `POST /wrapped` `{ groupId, from?, to? }` returns `{ title, lines, source }`.
+  - It reads the ledger's `GET /groups/{id}/wrapped` with the person's token. The model writes a title and a fun line
+    per moment from the group's facts only: the viewer's own share is never sent.
+  - A line with a number the facts don't have, or one that's too long, is replaced by Kitty's own line. When the model
+    is down or over the limit, everything is Kitty's own (`source: "built-in"`), so Wrapped never fails for lack of a
+    model. The wording matches `contracts/fixtures/wrapped-lines.json`.
+  - Answers are kept 24 hours in memory by a hash of the group's facts, so the whole group sees the same words and
+    reopening is free.
+  - Limit: 20 model calls per person per hour. See `docs/superpowers/specs/2026-11-30-kitty-phase6c-wrapped-design.md`.
 - **Kitty in ChatGPT and Claude (MCP, phase 4d):** a Streamable HTTP MCP server at `/mcp` (Caddy: `/ai/mcp`).
   - **Sign-in.** Assistants register themselves with Keycloak and sign the person in. Their tokens carry audience
     `kitty-mcp`, never `kitty-ledger`. The service swaps each one at Keycloak (token exchange, as client `kitty-mcp`)

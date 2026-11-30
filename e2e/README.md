@@ -1,7 +1,7 @@
 # Kitty end-to-end tests (Playwright)
 
-Five journeys, each played by two people on two phones (separate browser contexts), against the real Compose
-stack: join by invite, split and settle, the live table, changing an expense, and "Who pays?". Design:
+Six journeys, each played by two people on two phones (separate browser contexts), against the real Compose
+stack: join by invite, split and settle, the live table, changing an expense, "Who pays?", and Kitty Wrapped. Design:
 `docs/superpowers/specs/2026-11-29-kitty-phase5d-e2e-design.md`.
 
 **Everything in one command** (builds the images, starts the stack, runs the journeys, stops the stack):

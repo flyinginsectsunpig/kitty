@@ -10,3 +10,8 @@ export function forwardedFor(headers: Headers, trustProxy: boolean): Record<stri
   const last = headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() ?? "";
   return isIP(last) ? { "X-Forwarded-For": last } : {};
 }
+
+/** The caller's address for a per-client limit: the proxy's last X-Forwarded-For entry when trusted, else "unknown". */
+export function clientIp(headers: Headers, trustProxy: boolean): string {
+  return forwardedFor(headers, trustProxy)["X-Forwarded-For"] ?? "unknown";
+}

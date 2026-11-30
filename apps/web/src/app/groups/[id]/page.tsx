@@ -36,8 +36,11 @@ export default async function GroupPage({
         <Link href={`/groups/${id}/table/new`} className="btn-secondary text-base">
           Split a bill at the table
         </Link>
-        <Link href={`/groups/${id}/roulette`} className="btn-secondary col-span-2 text-base">
+        <Link href={`/groups/${id}/roulette`} className="btn-secondary text-base">
           Who pays?
+        </Link>
+        <Link href={`/groups/${id}/wrapped`} className="btn-secondary text-base">
+          Kitty Wrapped
         </Link>
       </div>
 

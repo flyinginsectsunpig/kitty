@@ -26,6 +26,7 @@ from kitty_ai.receipts.extract import extractor_from
 from kitty_ai.receipts.worker import Worker
 from kitty_ai.settings import Settings
 from kitty_ai.telemetry import setup_telemetry
+from kitty_ai.wrapped.routes import make_wrapped_router
 
 
 def _real_worker(settings: Settings) -> Worker:
@@ -77,6 +78,7 @@ def create_app(settings: Settings | None = None, make_worker: Callable[[Settings
         verifier = TokenVerifier(settings.auth_issuer, settings.auth_audience, jwks_fetcher(settings.auth_issuer, http))
         app.include_router(make_router(settings, verifier, parser_from(settings), http))
         app.include_router(make_ask_router(settings, verifier, chat_from(settings), http))
+        app.include_router(make_wrapped_router(settings, verifier, chat_from(settings), http))
         # Drafts an assistant made through MCP, opened from their link in the apps.
         drafts: DraftStore = (
             PostgresDraftStore(settings.postgres_dsn) if settings.postgres_dsn else InMemoryDraftStore()

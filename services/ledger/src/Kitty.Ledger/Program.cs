@@ -145,6 +145,7 @@ group.MapFx();
 group.MapRecurring();
 group.MapActivity();
 group.MapSpins();
+group.MapWrapped();
 group.MapSpending();
 group.MapExpenseLines();
 group.MapTableSessions();
