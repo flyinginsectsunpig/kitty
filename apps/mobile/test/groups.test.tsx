@@ -29,6 +29,25 @@ test("lists groups with each balance formatted in the group currency", async () 
   expect(screen.getByText("1 person")).toBeTruthy();
 });
 
+test("each group row reads as one sentence to a screen reader", async () => {
+  const { client } = fakeLedger({
+    "GET /groups": () => json(200, [{ id: "g1", name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [{ currency: "ZAR", netMinor: 12345 }] }]),
+  });
+  await renderApp(routes, client, "/groups");
+  const row = await screen.findByRole("link", { name: /^Flat 4B, 3 people, You're owed R\s123,45$/ });
+  expect(row).toBeTruthy();
+});
+
+test("the groups list has an Account button instead of Sign out and a settings link", async () => {
+  const { client } = fakeLedger({ "GET /groups": () => json(200, []) });
+  const { app } = await renderApp({ ...routes, "(app)/account": () => <Text>Account page</Text> }, client, "/groups");
+  expect(screen.queryByText("Sign out")).toBeNull();
+  expect(screen.queryByText("Notification settings")).toBeNull();
+  await fireEvent.press(await screen.findByRole("link", { name: "Account" }));
+  expect(await screen.findByText("Account page")).toBeTruthy();
+  expect(app.getPathname()).toBe("/account");
+});
+
 test("empty list shows No groups yet", async () => {
   const { client } = fakeLedger({ "GET /groups": () => json(200, []) });
   await renderApp(routes, client, "/groups");
