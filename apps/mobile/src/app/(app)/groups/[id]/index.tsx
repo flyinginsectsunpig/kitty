@@ -17,6 +17,7 @@ import { WaitingToSync } from "../../../../components/WaitingToSync";
 import { useOffline } from "../../../../offline/OfflineProvider";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
+import { friendlyDay, localToday } from "../../../../lib/day-month";
 import { colors, font, space } from "../../../../theme";
 
 const PAGE = 30;
@@ -169,6 +170,7 @@ function Expenses({ groupId, first }: { groupId: string; first: { items: Expense
   const [cursor, setCursor] = useState(first.nextCursor);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const today = localToday();
 
   async function more() {
     if (!cursor) return;
@@ -196,7 +198,8 @@ function Expenses({ groupId, first }: { groupId: string; first: { items: Expense
       ) : (
         items.map((e) => {
           const myShare = e.shares.find((s) => s.memberId === me.id)?.amountMinor ?? 0;
-          const payer = e.payers.length === 1 ? nameOf(e.payers[0]!.memberId) : `${e.payers.length} people`;
+          const only = e.payers.length === 1 ? e.payers[0]!.memberId : null;
+          const payer = only === null ? `${e.payers.length} people` : only === me.id ? "You" : nameOf(only);
           return (
             <Link key={e.id} href={`/groups/${groupId}/expenses/${e.id}`} asChild>
               <Pressable accessibilityRole="link">
@@ -205,7 +208,7 @@ function Expenses({ groupId, first }: { groupId: string; first: { items: Expense
                     <View style={styles.grow}>
                       <Text style={styles.name} numberOfLines={1}>{e.description}</Text>
                       <Text style={styles.small}>
-                        {e.occurredOn} · {payer} paid {expenseAmounts(e, group.baseCurrency)}
+                        {friendlyDay(e.occurredOn, today)} · {payer} paid {expenseAmounts(e, group.baseCurrency)}
                       </Text>
                     </View>
                     <Text style={styles.muted}>{myShare > 0 ? `your share ${formatMoney(myShare, e.currency)}` : "not involved"}</Text>

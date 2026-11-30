@@ -16,7 +16,8 @@ export default function RootLayout() {
       <LedgerProvider>
         <OfflineProvider>
           <AiProvider>
-            <StatusBar style="auto" />
+            {/* The app has only a light theme, so the bar's icons stay dark even when the phone is in dark mode. */}
+            <StatusBar style="dark" />
             <Slot />
           </AiProvider>
         </OfflineProvider>

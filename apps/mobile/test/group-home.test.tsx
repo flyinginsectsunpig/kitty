@@ -158,6 +158,16 @@ test("group home shows the converted total card and hides it when null", async (
   expect(screen.getByText(/1 older expense has no rate yet\.$/)).toBeTruthy();
 });
 
+test("an expense you paid says You, not your own name", async () => {
+  const mine = { ...expense("e1", "Groceries"), payers: [{ memberId: ME, amountMinor: 10000 }] };
+  const { client } = fakeLedger(overviewRoutes({ "": { items: [mine], nextCursor: null } }));
+  await renderApp(routes, client, `/groups/${G}`);
+
+  expect(await screen.findByText("Groceries")).toBeTruthy();
+  expect(screen.getByText(/You paid R\s100,00/)).toBeTruthy();
+  expect(screen.queryByText(/Zee paid/)).toBeNull();
+});
+
 test("a foreign expense lists both amounts", async () => {
   const foreign = { ...expense("e1", "Gelato"), currency: "EUR", amountMinor: 4000, convertedAmountMinor: 76795 };
   const { client } = fakeLedger(overviewRoutes({ "": { items: [foreign], nextCursor: null } }));
