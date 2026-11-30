@@ -3,7 +3,7 @@ import { Stack, useLocalSearchParams } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
 import { LoadState } from "../../../../components/Screen";
 import { groupContext, GroupProvider } from "../../../../group/GroupContext";
-import { useLoad } from "../../../../hooks/useLoad";
+import { useCachedLoad } from "../../../../hooks/useCachedLoad";
 import { useLedger } from "../../../../ledger";
 import { colors, font, space } from "../../../../theme";
 
@@ -16,7 +16,7 @@ export default function GroupLayout() {
 
 function LoadedGroup({ id }: { id: string }) {
   const ledger = useLedger();
-  const state = useLoad(async () => {
+  const state = useCachedLoad(`group:${id}`, async () => {
     const [group, me] = await Promise.all([ledger.GET("/groups/{groupId}", { params: { path: { groupId: id } } }), ledger.GET("/me")]);
     if (group.data === undefined) return group;
     if (me.data === undefined) return { ...me, data: undefined };

@@ -1,5 +1,6 @@
 import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
+import { useOffline } from "../offline/OfflineProvider";
 import { colors, font, radius, space } from "../theme";
 
 const TABS = [
@@ -14,17 +15,20 @@ export type GroupTab = (typeof TABS)[number]["path"];
 /** The group's sections, as on web: switching replaces the screen rather than stacking it. */
 export function GroupNav({ groupId, active }: { groupId: string; active: GroupTab }) {
   const router = useRouter();
+  const { online } = useOffline(); // only the overview opens offline (from its saved copy)
   return (
     <View style={styles.bar} accessibilityRole="tablist">
       {TABS.map((t) => {
         const selected = t.path === active;
+        const off = !online && !selected && t.path !== "";
         return (
           <Pressable
             key={t.path}
             accessibilityRole="tab"
-            accessibilityState={{ selected }}
+            accessibilityState={{ selected, disabled: off }}
+            disabled={off}
             onPress={() => !selected && router.replace(`/groups/${groupId}${t.path}`)}
-            style={[styles.tab, selected && styles.selected]}
+            style={[styles.tab, selected && styles.selected, off && styles.off]}
           >
             <Text style={[styles.text, selected && styles.selectedText]} numberOfLines={1}>
               {t.label}
@@ -37,6 +41,7 @@ export function GroupNav({ groupId, active }: { groupId: string; active: GroupTa
 }
 
 const styles = StyleSheet.create({
+  off: { opacity: 0.4 },
   bar: { flexDirection: "row", gap: space.xs, padding: space.xs, borderRadius: radius.field, backgroundColor: "#e7e5e499" },
   tab: { flex: 1, minHeight: 40, borderRadius: 8, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xs },
   selected: { backgroundColor: colors.card },

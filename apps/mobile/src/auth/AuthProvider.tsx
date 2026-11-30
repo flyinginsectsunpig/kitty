@@ -18,7 +18,23 @@ type AuthValue = {
    * hook can't stop the sign-out. Returns the unsubscribe.
    */
   beforeSignOut(hook: () => Promise<void>): () => void;
+  /** Who's signed in, as the token's `sub`: read from the stored token, so it works with no network (offline data). */
+  userKey: string | null;
 };
+
+/** The `sub` claim of a JWT, without checking it (only used to key this user's data on the phone). */
+export function subjectOf(token: string | undefined): string | null {
+  try {
+    const part = token?.split(".")[1];
+    if (!part) return null;
+    // base64url without padding: put the "=" back, because a strict atob (Hermes) refuses it otherwise.
+    const b64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const sub = JSON.parse(atob(b64 + "===".slice((b64.length + 3) % 4)))?.sub;
+    return typeof sub === "string" && sub ? sub : null;
+  } catch {
+    return null;
+  }
+}
 
 const SIGN_OUT_HOOK_WAIT_MS = 5000;
 
@@ -30,11 +46,16 @@ export function AuthProvider({ client, store, children }: { client: AuthClient; 
   const keeper = useMemo(() => createTokenKeeper({ store, refresh: (rt) => client.refresh(rt), now: () => Math.floor(Date.now() / 1000) }), [client, store]);
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [notice, setNotice] = useState<string | null>(null);
+  const [userKey, setUserKey] = useState<string | null>(null);
 
   useEffect(() => {
     let live = true;
     keeper.load().then(
-      (t) => live && setStatus(t ? "signedIn" : "signedOut"),
+      (t) => {
+        if (!live) return;
+        setUserKey(subjectOf(t?.accessToken));
+        setStatus(t ? "signedIn" : "signedOut");
+      },
       () => live && setStatus("signedOut"),
     );
     return () => {
@@ -58,6 +79,7 @@ export function AuthProvider({ client, store, children }: { client: AuthClient; 
     const tokens = await client.signIn();
     if (!tokens) return false;
     await keeper.save(tokens);
+    setUserKey(subjectOf(tokens.accessToken));
     setNotice(null);
     setStatus("signedIn");
     return true;
@@ -79,14 +101,15 @@ export function AuthProvider({ client, store, children }: { client: AuthClient; 
     );
     const tokens = await keeper.load();
     await keeper.clear();
+    setUserKey(null);
     setStatus("signedOut");
     // Local sign-out first, so a failed network call can't leave the app signed in.
     await client.signOut(tokens?.idToken).catch(() => {});
   }, [client, keeper]);
 
   const value = useMemo(
-    () => ({ status, notice, signIn, signOut, getAccessToken, beforeSignOut }),
-    [status, notice, signIn, signOut, getAccessToken, beforeSignOut],
+    () => ({ status, notice, signIn, signOut, getAccessToken, beforeSignOut, userKey }),
+    [status, notice, signIn, signOut, getAccessToken, beforeSignOut, userKey],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

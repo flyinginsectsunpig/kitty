@@ -2,33 +2,37 @@ import type { GroupSummaryDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { Link, Stack } from "expo-router";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { useAuth } from "../../../auth/AuthProvider";
+import { useOffline } from "../../../offline/OfflineProvider";
 import { Button } from "../../../components/Button";
 import { PlainEntry } from "../../../components/PlainEntry";
 import { Card, LoadState, Screen } from "../../../components/Screen";
-import { useLoad } from "../../../hooks/useLoad";
+import { useCachedLoad } from "../../../hooks/useCachedLoad";
+import { OfflineNote } from "../../../components/OfflineNote";
+import { WaitingToSync } from "../../../components/WaitingToSync";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { colors, font, space } from "../../../theme";
 
 export default function GroupsScreen() {
   const ledger = useLedger();
-  const { signOut } = useAuth();
-  const groups = useLoad(() => ledger.GET("/groups"), [ledger]);
+  const { signOutSafely, queue, syncNow } = useOffline();
+  const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
   return (
-    <Screen onRefresh={() => void groups.reload()} refreshing={groups.loading && groups.data !== null}>
+    <Screen onRefresh={() => void syncNow().finally(() => void groups.reload())} refreshing={groups.loading && groups.data !== null}>
       <Stack.Screen
         options={{
           title: "Your groups",
           headerRight: () => (
-            <Pressable accessibilityRole="button" onPress={() => void signOut()} hitSlop={12}>
+            <Pressable accessibilityRole="button" onPress={() => void signOutSafely()} hitSlop={12}>
               <Text style={styles.headerLink}>Sign out</Text>
             </Pressable>
           ),
         }}
       />
+      {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
+      <WaitingToSync items={queue} showGroup />
       <Link href="/groups/new" asChild>
         <Button title="New group" onPress={() => {}} />
       </Link>

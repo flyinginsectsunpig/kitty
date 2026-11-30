@@ -3,11 +3,13 @@ import { draftToForm, newExpenseForm } from "@kitty/core";
 import { randomUUID } from "expo-crypto";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo } from "react";
+import { Alert } from "react-native";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
 import { Screen } from "../../../../../components/Screen";
 import { useGroup } from "../../../../../group/GroupContext";
 import { useFetchRate } from "../../../../../hooks/useFetchRate";
 import { useLedger } from "../../../../../ledger";
+import { useOffline } from "../../../../../offline/OfflineProvider";
 import { takeDraft } from "../../../../../plain-entry/handOver";
 
 const today = () => {
@@ -33,17 +35,34 @@ export default function NewExpenseScreen() {
     return newExpenseForm({ id: randomUUID(), today: today(), currency: group.baseCurrency, meId: me.id, memberIds: group.members.map((m) => m.id) });
   }, [group, me.id, draft]);
   const members = group.members.map((m) => ({ id: m.id, displayName: m.id === me.id ? "You" : m.displayName }));
+  const { online, enqueue } = useOffline();
+  // No connection (or it drops mid-save): the expense is queued on the phone with this id and key, and syncs later
+  // (phase 6a). A refusal from the ledger still shows in the form.
   const save = useCallback(
-    (body: ExpenseWriteDto, key: string) =>
-      ledger.POST("/groups/{groupId}/expenses", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } }),
-    [ledger, group.id],
+    async (body: ExpenseWriteDto, key: string) => {
+      const queue = async () => {
+        await enqueue({ id: body.id, groupId: group.id, groupName: group.name, idempotencyKey: key, body });
+        Alert.alert("Saved. It'll sync when you're back online.");
+        return { data: undefined, response: new Response(null, { status: 202 }) };
+      };
+      if (!online) return queue();
+      try {
+        return await ledger.POST("/groups/{groupId}/expenses", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } });
+      } catch {
+        return queue();
+      }
+    },
+    [ledger, group.id, group.name, online, enqueue],
   );
 
   const fetchRate = useFetchRate(group.id);
+  // Repeating schedules stay online-only.
   const saveRecurring = useCallback(
-    (body: RecurringWriteDto, key: string) =>
-      ledger.POST("/groups/{groupId}/recurring", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } }),
-    [ledger, group.id],
+    async (body: RecurringWriteDto, key: string) =>
+      online
+        ? ledger.POST("/groups/{groupId}/recurring", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } })
+        : { error: { code: "offline" }, response: new Response(null, { status: 503 }) },
+    [ledger, group.id, online],
   );
 
   return (
