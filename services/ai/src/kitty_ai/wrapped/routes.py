@@ -67,7 +67,7 @@ def _body(raw: dict) -> WrappedBody | None:
 
 
 class WordsCache:
-    """Words by facts hash for a while, the oldest dropped past its size. Requests run on threads, so a lock guards it."""
+    """Words by facts hash for a while, the oldest dropped past its size; requests run on threads, hence the lock."""
 
     def __init__(self, size: int, seconds: float, now: Callable[[], float]):
         self._size, self._seconds, self._now = size, seconds, now
