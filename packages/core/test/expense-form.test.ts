@@ -101,6 +101,11 @@ describe("toExpenseWriteDto", () => {
 });
 
 describe("newExpenseForm", () => {
+  test("starts with the payer it's given when they're in the group (roulette's winner)", () => {
+    expect(newExpenseForm({ id: "e", today: "2026-11-23", currency: "ZAR", meId: A, memberIds: [A, B], payerId: B }).payerId).toBe(B);
+    expect(newExpenseForm({ id: "e", today: "2026-11-23", currency: "ZAR", meId: A, memberIds: [A, B], payerId: "stranger" }).payerId).toBe(A);
+  });
+
   test("starts with everyone included, equal split, the group currency and me paying", () => {
     expect(newExpenseForm({ id: "e", today: "2026-11-23", currency: "ZAR", meId: A, memberIds: [A, B] })).toEqual({
       id: "e",
