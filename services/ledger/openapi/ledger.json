@@ -1450,6 +1450,96 @@
         }
       }
     },
+    "/groups/{groupId}/spins/preview": {
+      "get": {
+        "tags": [
+          "Roulette"
+        ],
+        "operationId": "PreviewSpin",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "memberIds",
+            "in": "query",
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpinPreviewDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/spins": {
+      "post": {
+        "tags": [
+          "Roulette"
+        ],
+        "operationId": "CreateSpin",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SpinWriteDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpinDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/groups/{groupId}/table-sessions": {
       "get": {
         "tags": [
@@ -4179,6 +4269,144 @@
           }
         }
       },
+      "SpinDto": {
+        "required": [
+          "id",
+          "mode",
+          "entries",
+          "winnerMemberId",
+          "winnerDisplayName",
+          "spunByMemberId",
+          "spunByDisplayName",
+          "createdAt"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpinEntryDto"
+            }
+          },
+          "winnerMemberId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "winnerDisplayName": {
+            "type": "string"
+          },
+          "spunByMemberId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "spunByDisplayName": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "SpinEntryDto": {
+        "required": [
+          "memberId",
+          "displayName",
+          "tickets",
+          "chance"
+        ],
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "tickets": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "chance": {
+            "type": "number",
+            "format": "double"
+          }
+        }
+      },
+      "SpinPreviewDto": {
+        "required": [
+          "mode",
+          "entries"
+        ],
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpinEntryDto"
+            }
+          }
+        }
+      },
+      "SpinTicketsDto": {
+        "required": [
+          "memberId",
+          "tickets"
+        ],
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "tickets": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "SpinWriteDto": {
+        "required": [
+          "id",
+          "mode",
+          "memberIds",
+          "expectedTickets"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mode": {
+            "type": "string"
+          },
+          "memberIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "expectedTickets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SpinTicketsDto"
+            }
+          }
+        }
+      },
       "SplitDto": {
         "required": [
           "method",
@@ -4587,6 +4815,9 @@
     },
     {
       "name": "Recurring"
+    },
+    {
+      "name": "Roulette"
     }
   ]
 }
