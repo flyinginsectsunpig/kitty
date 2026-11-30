@@ -179,3 +179,28 @@ def test_ledger_404_is_404(keys):
     c, _ = client_for(FakeChat(), ledger(None), keys)
     r = c.post("/wrapped", json={"groupId": G})
     assert (r.status_code, r.json()) == (404, {"code": "not_found"})
+
+
+def test_all_lines_rejected_is_built_in(keys):
+    made_up = json.dumps({"title": "x" * 99, "lines": {"total": "R 9 999 999 spent!"}})
+    c, _ = client_for(FakeChat(made_up), ledger(facts()), keys)
+    assert c.post("/wrapped", json={"groupId": G}).json()["source"] == "built-in"
+
+
+@pytest.mark.parametrize(("status", "code"), [(400, "validation_failed"), (401, "unauthorized"), (403, "unauthorized")])
+def test_ledger_refusals_are_passed_on(keys, status, code):
+    def handle(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"code": "whatever"})
+
+    c, _ = client_for(FakeChat(), httpx.Client(transport=httpx.MockTransport(handle)), keys)
+    r = c.post("/wrapped", json={"groupId": G})
+    assert (r.status_code, r.json()) == (status if status != 403 else 401, {"code": code})
+
+
+def test_ledger_down_is_ai_unavailable(keys):
+    def handle(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    c, _ = client_for(FakeChat(), httpx.Client(transport=httpx.MockTransport(handle)), keys)
+    r = c.post("/wrapped", json={"groupId": G})
+    assert (r.status_code, r.json()) == (503, {"code": "ai_unavailable"})

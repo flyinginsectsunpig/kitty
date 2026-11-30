@@ -6,6 +6,7 @@ lines are used: Wrapped never fails because of the model. Logs never carry facts
 import hashlib
 import json
 import logging
+import threading
 import time
 import uuid
 from collections import OrderedDict
@@ -65,6 +66,34 @@ def _body(raw: dict) -> WrappedBody | None:
     return body
 
 
+class WordsCache:
+    """Words by facts hash for a while, the oldest dropped past its size. Requests run on threads, so a lock guards it."""
+
+    def __init__(self, size: int, seconds: float, now: Callable[[], float]):
+        self._size, self._seconds, self._now = size, seconds, now
+        self._items: OrderedDict[str, tuple[float, Words, str]] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def get(self, key: str) -> tuple[Words, str] | None:
+        with self._lock:
+            hit = self._items.get(key)
+            if hit is None or hit[0] <= self._now():
+                return None
+            self._items.move_to_end(key)
+            return hit[1], hit[2]
+
+    def put(self, key: str, words: Words, source: str) -> None:
+        with self._lock:
+            self._items[key] = (self._now() + self._seconds, words, source)
+            self._items.move_to_end(key)
+            while len(self._items) > self._size:
+                self._items.popitem(last=False)
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._items)
+
+
 def make_wrapped_router(
     settings: Settings,
     verifier: TokenVerifier,
@@ -74,7 +103,7 @@ def make_wrapped_router(
 ) -> APIRouter:
     router = APIRouter()
     limit = RateLimiter(CALLS_PER_HOUR, 3600)
-    cache: OrderedDict[str, tuple[float, Words, str]] = OrderedDict()
+    cache = WordsCache(CACHE_SIZE, CACHE_SECONDS, now)
 
     def respond(words: Words, source: str) -> JSONResponse:
         return JSONResponse({"title": words.title, "lines": words.lines, "source": source})
@@ -99,6 +128,13 @@ def make_wrapped_router(
             )
         except NotFound:
             return _error(404, "not_found")
+        except httpx.HTTPStatusError as e:  # the ledger answered and refused: say what it said
+            status = e.response.status_code
+            if status in (401, 403):
+                return _error(401, "unauthorized")
+            if status == 400:
+                return _error(400, "validation_failed")
+            return _error(503, "ai_unavailable")
         except httpx.HTTPError:
             return _error(503, "ai_unavailable")  # the ledger couldn't be reached
 
@@ -106,26 +142,22 @@ def make_wrapped_router(
             return respond(builtin(facts), "built-in")
 
         key = cache_key(facts)
-        hit = cache.get(key)
-        if hit and hit[0] > now():
-            cache.move_to_end(key)
-            log.info("wrapped: source=%s cache=hit sub=%s", hit[2], caller.sub)
-            return respond(hit[1], hit[2])
+        if hit := cache.get(key):
+            log.info("wrapped: source=%s cache=hit sub=%s", hit[1], caller.sub)
+            return respond(*hit)
 
         if not limit.allow(caller.sub):
             log.info("wrapped: source=built-in reason=limit sub=%s", caller.sub)
             return respond(builtin(facts), "built-in")  # not cached: the model may write it later
         try:
             with model_call("wrapped"):
-                words, source = write(chat, facts), "ai"
+                words, used = write(chat, facts)
+            source = "ai" if used else "built-in"  # every line the model wrote may have been turned away
         except (ModelUnavailable, RateLimited, UnusableOutput) as e:
             log.warning("wrapped: model gave nothing usable: %s", type(e).__name__)
             return respond(builtin(facts), "built-in")
 
-        cache[key] = (now() + CACHE_SECONDS, words, source)
-        cache.move_to_end(key)
-        while len(cache) > CACHE_SIZE:
-            cache.popitem(last=False)
+        cache.put(key, words, source)
         log.info("wrapped: source=%s cache=miss sub=%s ms=%d", source, caller.sub, (time.monotonic() - started) * 1000)
         return respond(words, source)
 
