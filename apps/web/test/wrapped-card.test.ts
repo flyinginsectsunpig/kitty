@@ -2,9 +2,21 @@ import { describe, expect, test } from "vitest";
 import { clientIp } from "@/lib/client-ip";
 import { cardLimiter, parseCard } from "@/lib/wrapped-card";
 
-const card = { title: "The Great Durban Braai Tour", dates: "3 Jul 2026 – 6 Jul 2026", facts: ["9 expenses", "The big one", "Thandi, 64%"] };
+const card = { title: "The Great Durban Braai Tour", dates: "3 Jul 2026 - 6 Jul 2026", facts: ["9 expenses", "The big one", "Thandi, 64%"] };
 
 describe("parseCard", () => {
+  test("swaps characters the card's font can't draw (dashes, ellipsis)", () => {
+    expect(parseCard({ ...card, dates: "3 Jul 2026 – 6 Jul 2026", facts: ["Long story…", "a—b"] })).toEqual({
+      ...card,
+      dates: "3 Jul 2026 - 6 Jul 2026",
+      facts: ["Long story...", "a-b"],
+    });
+  });
+
+  test("an 80-character fact the app shortened with an ellipsis still fits", () => {
+    expect(parseCard({ ...card, facts: ["f".repeat(79) + "…"] })?.facts).toEqual(["f".repeat(79) + "..."]);
+  });
+
   test("accepts a card, trimmed", () => {
     expect(parseCard({ ...card, title: "  Durban  " })).toEqual({ ...card, title: "Durban" });
   });

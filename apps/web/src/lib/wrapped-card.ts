@@ -8,10 +8,13 @@ const MAX_FACT = 80;
 const MAX_FACTS = 3;
 export const MAX_BODY_BYTES = 2048;
 
+/** The card's built-in font has no en/em dash or ellipsis (they'd draw as empty boxes): plain stand-ins. */
+const drawable = (s: string) => s.replace(/[–—]/g, "-").replace(/…/g, "...");
+
 const text = (value: unknown, max: number): string | null => {
   if (typeof value !== "string") return null;
   const t = value.trim();
-  return t.length >= 1 && t.length <= max ? t : null;
+  return t.length >= 1 && t.length <= max ? drawable(t) : null; // measured as sent: the swap may add two characters
 };
 
 /** The card, trimmed, or null when anything is missing, too long or the wrong shape. */
