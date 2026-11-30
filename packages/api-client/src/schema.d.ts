@@ -436,6 +436,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/groups/{groupId}/spins/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["PreviewSpin"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/spins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["CreateSpin"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/groups/{groupId}/table-sessions": {
         parameters: {
             query?: never;
@@ -1237,6 +1269,46 @@ export interface components {
             groupCurrency: string;
             currencies: components["schemas"]["SpendingCurrencyDto"][];
             converted: null | components["schemas"]["ConvertedSpendingDto"];
+        };
+        SpinDto: {
+            /** Format: uuid */
+            id: string;
+            mode: string;
+            entries: components["schemas"]["SpinEntryDto"][];
+            /** Format: uuid */
+            winnerMemberId: string;
+            winnerDisplayName: string;
+            /** Format: uuid */
+            spunByMemberId: string;
+            spunByDisplayName: string;
+            /** Format: date-time */
+            createdAt: string;
+        };
+        SpinEntryDto: {
+            /** Format: uuid */
+            memberId: string;
+            displayName: string;
+            /** Format: int32 */
+            tickets: number;
+            /** Format: double */
+            chance: number;
+        };
+        SpinPreviewDto: {
+            mode: string;
+            entries: components["schemas"]["SpinEntryDto"][];
+        };
+        SpinTicketsDto: {
+            /** Format: uuid */
+            memberId: string;
+            /** Format: int32 */
+            tickets: number;
+        };
+        SpinWriteDto: {
+            /** Format: uuid */
+            id: string;
+            mode: string;
+            memberIds: string[];
+            expectedTickets: components["schemas"]["SpinTicketsDto"][];
         };
         SplitDto: {
             method: components["schemas"]["SplitMethod"];
@@ -2247,6 +2319,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RecurringDto"];
+                };
+            };
+        };
+    };
+    PreviewSpin: {
+        parameters: {
+            query?: {
+                mode?: string;
+                memberIds?: string[];
+            };
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpinPreviewDto"];
+                };
+            };
+        };
+    };
+    CreateSpin: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SpinWriteDto"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpinDto"];
                 };
             };
         };

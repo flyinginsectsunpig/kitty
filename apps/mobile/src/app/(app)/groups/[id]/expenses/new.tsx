@@ -21,7 +21,7 @@ export default function NewExpenseScreen() {
   const ledger = useLedger();
   const router = useRouter();
   const { group, me } = useGroup();
-  const { draft } = useLocalSearchParams<{ draft?: string }>();
+  const { draft, payer } = useLocalSearchParams<{ draft?: string; payer?: string }>();
   const initial = useMemo(() => {
     // Edit on a sentence's card: start from what was read (handed over in memory, once).
     const handed = draft === "1" ? takeDraft(group.id) : null;
@@ -32,8 +32,9 @@ export default function NewExpenseScreen() {
         // A currency Kitty doesn't support: start from an empty form rather than crash.
       }
     }
-    return newExpenseForm({ id: randomUUID(), today: today(), currency: group.baseCurrency, meId: me.id, memberIds: group.members.map((m) => m.id) });
-  }, [group, me.id, draft]);
+    // payer: "Add the bill" after a roulette spin.
+    return newExpenseForm({ id: randomUUID(), today: today(), currency: group.baseCurrency, meId: me.id, memberIds: group.members.map((m) => m.id), payerId: payer });
+  }, [group, me.id, draft, payer]);
   const members = group.members.map((m) => ({ id: m.id, displayName: m.id === me.id ? "You" : m.displayName }));
   const { online, enqueue } = useOffline();
   // No connection (or it drops mid-save): the expense is queued on the phone with this id and key, and syncs later

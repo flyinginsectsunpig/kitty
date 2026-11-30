@@ -95,8 +95,18 @@ export function toExpenseWriteDto(form: ExpenseFormState): ExpenseWriteDto | { e
   };
 }
 
-/** A blank form: everyone in, split equally, in the group's currency, paid by the person adding it. */
-export function newExpenseForm(o: { id: string; today: string; currency: string; meId: string; memberIds: readonly string[] }): ExpenseFormState {
+/**
+ * A blank form: everyone in, split equally, in the group's currency, paid by the person adding it, or by `payerId`
+ * when that's known up front (roulette's winner) and is in the group.
+ */
+export function newExpenseForm(o: {
+  id: string;
+  today: string;
+  currency: string;
+  meId: string;
+  memberIds: readonly string[];
+  payerId?: string;
+}): ExpenseFormState {
   return {
     id: o.id,
     version: null,
@@ -105,7 +115,7 @@ export function newExpenseForm(o: { id: string; today: string; currency: string;
     currency: o.currency,
     amount: "",
     occurredOn: o.today,
-    payerId: o.meId,
+    payerId: o.payerId && o.memberIds.includes(o.payerId) ? o.payerId : o.meId,
     method: "equal",
     participants: o.memberIds.map((memberId) => ({ memberId, included: true, value: "" })),
     fxRate: "",

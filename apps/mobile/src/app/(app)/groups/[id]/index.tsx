@@ -55,6 +55,9 @@ export default function GroupOverview() {
         <Link href={`/groups/${groupId}/table/new`} asChild>
           <Button title="Split a bill at the table" variant="secondary" disabled={!online} onPress={() => {}} />
         </Link>
+        <Link href={`/groups/${groupId}/roulette`} asChild>
+          <Button title="Who pays?" variant="secondary" disabled={!online} onPress={() => {}} />
+        </Link>
         {!online && <Text style={styles.muted}>Needs a connection</Text>}
       </View>
       <WaitingToSync items={pendingFor(groupId)} />
