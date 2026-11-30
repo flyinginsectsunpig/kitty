@@ -9,6 +9,7 @@ export * from "./ids";
 export * from "./redirects";
 export * from "./activity";
 export * from "./roulette";
+export * from "./wrapped";
 export * from "./fx";
 export * from "./recurring";
 export * from "./notifications";
