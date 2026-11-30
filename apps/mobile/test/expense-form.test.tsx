@@ -1,10 +1,11 @@
-import { act, fireEvent, screen } from "expo-router/testing-library";
+import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { Alert, Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import EditExpense from "../src/app/(app)/groups/[id]/expenses/[expenseId]";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
+import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
 
 const routes = {
@@ -189,4 +190,42 @@ test("roulette's winner starts as the payer", async () => {
   await fireEvent.press(screen.getByText(/^Save expense/));
   expect(await screen.findByText("Group home")).toBeTruthy();
   expect(calls.find((c) => c.method === "POST")!.body.payers).toEqual([{ memberId: SAM, amountMinor: 10000 }]);
+});
+
+test("a new expense keeps Repeat and Category under More options", async () => {
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  expect(await screen.findByLabelText("What was it for?")).toBeTruthy();
+  expect(screen.queryByText("Every month")).toBeNull();
+  expect(screen.queryByText("Groceries")).toBeNull();
+
+  await fireEvent.press(screen.getByRole("button", { name: /^More options/ }));
+  expect(screen.getByText("Every month")).toBeTruthy();
+  expect(screen.getByText("Groceries")).toBeTruthy();
+});
+
+test("editing an expense with a category shows it without opening anything", async () => {
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/expenses/${E}`]: () => json(200, saved) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/${E}`);
+  expect(await screen.findByText("Food")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /^More options/ })).toBeNull();
+});
+
+test("on a new expense, Save stays on screen below the scrolling form", async () => {
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  const form = await screen.findByTestId("expense-fields");
+  expect(within(form).queryByText(/^Save expense/)).toBeNull();
+  expect(screen.getByText(/^Save expense/)).toBeTruthy();
+});
+
+test("the date is chosen from a calendar", async () => {
+  const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await pickDate("Date", "2026-11-02");
+  expect(screen.getByText(/^2 Nov/)).toBeTruthy();
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ occurredOn: "2026-11-02" });
 });

@@ -6,6 +6,7 @@ import Overview from "../src/app/(app)/groups/[id]/index";
 import RecurringScreen from "../src/app/(app)/groups/[id]/recurring/[scheduleId]";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
+import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
 
 const S = "55555555-5555-4555-8555-555555555555";
@@ -38,7 +39,8 @@ const newRoutes = {
 async function fillRent() {
   await fireEvent.changeText(await screen.findByLabelText("What was it for?"), "Rent");
   await fireEvent.changeText(screen.getByLabelText("Amount"), "12000");
-  await fireEvent.changeText(screen.getByLabelText("Date"), "2026-12-31");
+  await pickDate("Date", "2026-12-31");
+  await fireEvent.press(screen.getByRole("button", { name: /^More options/ }));
 }
 
 test("repeat monthly posts a schedule, not an expense", async () => {

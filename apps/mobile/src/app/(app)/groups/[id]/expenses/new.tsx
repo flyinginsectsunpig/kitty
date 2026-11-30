@@ -5,7 +5,6 @@ import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo } from "react";
 import { Alert } from "react-native";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
-import { Screen } from "../../../../../components/Screen";
 import { useGroup } from "../../../../../group/GroupContext";
 import { useFetchRate } from "../../../../../hooks/useFetchRate";
 import { useLedger } from "../../../../../ledger";
@@ -66,11 +65,12 @@ export default function NewExpenseScreen() {
     [ledger, group.id, online],
   );
 
+  // The form scrolls on its own with Save fixed below it, so no <Screen> around it.
   return (
-    <Screen>
+    <>
       <Stack.Screen options={{ title: "Add an expense" }} />
       <ExpenseForm members={members} initial={initial} submitLabel="Save expense" save={save} onSaved={() => router.dismissTo(`/groups/${group.id}`)}
-        groupCurrency={group.baseCurrency} fetchRate={fetchRate} saveRecurring={saveRecurring} repeat={{ initial: "none", endsOn: "" }} />
-    </Screen>
+        groupCurrency={group.baseCurrency} fetchRate={fetchRate} saveRecurring={saveRecurring} repeat={{ initial: "none", endsOn: "" }} stickySubmit />
+    </>
   );
 }
