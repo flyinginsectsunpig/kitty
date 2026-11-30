@@ -181,3 +181,12 @@ describe("foreign currency", () => {
     expect(await screen.findByText("Group home")).toBeTruthy();
   });
 });
+
+test("roulette's winner starts as the payer", async () => {
+  const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new?payer=${SAM}`);
+  await fillNew();
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(calls.find((c) => c.method === "POST")!.body.payers).toEqual([{ memberId: SAM, amountMinor: 10000 }]);
+});

@@ -1,4 +1,5 @@
-import { describeActivity, type ActivitySnapshot } from "@kitty/core";
+import type { SpinDto } from "@kitty/api-client";
+import { describeActivity, spinActivity, type ActivitySnapshot } from "@kitty/core";
 import { StyleSheet, Text, View } from "react-native";
 import { GroupNav } from "../../../../components/GroupNav";
 import { Card, LoadState, Screen } from "../../../../components/Screen";
@@ -23,9 +24,13 @@ export default function ActivityScreen() {
             {entries.length === 0 && <Text style={styles.muted}>Nothing has happened in this group yet.</Text>}
             {entries.map((a) => (
               <View key={a.id} style={styles.entry}>
-                <Text testID="activity-line" style={styles.body}>
-                  {`${a.actorDisplayName} ${a.action} ${describeActivity(a.entityType, (a.after ?? a.before) as ActivitySnapshot)}`}
-                </Text>
+                {a.entityType === "spin" && a.after ? (
+                  <SpinLine line={spinActivity(a.after as unknown as SpinDto, a.actorDisplayName)} />
+                ) : (
+                  <Text testID="activity-line" style={styles.body}>
+                    {`${a.actorDisplayName} ${a.action} ${describeActivity(a.entityType, (a.after ?? a.before) as ActivitySnapshot)}`}
+                  </Text>
+                )}
                 <Text style={styles.small}>{when(a.at)}</Text>
               </View>
             ))}
@@ -33,6 +38,15 @@ export default function ActivityScreen() {
         )}
       </LoadState>
     </Screen>
+  );
+}
+
+function SpinLine({ line }: { line: { text: string; detail: string } }) {
+  return (
+    <>
+      <Text testID="activity-line" style={styles.body}>{line.text}</Text>
+      <Text style={styles.small}>{line.detail}</Text>
+    </>
   );
 }
 
