@@ -1,4 +1,4 @@
-import { aiErrorCode, type AskResult, type PlainDraft } from "@kitty/core";
+import { aiErrorCode, type AskResult, type PlainDraft, type WrappedWords } from "@kitty/core";
 import { createContext, useContext, useMemo, type ReactNode } from "react";
 import { useAuth } from "./auth/AuthProvider";
 import { config } from "./config";
@@ -17,6 +17,8 @@ export type AiClient = {
   draft(id: string): Promise<AiResult>;
   /** After Save or Send: the draft's link stops working. Failing is harmless (it expires in a day). */
   finishDraft(id: string): Promise<void>;
+  /** Kitty Wrapped's words for a group and dates (the service reads the facts itself), or an error code. */
+  wrapped(groupId: string, from?: string, to?: string): Promise<WrappedWords | { error: string }>;
 };
 
 export function makeAiClient(baseUrl: string, getToken: () => Promise<string>, fetchFn: typeof fetch = fetch): AiClient {
@@ -55,6 +57,14 @@ export function makeAiClient(baseUrl: string, getToken: () => Promise<string>, f
       } catch {
         // It expires on its own.
       }
+    },
+    wrapped: async (groupId, from, to) => {
+      const r = await post("/wrapped", { groupId, from: from ?? null, to: to ?? null });
+      if ("error" in r) return { error: r.error };
+      const body = r.json as { title?: unknown; lines?: unknown };
+      return typeof body.title === "string" && body.lines && typeof body.lines === "object"
+        ? { title: body.title, lines: body.lines as WrappedWords["lines"] }
+        : { error: "unexpected" };
     },
     parse: (text, groupId) => call("/parse", { text, groupId: groupId ?? null }),
     resolve: (parsed, groupId) => call("/resolve", { parsed, groupId }),

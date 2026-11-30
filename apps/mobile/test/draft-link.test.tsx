@@ -50,6 +50,7 @@ function fakeAi(result: AiResult): AiClient & { opened: string[]; finished: stri
     ask: async () => ({ error: "unexpected" }),
     draft: async (id) => (opened.push(id), result),
     finishDraft: async (id) => void finished.push(id),
+    wrapped: async () => ({ error: "ai_unavailable" }),
   };
 }
 

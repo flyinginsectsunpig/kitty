@@ -80,5 +80,6 @@ test("offline, Settle up and the table say they need a connection while Add an e
   expect(screen.getByRole("tab", { name: "Settle up" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   expect(screen.getByRole("button", { name: "Split a bill at the table" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   expect(screen.getByRole("button", { name: "Who pays?" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  expect(screen.getByRole("button", { name: "Kitty Wrapped" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   expect(screen.getByRole("button", { name: "Add an expense" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
 });
