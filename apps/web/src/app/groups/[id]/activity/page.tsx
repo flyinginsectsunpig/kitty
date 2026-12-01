@@ -1,12 +1,12 @@
 import type { SpinDto } from "@kitty/api-client";
-import { describeActivity, spinActivity, type ActivitySnapshot } from "@kitty/core";
+import { activitySentence, spinActivity } from "@kitty/core";
 import { GroupNav } from "@/components/GroupNav";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
 
 export default async function ActivityPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { ledger, group } = await loadGroup(id);
+  const { ledger, group, me } = await loadGroup(id);
   const feed = unwrap(await ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: id }, query: { limit: 100 } } }));
 
   return (
@@ -18,9 +18,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
             {a.entityType === "spin" && a.after ? (
               <SpinLine line={spinActivity(a.after as unknown as SpinDto)} />
             ) : (
-              <p>
-                <strong>{a.actorDisplayName}</strong> {a.action} {describeActivity(a.entityType, (a.after ?? a.before) as ActivitySnapshot)}
-              </p>
+              <p>{activitySentence(a, me.userId)}</p>
             )}
             <time className="text-xs text-stone-500" dateTime={a.at}>
               {new Date(a.at).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" })}

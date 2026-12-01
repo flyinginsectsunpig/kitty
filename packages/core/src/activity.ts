@@ -9,7 +9,30 @@ export type ActivitySnapshot = {
   currency?: string;
   /** Set on an expense a repeating schedule added. */
   recurringScheduleId?: string;
+  /** A member's account, if they have one. */
+  userId?: string | null;
 } | null;
+
+/** The fields of a ledger activity entry the sentence needs. */
+export type ActivityEntry = {
+  actorDisplayName: string;
+  actorUserId: string;
+  entityType: string;
+  action: string;
+  before: unknown;
+  after: unknown;
+};
+
+/**
+ * One line of the activity feed: "You created expense "Petrol" (R 600,00)", "Sam joined the group".
+ * `meUserId` is the signed-in person's account id (null when unknown: everyone is named).
+ */
+export function activitySentence(a: ActivityEntry, meUserId: string | null): string {
+  const actor = a.actorUserId === meUserId ? "You" : a.actorDisplayName;
+  const snapshot = (a.after ?? a.before) as ActivitySnapshot;
+  if (a.entityType === "member" && a.action === "created" && snapshot?.userId === a.actorUserId) return `${actor} joined the group`;
+  return `${actor} ${a.action} ${describeActivity(a.entityType, snapshot)}`;
+}
 
 /** What an activity entry was about, in words: `expense "Petrol" (R 600,00)`, `a payment (R 5,00)`, `Sam`. */
 export function describeActivity(entityType: string, snapshot: ActivitySnapshot): string {
