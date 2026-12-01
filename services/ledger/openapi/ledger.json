@@ -2453,6 +2453,7 @@
           "id",
           "at",
           "actorDisplayName",
+          "actorUserId",
           "entityType",
           "entityId",
           "action",
@@ -2471,6 +2472,10 @@
           },
           "actorDisplayName": {
             "type": "string"
+          },
+          "actorUserId": {
+            "type": "string",
+            "format": "uuid"
           },
           "entityType": {
             "type": "string"

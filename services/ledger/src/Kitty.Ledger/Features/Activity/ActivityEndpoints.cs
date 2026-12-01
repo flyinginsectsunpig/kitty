@@ -5,7 +5,8 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kitty.Ledger.Features.Activity;
 
-public sealed record ActivityDto(Guid Id, DateTimeOffset At, string ActorDisplayName, string EntityType, Guid EntityId,
+/// <summary>One audit entry. <c>ActorUserId</c> lets an app say "You" for the signed-in person.</summary>
+public sealed record ActivityDto(Guid Id, DateTimeOffset At, string ActorDisplayName, Guid ActorUserId, string EntityType, Guid EntityId,
     string Action, JsonElement? Before, JsonElement? After);
 
 public static class ActivityEndpoints
@@ -30,7 +31,7 @@ public static class ActivityEndpoints
             .Join(db.Users, a => a.ActorUserId, u => u.Id, (a, u) => new { a, u.DisplayName })
             .ToListAsync(ct);
 
-        return Results.Ok(rows.Select(r => new ActivityDto(r.a.Id, r.a.At, r.DisplayName, r.a.EntityType, r.a.EntityId, r.a.Action,
+        return Results.Ok(rows.Select(r => new ActivityDto(r.a.Id, r.a.At, r.DisplayName, r.a.ActorUserId, r.a.EntityType, r.a.EntityId, r.a.Action,
             Parse(r.a.Before), Parse(r.a.After))).ToList());
     }
 
