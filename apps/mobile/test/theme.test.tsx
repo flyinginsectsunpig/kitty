@@ -1,0 +1,57 @@
+import { render, screen } from "@testing-library/react-native";
+import * as RN from "react-native";
+import { Text } from "react-native";
+import { dark, light, makeStyles, useColors, type Palette } from "../src/theme";
+
+/** WCAG relative luminance contrast of two "#rrggbb" colours. */
+function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r! + 0.7152 * g! + 0.0722 * bl!;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi! + 0.05) / (lo! + 0.05);
+}
+
+const scheme = (value: "light" | "dark") => jest.spyOn(RN, "useColorScheme").mockReturnValue(value);
+afterEach(() => jest.restoreAllMocks());
+
+test("the dark palette names the same colours as the light one", () => {
+  expect(Object.keys(dark).sort()).toEqual(Object.keys(light).sort());
+});
+
+test.each([
+  ["light", light],
+  ["dark", dark],
+] as const)("%s text is readable (WCAG AA) on the page, cards and tinted surfaces", (_name, c: Palette) => {
+  for (const surface of [c.bg, c.card]) {
+    expect(contrast(c.text, surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.muted, surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.owed, surface)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(c.owes, surface)).toBeGreaterThanOrEqual(4.5);
+  }
+  expect(contrast(c.text, c.brand50)).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(c.owed, c.brand50)).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(c.owes, c.brand50)).toBeGreaterThanOrEqual(4.5);
+  expect(contrast(c.onBrand, c.brand600)).toBeGreaterThanOrEqual(3); // bold button text (large-text rule)
+  expect(contrast(c.text, c.errorBg)).toBeGreaterThanOrEqual(4.5);
+});
+
+function Probe() {
+  const c = useColors();
+  const styles = useStyles();
+  return <Text style={styles.box}>{c === dark ? "dark" : "light"}</Text>;
+}
+const useStyles = makeStyles((c) => ({ box: { backgroundColor: c.card, color: c.text } }));
+
+test("useColors and makeStyles follow the phone's light setting", async () => {
+  scheme("light");
+  await render(<Probe />);
+  expect(screen.getByText("light")).toHaveStyle({ backgroundColor: light.card, color: light.text });
+});
+
+test("useColors and makeStyles follow the phone's dark setting", async () => {
+  scheme("dark");
+  await render(<Probe />);
+  expect(screen.getByText("dark")).toHaveStyle({ backgroundColor: dark.card, color: dark.text });
+});
