@@ -5,7 +5,7 @@ import { StyleSheet, useColorScheme } from "react-native";
  * phone's light or dark setting. Dark mode matches web's `dark:` classes (stone-950 page, stone-900 cards).
  */
 export type Palette = {
-  brand50: string; // tinted surfaces (the balance summary, pressed rows)
+  brand50: string; // tinted surfaces (the balance summary, pressed rows); a neutral grey in dark mode, never brown
   brand100: string; // their borders
   brand500: string;
   brand600: string; // buttons and links
@@ -22,6 +22,7 @@ export type Palette = {
   errorBg: string;
   errorBorder: string;
   onBrand: string; // text on brand600
+  brandDisabled: string; // a disabled orange button's fill (drawn at half opacity)
   subtle: string; // quiet fills: unclaimed rows, the QR panel's frame
   inset: string; // a box inside a card
   track: string; // the segmented control's background
@@ -47,6 +48,7 @@ export const light: Palette = {
   errorBg: "#fef2f2",
   errorBorder: "#fecaca",
   onBrand: "#ffffff",
+  brandDisabled: "#ea580c",
   subtle: "#f5f5f4", // stone-100
   inset: "#fafaf9",
   track: "#ecebea",
@@ -55,8 +57,9 @@ export const light: Palette = {
 };
 
 export const dark: Palette = {
-  brand50: "#431407", // orange-950
-  brand100: "#7c2d12", // orange-900
+  // Darkened orange reads as brown: tinted surfaces are neutral, and orange stays an accent (borders, buttons).
+  brand50: "#292524", // stone-800
+  brand100: "#c2410c", // orange-700
   brand500: "#f97316",
   brand600: "#ea580c",
   brand700: "#fb923c", // orange-400: readable as text on dark
@@ -72,11 +75,12 @@ export const dark: Palette = {
   errorBg: "#450a0a", // red-950
   errorBorder: "#7f1d1d", // red-900
   onBrand: "#ffffff",
+  brandDisabled: "#57534e", // stone-600
   subtle: "#292524", // stone-800
   inset: "#0c0a09",
   track: "#292524",
   successBg: "#052e16", // green-950
-  warnBg: "#451a03", // amber-950
+  warnBg: "#292524", // stone-800
 };
 
 /** What `StyleSheet.create` accepts (React Native 0.88 doesn't export the type by name). */

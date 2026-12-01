@@ -22,7 +22,7 @@ export function Button({ title, onPress, variant = "primary", disabled = false, 
       accessibilityState={{ disabled: off, busy }}
       disabled={off}
       onPress={onPress}
-      style={({ pressed }) => [styles.base, styles[variant], pressed && !off && styles.pressed, off && styles.off]}
+      style={({ pressed }) => [styles.base, styles[variant], pressed && !off && styles.pressed, off && styles.off, off && variant === "primary" && styles.offPrimary]}
     >
       {busy ? <ActivityIndicator color={variant === "primary" ? c.onBrand : c.text} /> : <Text style={[styles.text, variant === "primary" ? styles.onPrimary : variant === "danger" ? styles.onDanger : null]}>{title}</Text>}
     </Pressable>
@@ -36,6 +36,7 @@ const useStyles = makeStyles((c) => ({
   danger: { backgroundColor: c.card, borderWidth: 1, borderColor: c.owes },
   pressed: { opacity: 0.85 },
   off: { opacity: 0.5 },
+  offPrimary: { backgroundColor: c.brandDisabled }, // half-opacity orange is brown on a dark page
   text: { fontSize: font.base, fontWeight: "600", color: c.text },
   onPrimary: { color: c.onBrand },
   onDanger: { color: c.owes },

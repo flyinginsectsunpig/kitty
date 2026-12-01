@@ -55,3 +55,20 @@ test("useColors and makeStyles follow the phone's dark setting", async () => {
   await render(<Probe />);
   expect(screen.getByText("dark")).toHaveStyle({ backgroundColor: dark.card, color: dark.text });
 });
+
+/** HSL saturation (0–1) of "#rrggbb": brown is a dark, saturated orange. */
+function saturation(hex: string): number {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255) as [number, number, number];
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  const l = (max + min) / 2;
+  return max === min ? 0 : (max - min) / (1 - Math.abs(2 * l - 1));
+}
+
+test("dark mode's tinted surfaces are neutral greys, not brown", () => {
+  for (const surface of [dark.brand50, dark.warnBg, dark.brandDisabled]) expect(saturation(surface)).toBeLessThan(0.15);
+});
+
+test("a disabled orange button keeps its orange in light mode", () => {
+  expect(light.brandDisabled).toBe(light.brand600);
+});
