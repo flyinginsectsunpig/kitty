@@ -2,6 +2,6 @@
 # image.tag is written by CI (deploy/k3s/set-image-tag.sh) after the images pass their tests.
 host: kitty-split.duckdns.org
 image:
-  tag: sha-69fcb34
+  tag: sha-2818ce0
 otel:
   endpoint: http://otel-collector.observability:4318
