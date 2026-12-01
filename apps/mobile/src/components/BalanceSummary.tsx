@@ -1,13 +1,14 @@
 import type { BalancesDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import type { ReactNode } from "react";
-import { StyleSheet, Text, View } from "react-native";
-import { colors, font, radius, space } from "../theme";
+import { Text, View } from "react-native";
+import { font, makeStyles, radius, space } from "../theme";
 
 type Line = { currency: string; netMinor: number };
 
 /** The signed-in person's own position in the group, first thing on the page: owed, owing, or settled. */
 export function BalanceSummary({ balances, meId, children }: { balances: BalancesDto; meId: string; children?: ReactNode }) {
+  const styles = useStyles();
   const lines: Line[] = balances.currencies
     .map((c) => ({ currency: c.currency, netMinor: c.members.find((m) => m.memberId === meId)?.netMinor ?? 0 }))
     .filter((l) => l.netMinor !== 0);
@@ -48,12 +49,12 @@ export function BalanceSummary({ balances, meId, children }: { balances: Balance
   );
 }
 
-const styles = StyleSheet.create({
-  card: { backgroundColor: colors.brand50, borderColor: colors.brand100, borderWidth: 1, borderRadius: radius.card, padding: space.lg, gap: space.xs },
-  label: { fontSize: font.sm, fontWeight: "600", color: colors.muted },
+const useStyles = makeStyles((c) => ({
+  card: { backgroundColor: c.brand50, borderColor: c.brand100, borderWidth: 1, borderRadius: radius.card, padding: space.lg, gap: space.xs },
+  label: { fontSize: font.sm, fontWeight: "600", color: c.muted },
   amount: { fontSize: font.title, fontWeight: "700", fontVariant: ["tabular-nums"] },
   mixed: { fontSize: font.xl, fontWeight: "700", fontVariant: ["tabular-nums"] },
-  settled: { fontSize: font.xl, fontWeight: "700", color: colors.text },
-  owed: { color: colors.owed },
-  owes: { color: colors.owes },
-});
+  settled: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  owed: { color: c.owed },
+  owes: { color: c.owes },
+}));

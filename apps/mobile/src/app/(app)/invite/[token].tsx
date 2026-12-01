@@ -1,16 +1,17 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback } from "react";
-import { StyleSheet, Text } from "react-native";
+import { Text } from "react-native";
 import { Button } from "../../../components/Button";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { Card, LoadState, Screen } from "../../../components/Screen";
 import { useAction } from "../../../hooks/useAction";
 import { useLoad } from "../../../hooks/useLoad";
 import { useLedger } from "../../../ledger";
-import { colors, font, space } from "../../../theme";
+import { font, makeStyles, space } from "../../../theme";
 
 /** Opened from an invite link (kitty://invite/<token> or the https link). Signed-out visitors sign in first. */
 export default function InviteScreen() {
+  const styles = useStyles();
   const { token } = useLocalSearchParams<{ token: string }>();
   const ledger = useLedger();
   const router = useRouter();
@@ -45,9 +46,9 @@ export default function InviteScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  kicker: { fontSize: font.sm, color: colors.muted, textTransform: "uppercase", letterSpacing: 1, textAlign: "center" },
-  title: { fontSize: font.xl, fontWeight: "700", color: colors.text, textAlign: "center", marginBottom: space.sm },
-  body: { fontSize: font.base, color: colors.muted, textAlign: "center" },
-  strong: { fontWeight: "600", color: colors.text },
-});
+const useStyles = makeStyles((c) => ({
+  kicker: { fontSize: font.sm, color: c.muted, textTransform: "uppercase", letterSpacing: 1, textAlign: "center" },
+  title: { fontSize: font.xl, fontWeight: "700", color: c.text, textAlign: "center", marginBottom: space.sm },
+  body: { fontSize: font.base, color: c.muted, textAlign: "center" },
+  strong: { fontWeight: "600", color: c.text },
+}));

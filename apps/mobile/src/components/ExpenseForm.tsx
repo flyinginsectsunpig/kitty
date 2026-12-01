@@ -11,10 +11,10 @@ import {
 } from "@kitty/core";
 import { convertMinor, formatMoney, parseMoney, parseRate, previewSplit, type SplitMethod } from "@kitty/money";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAction, type LedgerResult } from "../hooks/useAction";
-import { colors, font, radius, space } from "../theme";
+import { font, makeStyles, radius, space, useColors } from "../theme";
 import { Button } from "./Button";
 import { Checkbox } from "./Checkbox";
 import { Chips } from "./Chips";
@@ -73,6 +73,8 @@ export function ExpenseForm({ members, initial, submitLabel, save, saveRecurring
    */
   stickySubmit?: boolean;
 }) {
+  const styles = useStyles();
+  const c = useColors();
   const insets = useSafeAreaInsets();
   const [state, setState] = useState<ExpenseFormState>(initial);
   const [repeat, setRepeat] = useState<Repeat>(repeatOptions?.initial ?? "none");
@@ -169,7 +171,7 @@ export function ExpenseForm({ members, initial, submitLabel, save, saveRecurring
                   accessibilityLabel={`${nameOf(p.memberId)} ${method.hint}`}
                   keyboardType="decimal-pad"
                   placeholder={method.hint}
-                  placeholderTextColor={colors.faint}
+                  placeholderTextColor={c.faint}
                   style={styles.value}
                   value={p.value}
                   onChangeText={(value) => setParticipant(p.memberId, { value })}
@@ -258,6 +260,7 @@ function RatePanel({ state, groupCurrency, quote, saved, amountMinor, onRate }: 
   amountMinor: number | null;
   onRate: (value: string) => void;
 }) {
+  const styles = useStyles();
   const shown = saved?.fxRate
     ? { rate: saved.fxRate, rateDate: saved.fxRateDate ?? null, source: saved.fxRateSource ?? "ecb" }
     : quote && quote !== "failed" ? { rate: quote.rate, rateDate: quote.rateDate, source: "ecb" } : null;
@@ -278,16 +281,16 @@ function RatePanel({ state, groupCurrency, quote, saved, amountMinor, onRate }: 
   );
 }
 
-const styles = StyleSheet.create({
-  note: { fontSize: font.sm, color: colors.muted },
-  rate: { gap: space.xs, padding: space.sm, borderRadius: radius.field, backgroundColor: "#fafaf9" },
-  rateText: { fontSize: font.sm, color: colors.muted },
-  converted: { fontSize: font.base, fontWeight: "600", color: colors.text },
+const useStyles = makeStyles((c) => ({
+  note: { fontSize: font.sm, color: c.muted },
+  rate: { gap: space.xs, padding: space.sm, borderRadius: radius.field, backgroundColor: c.inset },
+  rateText: { fontSize: font.sm, color: c.muted },
+  converted: { fontSize: font.base, fontWeight: "600", color: c.text },
   people: { gap: space.xs },
   person: { flexDirection: "row", alignItems: "center", gap: space.sm },
-  value: { width: 96, minHeight: 40, borderWidth: 1, borderColor: colors.fieldBorder, borderRadius: radius.field, paddingHorizontal: space.sm, textAlign: "right", fontSize: font.base, color: colors.text, backgroundColor: colors.card },
-  share: { width: 96, textAlign: "right", fontSize: font.sm, color: colors.muted },
-  problem: { fontSize: font.sm, color: colors.owes },
+  value: { width: 96, minHeight: 40, borderWidth: 1, borderColor: c.fieldBorder, borderRadius: radius.field, paddingHorizontal: space.sm, textAlign: "right", fontSize: font.base, color: c.text, backgroundColor: c.card },
+  share: { width: 96, textAlign: "right", fontSize: font.sm, color: c.muted },
+  problem: { fontSize: font.sm, color: c.owes },
   more: {
     minHeight: 48,
     flexDirection: "row",
@@ -297,13 +300,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     borderRadius: radius.field,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: c.border,
     borderStyle: "dashed",
   },
-  morePressed: { backgroundColor: colors.brand50 },
-  moreText: { fontSize: font.base, fontWeight: "600", color: colors.text },
-  moreSummary: { flexShrink: 1, fontSize: font.sm, color: colors.muted, textAlign: "right" },
-  page: { flex: 1, backgroundColor: colors.bg },
+  morePressed: { backgroundColor: c.brand50 },
+  moreText: { fontSize: font.base, fontWeight: "600", color: c.text },
+  moreSummary: { flexShrink: 1, fontSize: font.sm, color: c.muted, textAlign: "right" },
+  page: { flex: 1, backgroundColor: c.bg },
   scroll: { padding: space.lg, gap: space.md },
-  footer: { gap: space.sm, paddingTop: space.md, paddingHorizontal: space.lg, backgroundColor: colors.card, borderTopWidth: 1, borderTopColor: colors.border },
-});
+  footer: { gap: space.sm, paddingTop: space.md, paddingHorizontal: space.lg, backgroundColor: c.card, borderTopWidth: 1, borderTopColor: c.border },
+}));

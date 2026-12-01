@@ -3,7 +3,7 @@ import { describeSchedule, errorMessage, expenseAmounts } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { Link } from "expo-router";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { ActionTile } from "../../../../components/ActionTile";
 import { BalanceSummary } from "../../../../components/BalanceSummary";
 import { Button } from "../../../../components/Button";
@@ -20,13 +20,14 @@ import { useOffline } from "../../../../offline/OfflineProvider";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
 import { friendlyDay, localToday } from "../../../../lib/day-month";
-import { colors, font, space } from "../../../../theme";
+import { font, makeStyles, space } from "../../../../theme";
 
 const PAGE = 30;
 
 const pageKey = (items: ExpenseDto[]) => items.map((e) => `${e.id}:${e.version}`).join(",");
 
 export default function GroupOverview() {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, me } = useGroup();
   const groupId = group.id;
@@ -116,6 +117,7 @@ export default function GroupOverview() {
 }
 
 function Balances({ balances, groupId }: { balances: BalancesDto; groupId: string }) {
+  const styles = useStyles();
   const { me, nameOf } = useGroup();
   const converted = balances.converted;
   return (
@@ -169,6 +171,7 @@ function Balances({ balances, groupId }: { balances: BalancesDto; groupId: strin
 
 /** The first page comes with the screen; "Older expenses" appends the next. */
 function Expenses({ groupId, first }: { groupId: string; first: { items: ExpenseDto[]; nextCursor: string | null } }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, me, nameOf } = useGroup();
   const [items, setItems] = useState(first.items);
@@ -230,19 +233,19 @@ function Expenses({ groupId, first }: { groupId: string; first: { items: Expense
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   actions: { gap: space.sm },
   tiles: { flexDirection: "row", gap: space.sm },
   section: { gap: space.sm },
   line: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.md },
   grow: { flex: 1, gap: 2 },
-  h2: { fontSize: font.lg, fontWeight: "600", color: colors.text },
-  name: { fontSize: font.base, fontWeight: "500", color: colors.text },
-  body: { fontSize: font.sm, color: colors.text },
-  small: { fontSize: 12, color: colors.muted },
-  muted: { fontSize: font.sm, color: colors.muted },
-  total: { gap: space.xs, padding: space.sm, borderRadius: 12, backgroundColor: "#fafaf9" },
-  caps: { fontSize: 12, fontWeight: "600", color: colors.muted, textTransform: "uppercase" },
-  owed: { fontSize: font.sm, color: colors.owed },
-  owes: { fontSize: font.sm, color: colors.owes },
-});
+  h2: { fontSize: font.lg, fontWeight: "600", color: c.text },
+  name: { fontSize: font.base, fontWeight: "500", color: c.text },
+  body: { fontSize: font.sm, color: c.text },
+  small: { fontSize: 12, color: c.muted },
+  muted: { fontSize: font.sm, color: c.muted },
+  total: { gap: space.xs, padding: space.sm, borderRadius: 12, backgroundColor: c.inset },
+  caps: { fontSize: 12, fontWeight: "600", color: c.muted, textTransform: "uppercase" },
+  owed: { fontSize: font.sm, color: c.owed },
+  owes: { fontSize: font.sm, color: c.owes },
+}));

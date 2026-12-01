@@ -1,5 +1,5 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { colors, font, space } from "../theme";
+import { Pressable, Text, View } from "react-native";
+import { font, makeStyles, space } from "../theme";
 
 /** `accessibilityLabel` is for a screen reader when the visible label alone doesn't say enough (a grid's column name). */
 export function Checkbox({
@@ -15,6 +15,7 @@ export function Checkbox({
   disabled?: boolean;
   accessibilityLabel?: string;
 }) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -31,11 +32,11 @@ export function Checkbox({
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   row: { flexDirection: "row", alignItems: "center", gap: space.sm, minHeight: 44, flex: 1 },
-  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: colors.fieldBorder, alignItems: "center", justifyContent: "center", backgroundColor: colors.card },
-  on: { backgroundColor: colors.brand600, borderColor: colors.brand600 },
-  tick: { color: "#fff", fontSize: 14, fontWeight: "700" },
-  label: { fontSize: font.base, color: colors.text },
+  box: { width: 22, height: 22, borderRadius: 6, borderWidth: 1.5, borderColor: c.fieldBorder, alignItems: "center", justifyContent: "center", backgroundColor: c.card },
+  on: { backgroundColor: c.brand600, borderColor: c.brand600 },
+  tick: { color: c.onBrand, fontSize: 14, fontWeight: "700" },
+  label: { fontSize: font.base, color: c.text },
   disabled: { opacity: 0.4 },
-});
+}));

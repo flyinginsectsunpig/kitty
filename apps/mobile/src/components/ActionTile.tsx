@@ -1,5 +1,5 @@
-import { Pressable, StyleSheet, Text } from "react-native";
-import { colors, font, radius, space } from "../theme";
+import { Pressable, Text } from "react-native";
+import { font, makeStyles, radius, space } from "../theme";
 
 type Props = {
   /** Short visible text ("Wrapped"); `accessibilityLabel` carries the full name for screen readers. */
@@ -13,6 +13,7 @@ type Props = {
 
 /** A compact square action for a row of secondary things to do. */
 export function ActionTile({ label, accessibilityLabel, glyph, disabled = false, onPress }: Props) {
+  const styles = useStyles();
   return (
     <Pressable
       accessibilityRole="button"
@@ -32,7 +33,7 @@ export function ActionTile({ label, accessibilityLabel, glyph, disabled = false,
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   tile: {
     flex: 1,
     minHeight: 76,
@@ -42,11 +43,11 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.xs,
     borderRadius: radius.card,
     borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.card,
+    borderColor: c.border,
+    backgroundColor: c.card,
   },
-  pressed: { backgroundColor: colors.brand50 },
+  pressed: { backgroundColor: c.brand50 },
   off: { opacity: 0.5 },
   glyph: { fontSize: font.xl },
-  label: { fontSize: font.sm, fontWeight: "600", color: colors.text },
-});
+  label: { fontSize: font.sm, fontWeight: "600", color: c.text },
+}));

@@ -1,13 +1,14 @@
 import { safeNext } from "@kitty/core";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { useAuth } from "../auth/AuthProvider";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
-import { colors, font, space } from "../theme";
+import { font, makeStyles, space } from "../theme";
 
 export default function SignIn() {
+  const styles = useStyles();
   const { signIn, notice } = useAuth();
   const router = useRouter();
   const { next } = useLocalSearchParams<{ next?: string }>();
@@ -38,10 +39,10 @@ export default function SignIn() {
   );
 }
 
-const styles = StyleSheet.create({
-  page: { flex: 1, justifyContent: "center", padding: space.xl, gap: space.lg, backgroundColor: colors.bg },
-  title: { fontSize: font.title, fontWeight: "700", color: colors.text, textAlign: "center" },
-  lead: { fontSize: font.base, color: colors.muted, textAlign: "center" },
-  notice: { fontSize: font.sm, color: colors.text, textAlign: "center" },
-  hint: { fontSize: font.sm, color: colors.muted, textAlign: "center" },
-});
+const useStyles = makeStyles((c) => ({
+  page: { flex: 1, justifyContent: "center", padding: space.xl, gap: space.lg, backgroundColor: c.bg },
+  title: { fontSize: font.title, fontWeight: "700", color: c.text, textAlign: "center" },
+  lead: { fontSize: font.base, color: c.muted, textAlign: "center" },
+  notice: { fontSize: font.sm, color: c.text, textAlign: "center" },
+  hint: { fontSize: font.sm, color: c.muted, textAlign: "center" },
+}));

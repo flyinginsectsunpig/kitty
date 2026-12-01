@@ -4,7 +4,7 @@ import { File, Paths } from "expo-file-system";
 import { Stack } from "expo-router";
 import * as Sharing from "expo-sharing";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { useAi } from "../../../../ai";
 import { Button } from "../../../../components/Button";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
@@ -14,7 +14,7 @@ import { useGroup } from "../../../../group/GroupContext";
 import { problemMessage } from "../../../../hooks/useAction";
 import { useLedger } from "../../../../ledger";
 import { useOffline } from "../../../../offline/OfflineProvider";
-import { colors, font, radius, space } from "../../../../theme";
+import { font, makeStyles, radius, space, useColors } from "../../../../theme";
 
 const PRESETS: { value: WrappedPreset; label: string }[] = [
   { value: "everything", label: "Everything" },
@@ -32,6 +32,8 @@ type Loaded = { facts: WrappedDto; words: WrappedWords };
 
 /** Kitty Wrapped (phase 6c): the group's story for some dates, one moment at a time, and a picture to share. */
 export default function WrappedScreen() {
+  const styles = useStyles();
+  const c = useColors();
   const ledger = useLedger();
   const ai = useAi();
   const { group } = useGroup();
@@ -118,7 +120,7 @@ export default function WrappedScreen() {
       </View>
       {!online && <Text style={styles.muted}>Needs a connection</Text>}
       <ErrorBanner message={error} />
-      {online && !loaded && !error && <ActivityIndicator accessibilityLabel="Loading" color={colors.brand600} />}
+      {online && !loaded && !error && <ActivityIndicator accessibilityLabel="Loading" color={c.brand600} />}
       {loaded?.facts.empty && (
         <Card>
           <Text style={styles.body}>
@@ -164,19 +166,19 @@ export default function WrappedScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   presets: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  chip: { borderWidth: 1, borderColor: colors.border, borderRadius: 999, paddingHorizontal: space.md, paddingVertical: space.xs },
-  chipOn: { borderColor: colors.brand600, backgroundColor: colors.brand50 },
-  chipText: { fontSize: font.sm, color: colors.text },
-  story: { minHeight: 240, justifyContent: "center", gap: space.sm, padding: space.xl, borderRadius: radius.card, backgroundColor: colors.brand600 },
-  kicker: { fontSize: 12, fontWeight: "600", letterSpacing: 2, color: "#fff", opacity: 0.85 },
-  title: { fontSize: 28, fontWeight: "800", color: "#fff" },
-  dates: { fontSize: font.sm, color: "#fff", opacity: 0.9 },
-  note: { fontSize: 12, color: "#fff", opacity: 0.85 },
-  figure: { fontSize: font.title, fontWeight: "800", color: "#fff" },
-  line: { fontSize: font.lg, fontWeight: "600", color: "#fff" },
+  chip: { borderWidth: 1, borderColor: c.border, borderRadius: 999, paddingHorizontal: space.md, paddingVertical: space.xs },
+  chipOn: { borderColor: c.brand600, backgroundColor: c.brand50 },
+  chipText: { fontSize: font.sm, color: c.text },
+  story: { minHeight: 240, justifyContent: "center", gap: space.sm, padding: space.xl, borderRadius: radius.card, backgroundColor: c.brand600 },
+  kicker: { fontSize: 12, fontWeight: "600", letterSpacing: 2, color: c.onBrand, opacity: 0.85 },
+  title: { fontSize: 28, fontWeight: "800", color: c.onBrand },
+  dates: { fontSize: font.sm, color: c.onBrand, opacity: 0.9 },
+  note: { fontSize: 12, color: c.onBrand, opacity: 0.85 },
+  figure: { fontSize: font.title, fontWeight: "800", color: c.onBrand },
+  line: { fontSize: font.lg, fontWeight: "600", color: c.onBrand },
   nav: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
-  body: { fontSize: font.sm, color: colors.text },
-  muted: { fontSize: font.sm, color: colors.muted },
-});
+  body: { fontSize: font.sm, color: c.text },
+  muted: { fontSize: font.sm, color: c.muted },
+}));

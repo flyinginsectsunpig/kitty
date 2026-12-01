@@ -1,7 +1,7 @@
 import type { GroupSummaryDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { Link, Stack } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { useOffline } from "../../../offline/OfflineProvider";
 import { Avatar } from "../../../components/Avatar";
 import { Button } from "../../../components/Button";
@@ -12,9 +12,10 @@ import { OfflineNote } from "../../../components/OfflineNote";
 import { WaitingToSync } from "../../../components/WaitingToSync";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
-import { colors, font, space } from "../../../theme";
+import { font, makeStyles, space } from "../../../theme";
 
 export default function GroupsScreen() {
+  const styles = useStyles();
   const ledger = useLedger();
   const { queue, syncNow, online } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
@@ -57,6 +58,7 @@ export default function GroupsScreen() {
 }
 
 function GroupRow({ group: g }: { group: GroupSummaryDto }) {
+  const styles = useStyles();
   const people = `${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`;
   const balances =
     g.myNet.length === 0
@@ -94,14 +96,14 @@ function GroupRow({ group: g }: { group: GroupSummaryDto }) {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   row: { flexDirection: "row", alignItems: "center", gap: space.md },
   grow: { flex: 1, gap: space.xs },
   right: { alignItems: "flex-end", gap: space.xs },
-  name: { fontSize: font.base, fontWeight: "600", color: colors.text },
-  muted: { fontSize: font.sm, color: colors.muted },
-  owed: { fontSize: font.sm, fontWeight: "600", color: colors.owed },
-  owes: { fontSize: font.sm, fontWeight: "600", color: colors.owes },
+  name: { fontSize: font.base, fontWeight: "600", color: c.text },
+  muted: { fontSize: font.sm, color: c.muted },
+  owed: { fontSize: font.sm, fontWeight: "600", color: c.owed },
+  owes: { fontSize: font.sm, fontWeight: "600", color: c.owes },
   pressed: { opacity: 0.7 },
-  headerLink: { color: colors.brand600, fontSize: font.base, fontWeight: "600" },
-});
+  headerLink: { color: c.brand600, fontSize: font.base, fontWeight: "600" },
+}));

@@ -1,5 +1,5 @@
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { colors, font, space } from "../theme";
+import { Pressable, Text, View } from "react-native";
+import { font, makeStyles, space } from "../theme";
 
 /** Pick one of a few options (a native stand-in for a select). */
 export function Chips<T extends string>({ label, options, value, onChange, render = (o) => o }: {
@@ -9,6 +9,7 @@ export function Chips<T extends string>({ label, options, value, onChange, rende
   onChange: (value: T) => void;
   render?: (option: T) => string;
 }) {
+  const styles = useStyles();
   return (
     <View style={styles.wrap} accessibilityRole="radiogroup" accessibilityLabel={label}>
       <Text style={styles.label}>{label}</Text>
@@ -32,12 +33,12 @@ export function Chips<T extends string>({ label, options, value, onChange, rende
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   wrap: { gap: space.xs },
-  label: { fontSize: font.sm, fontWeight: "500", color: colors.muted },
+  label: { fontSize: font.sm, fontWeight: "500", color: c.muted },
   row: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  chip: { minHeight: 40, paddingHorizontal: space.md, justifyContent: "center", borderRadius: 999, borderWidth: 1, borderColor: colors.fieldBorder, backgroundColor: colors.card },
-  selected: { backgroundColor: colors.brand600, borderColor: colors.brand600 },
-  text: { fontSize: font.sm, color: colors.text },
-  selectedText: { color: "#fff", fontWeight: "600" },
-});
+  chip: { minHeight: 40, paddingHorizontal: space.md, justifyContent: "center", borderRadius: 999, borderWidth: 1, borderColor: c.fieldBorder, backgroundColor: c.card },
+  selected: { backgroundColor: c.brand600, borderColor: c.brand600 },
+  text: { fontSize: font.sm, color: c.text },
+  selectedText: { color: c.onBrand, fontWeight: "600" },
+}));

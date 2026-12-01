@@ -1,15 +1,16 @@
 import { Link, Stack } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { Avatar } from "../../components/Avatar";
 import { Button } from "../../components/Button";
 import { Card, LoadState, Screen } from "../../components/Screen";
 import { useLoad } from "../../hooks/useLoad";
 import { useLedger } from "../../ledger";
 import { useOffline } from "../../offline/OfflineProvider";
-import { colors, font, space } from "../../theme";
+import { font, makeStyles, space } from "../../theme";
 
 /** Who is signed in, their settings, and signing out (which works even if their details didn't load). */
 export default function AccountScreen() {
+  const styles = useStyles();
   const ledger = useLedger();
   const { signOutSafely } = useOffline();
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
@@ -45,12 +46,12 @@ export default function AccountScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   who: { flexDirection: "row", alignItems: "center", gap: space.lg },
   grow: { flex: 1, gap: space.xs },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
-  name: { fontSize: font.lg, fontWeight: "600", color: colors.text },
-  body: { fontSize: font.base, color: colors.text },
-  muted: { fontSize: font.sm, color: colors.muted },
-  chevron: { fontSize: font.xl, color: colors.faint },
-});
+  name: { fontSize: font.lg, fontWeight: "600", color: c.text },
+  body: { fontSize: font.base, color: c.text },
+  muted: { fontSize: font.sm, color: c.muted },
+  chevron: { fontSize: font.xl, color: c.faint },
+}));

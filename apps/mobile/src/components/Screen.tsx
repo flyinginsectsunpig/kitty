@@ -1,13 +1,14 @@
 import { errorMessage } from "@kitty/core";
 import type { ReactNode } from "react";
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, RefreshControl, ScrollView, Text, View } from "react-native";
 import type { Loaded } from "../hooks/useLoad";
-import { colors, font, radius, space } from "../theme";
+import { font, makeStyles, radius, space } from "../theme";
 import { Button } from "./Button";
 import { ErrorBanner } from "./ErrorBanner";
 
 /** A scrolling page in the app's colours. Pull to refresh when `onRefresh` is given. */
 export function Screen({ children, onRefresh, refreshing = false }: { children: ReactNode; onRefresh?: () => void; refreshing?: boolean }) {
+  const styles = useStyles();
   return (
     <ScrollView
       testID="screen"
@@ -26,6 +27,7 @@ export function Screen({ children, onRefresh, refreshing = false }: { children: 
  * data once it has some (later reload failures show above it, keeping what was already on screen).
  */
 export function LoadState<T>({ state, children }: { state: Loaded<T>; children: (data: T) => ReactNode }) {
+  const styles = useStyles();
   if (state.notFound)
     return (
       <View style={styles.center}>
@@ -55,13 +57,14 @@ export function LoadState<T>({ state, children }: { state: Loaded<T>; children: 
 }
 
 export function Card({ children }: { children: ReactNode }) {
+  const styles = useStyles();
   return <View style={styles.card}>{children}</View>;
 }
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.bg },
+const useStyles = makeStyles((c) => ({
+  page: { flex: 1, backgroundColor: c.bg },
   content: { padding: space.lg, gap: space.md },
   center: { flex: 1, gap: space.md, paddingVertical: space.xxl, alignItems: "stretch", justifyContent: "center" },
-  muted: { color: colors.muted, fontSize: font.base, textAlign: "center" },
-  card: { backgroundColor: colors.card, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, padding: space.lg, gap: space.sm },
-});
+  muted: { color: c.muted, fontSize: font.base, textAlign: "center" },
+  card: { backgroundColor: c.card, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, padding: space.lg, gap: space.sm },
+}));

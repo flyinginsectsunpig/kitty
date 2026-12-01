@@ -2,17 +2,18 @@ import type { NotificationSettingsDto, NotificationSettingsWriteDto } from "@kit
 import { NOTIFICATION_ROWS, type NotificationField } from "@kitty/core";
 import { Stack } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { Checkbox } from "../../components/Checkbox";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Card, LoadState, Screen } from "../../components/Screen";
 import { useAction } from "../../hooks/useAction";
 import { useLoad } from "../../hooks/useLoad";
 import { useLedger } from "../../ledger";
-import { colors, font, space } from "../../theme";
+import { font, makeStyles, space } from "../../theme";
 
 /** Which news reaches this person, by push and by email. Each switch saves as it's flipped; the others wait meanwhile. */
 export default function NotificationsScreen() {
+  const styles = useStyles();
   const ledger = useLedger();
   const loaded = useLoad(() => ledger.GET("/me/notifications"), [ledger]);
   const [settings, setSettings] = useState<NotificationSettingsDto | null>(null);
@@ -71,8 +72,8 @@ export default function NotificationsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  label: { fontSize: font.base, fontWeight: "600", color: colors.text },
+const useStyles = makeStyles((c) => ({
+  label: { fontSize: font.base, fontWeight: "600", color: c.text },
   switches: { flexDirection: "row", gap: space.md },
-  muted: { fontSize: font.sm, color: colors.muted },
-});
+  muted: { fontSize: font.sm, color: c.muted },
+}));

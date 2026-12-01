@@ -1,8 +1,8 @@
 import { formatMoney } from "@kitty/money";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { Alert, Text, View } from "react-native";
 import { useOffline } from "../offline/OfflineProvider";
 import type { QueueItem } from "../offline/queue";
-import { colors, font, space } from "../theme";
+import { font, makeStyles, space } from "../theme";
 import { Button } from "./Button";
 import { Card } from "./Screen";
 
@@ -12,6 +12,7 @@ import { Card } from "./Screen";
  * open) appear.
  */
 export function WaitingToSync({ items, showGroup = false }: { items: QueueItem[]; showGroup?: boolean }) {
+  const styles = useStyles();
   const { discard } = useOffline();
   if (items.length === 0) return null;
 
@@ -47,11 +48,11 @@ export function WaitingToSync({ items, showGroup = false }: { items: QueueItem[]
   );
 }
 
-const styles = StyleSheet.create({
-  h2: { fontSize: font.lg, fontWeight: "600", color: colors.text },
+const useStyles = makeStyles((c) => ({
+  h2: { fontSize: font.lg, fontWeight: "600", color: c.text },
   row: { flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm },
   what: { flex: 1, gap: 2 },
-  name: { fontSize: font.base, color: colors.text, fontWeight: "500" },
-  small: { fontSize: font.sm, color: colors.muted },
-  failed: { fontSize: font.sm, color: colors.owes },
-});
+  name: { fontSize: font.base, color: c.text, fontWeight: "500" },
+  small: { fontSize: font.sm, color: c.muted },
+  failed: { fontSize: font.sm, color: c.owes },
+}));

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react";
-import { Share, StyleSheet, Text, View } from "react-native";
+import { Share, Text, View } from "react-native";
 import { Button } from "../../../../components/Button";
 import { CopyButton } from "../../../../components/CopyButton";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
@@ -10,9 +10,10 @@ import { config } from "../../../../config";
 import { useGroup } from "../../../../group/GroupContext";
 import { useAction } from "../../../../hooks/useAction";
 import { useLedger } from "../../../../ledger";
-import { colors, font, radius, space } from "../../../../theme";
+import { font, makeStyles, radius, space } from "../../../../theme";
 
 export default function MembersScreen() {
+  const styles = useStyles();
   const { group, me, reload } = useGroup();
   const [invite, setInvite] = useState<string | null>(null);
 
@@ -52,6 +53,7 @@ export default function MembersScreen() {
 
 /** One invite request, for a placeholder or for someone new. Shares the link as soon as it exists. */
 function InviteButton({ label, title, memberId, onCreated, groupId }: { label: string; title: string; memberId: string | null; onCreated: (url: string) => void; groupId: string }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const create = useAction(
     useCallback(
@@ -75,6 +77,7 @@ function InviteButton({ label, title, memberId, onCreated, groupId }: { label: s
 }
 
 function InviteReady({ url }: { url: string }) {
+  const styles = useStyles();
   return (
     <Card>
       <Text style={styles.name}>Invite link ready</Text>
@@ -93,6 +96,7 @@ function InviteReady({ url }: { url: string }) {
 }
 
 function AddPerson() {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, reload } = useGroup();
   const [name, setName] = useState("");
@@ -120,6 +124,7 @@ function AddPerson() {
 }
 
 function MyDetails() {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, me, reload } = useGroup();
   const [displayName, setDisplayName] = useState(me.displayName);
@@ -164,18 +169,18 @@ function MyDetails() {
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   member: { flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.xs },
   grow: { flex: 1, gap: 2 },
   row: { flexDirection: "row", alignItems: "center", gap: space.sm },
   inviteButton: { gap: space.xs },
-  h2: { fontSize: font.lg, fontWeight: "600", color: colors.text },
-  name: { fontSize: font.base, fontWeight: "500", color: colors.text },
-  label: { fontSize: font.sm, fontWeight: "500", color: colors.muted },
-  muted: { fontSize: font.sm, color: colors.muted, fontWeight: "400" },
-  small: { fontSize: 12, color: colors.muted },
-  saved: { fontSize: font.sm, color: colors.owed },
+  h2: { fontSize: font.lg, fontWeight: "600", color: c.text },
+  name: { fontSize: font.base, fontWeight: "500", color: c.text },
+  label: { fontSize: font.sm, fontWeight: "500", color: c.muted },
+  muted: { fontSize: font.sm, color: c.muted, fontWeight: "400" },
+  small: { fontSize: 12, color: c.muted },
+  saved: { fontSize: font.sm, color: c.owed },
   // One line, cut in the middle (Copy has the full link). Not `selectable`: on Android that ignores numberOfLines.
-  code: { flex: 1, backgroundColor: "#f5f5f4", borderRadius: radius.field, padding: space.sm },
-  codeText: { fontSize: 12, color: colors.text },
-});
+  code: { flex: 1, backgroundColor: c.subtle, borderRadius: radius.field, padding: space.sm },
+  codeText: { fontSize: 12, color: c.text },
+}));

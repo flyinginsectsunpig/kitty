@@ -1,7 +1,7 @@
-import { Share, StyleSheet, Text, View } from "react-native";
+import { Share, Text, View } from "react-native";
 import QRCode from "react-native-qrcode-svg";
 import { config } from "../../config";
-import { colors, font, radius, space } from "../../theme";
+import { font, makeStyles, radius, space } from "../../theme";
 import { Button } from "../Button";
 import { CopyButton } from "../CopyButton";
 import { Card } from "../Screen";
@@ -10,6 +10,7 @@ import { Card } from "../Screen";
 export const tableLink = (sessionId: string, groupId: string) => `${config.webUrl}/t/${sessionId}?g=${groupId}`;
 
 export function JoinQr({ sessionId, groupId }: { sessionId: string; groupId: string }) {
+  const styles = useStyles();
   const link = tableLink(sessionId, groupId);
   return (
     <Card>
@@ -31,12 +32,13 @@ export function JoinQr({ sessionId, groupId }: { sessionId: string; groupId: str
   );
 }
 
-const styles = StyleSheet.create({
-  h2: { fontSize: font.base, fontWeight: "600", color: colors.text },
-  qr: { alignSelf: "center", padding: space.md, backgroundColor: "#fff", borderRadius: radius.field },
-  muted: { fontSize: font.sm, color: colors.muted },
+const useStyles = makeStyles((c) => ({
+  h2: { fontSize: font.base, fontWeight: "600", color: c.text },
+  // Always white, in dark mode too: scanners need dark modules on a light background.
+  qr: { alignSelf: "center", padding: space.md, backgroundColor: "#ffffff", borderRadius: radius.field },
+  muted: { fontSize: font.sm, color: c.muted },
   row: { flexDirection: "row", alignItems: "center", gap: space.sm },
   // One line, cut in the middle (Copy has the full link). Not `selectable`: on Android that ignores numberOfLines.
-  code: { flex: 1, backgroundColor: "#f5f5f4", borderRadius: radius.field, padding: space.sm },
-  codeText: { fontSize: 12, color: colors.text },
-});
+  code: { flex: 1, backgroundColor: c.subtle, borderRadius: radius.field, padding: space.sm },
+  codeText: { fontSize: 12, color: c.text },
+}));

@@ -1,7 +1,7 @@
 import type { TableSession } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
-import { Pressable, StyleSheet, Text, View } from "react-native";
-import { colors, font, radius, space } from "../../theme";
+import { Pressable, Text, View } from "react-native";
+import { font, makeStyles, radius, space } from "../../theme";
 import { Card } from "../Screen";
 
 function initials(name: string): string {
@@ -20,6 +20,7 @@ export function ItemList({ session, meId, onToggle, busyItemId }: {
   onToggle?: (itemId: string, claim: boolean) => void;
   busyItemId?: string | null;
 }) {
+  const styles = useStyles();
   if (session.items.length === 0)
     return (
       <Card>
@@ -78,6 +79,7 @@ export function ItemList({ session, meId, onToggle, busyItemId }: {
 
 /** Per-person totals from the server's preview (the same rule the confirmed expense uses). */
 export function PreviewTotals({ session, meId }: { session: TableSession; meId: string | null }) {
+  const styles = useStyles();
   if (session.preview.length === 0) return null;
   return (
     <Card>
@@ -94,21 +96,21 @@ export function PreviewTotals({ session, meId }: { session: TableSession; meId: 
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   list: { gap: space.sm },
-  item: { backgroundColor: colors.card, borderRadius: radius.card, borderWidth: 1, borderColor: colors.border, padding: space.md, minHeight: 56 },
-  itemMine: { borderColor: colors.brand500, backgroundColor: colors.brand50 },
+  item: { backgroundColor: c.card, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, padding: space.md, minHeight: 56 },
+  itemMine: { borderColor: c.brand500, backgroundColor: c.brand50 },
   pressed: { opacity: 0.7 },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md },
   grow: { flex: 1, gap: space.xs },
   claimants: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
-  dot: { width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: colors.border },
-  dotMine: { backgroundColor: colors.brand600 },
-  dotText: { fontSize: 10, fontWeight: "700", color: colors.muted },
-  dotTextMine: { color: "#fff" },
-  name: { fontSize: font.base, fontWeight: "500", color: colors.text },
-  amount: { fontSize: font.base, color: colors.text, fontVariant: ["tabular-nums"] },
-  body: { fontSize: font.sm, color: colors.text },
-  small: { fontSize: 12, color: colors.muted },
-  muted: { fontSize: font.sm, color: colors.muted },
-});
+  dot: { width: 24, height: 24, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: c.border },
+  dotMine: { backgroundColor: c.brand600 },
+  dotText: { fontSize: 10, fontWeight: "700", color: c.muted },
+  dotTextMine: { color: c.onBrand },
+  name: { fontSize: font.base, fontWeight: "500", color: c.text },
+  amount: { fontSize: font.base, color: c.text, fontVariant: ["tabular-nums"] },
+  body: { fontSize: font.sm, color: c.text },
+  small: { fontSize: 12, color: c.muted },
+  muted: { fontSize: font.sm, color: c.muted },
+}));

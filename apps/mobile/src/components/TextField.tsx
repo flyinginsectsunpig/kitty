@@ -1,27 +1,29 @@
-import { StyleSheet, Text, TextInput, View, type TextInputProps } from "react-native";
-import { colors, font, radius, space } from "../theme";
+import { Text, TextInput, View, type TextInputProps } from "react-native";
+import { font, makeStyles, radius, space, useColors } from "../theme";
 
 /** A labelled text input; the label is also its accessibility label. */
 export function TextField({ label, ...input }: { label: string } & TextInputProps) {
+  const styles = useStyles();
+  const c = useColors();
   return (
     <View style={styles.wrap}>
       <Text style={styles.label}>{label}</Text>
-      <TextInput accessibilityLabel={label} placeholderTextColor={colors.faint} style={styles.field} {...input} />
+      <TextInput accessibilityLabel={label} placeholderTextColor={c.faint} style={styles.field} {...input} />
     </View>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   wrap: { gap: space.xs },
-  label: { fontSize: font.sm, fontWeight: "500", color: colors.muted },
+  label: { fontSize: font.sm, fontWeight: "500", color: c.muted },
   field: {
     minHeight: 48,
     borderWidth: 1,
-    borderColor: colors.fieldBorder,
+    borderColor: c.fieldBorder,
     borderRadius: radius.field,
     paddingHorizontal: space.md,
     fontSize: font.base,
-    color: colors.text,
-    backgroundColor: colors.card,
+    color: c.text,
+    backgroundColor: c.card,
   },
-});
+}));

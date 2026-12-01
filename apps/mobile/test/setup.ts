@@ -39,3 +39,6 @@ jest.mock("expo-file-system", () => ({
 
 // The date picker is Android's native dialog: tests choose a date with test/support/pick-date.ts.
 jest.mock("@react-native-community/datetimepicker", () => ({ DateTimePickerAndroid: { open: jest.fn(), dismiss: jest.fn() } }));
+
+// expo-system-ui paints the native window behind the app: a recording stand-in.
+jest.mock("expo-system-ui", () => ({ setBackgroundColorAsync: jest.fn(async () => {}) }));

@@ -1,16 +1,17 @@
 import { errorMessage, isUuid } from "@kitty/core";
 import { Stack, useLocalSearchParams } from "expo-router";
-import { StyleSheet, Text } from "react-native";
+import { Text } from "react-native";
 import { LoadState, Screen } from "../../../../../components/Screen";
 import { ClaimTable } from "../../../../../components/table/ClaimTable";
 import { HostTable } from "../../../../../components/table/HostTable";
 import { useGroup } from "../../../../../group/GroupContext";
 import { useLoad } from "../../../../../hooks/useLoad";
 import { useLedger } from "../../../../../ledger";
-import { colors, font } from "../../../../../theme";
+import { font, makeStyles } from "../../../../../theme";
 
 /** One bill at the table. The host runs it; everyone else in the group claims what they had. */
 export default function TableScreen() {
+  const styles = useStyles();
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   if (!isUuid(sessionId))
     return (
@@ -43,4 +44,4 @@ function Loaded({ sessionId }: { sessionId: string }) {
   );
 }
 
-const styles = StyleSheet.create({ muted: { fontSize: font.base, color: colors.muted, textAlign: "center" } });
+const useStyles = makeStyles((c) => ({ muted: { fontSize: font.base, color: c.muted, textAlign: "center" } }));
