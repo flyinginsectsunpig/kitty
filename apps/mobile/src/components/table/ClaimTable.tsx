@@ -1,10 +1,10 @@
 import { errorMessage, myShare, type TableSession } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { useLedger } from "../../ledger";
 import { useTableSession } from "../../hooks/useTableSession";
-import { colors, font, radius, space } from "../../theme";
+import { font, makeStyles, radius, space } from "../../theme";
 import { ErrorBanner } from "../ErrorBanner";
 import { Screen } from "../Screen";
 import { ItemList, PreviewTotals } from "./ItemList";
@@ -13,6 +13,7 @@ type Phase = "open" | "locked" | "settled" | "cancelled" | "closed";
 
 /** The screen everyone at the table uses: tap what you had, watch everyone else's taps arrive live. */
 export function ClaimTable({ initial, groupId }: { initial: TableSession; groupId: string }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const { session, closed, refresh } = useTableSession(initial, groupId);
   const [busy, setBusy] = useState<string | null>(null);
@@ -101,17 +102,17 @@ export function ClaimTable({ initial, groupId }: { initial: TableSession; groupI
   );
 }
 
-const styles = StyleSheet.create({
-  page: { flex: 1, backgroundColor: colors.bg },
-  kicker: { fontSize: font.sm, color: colors.muted, textTransform: "uppercase", letterSpacing: 1 },
-  title: { fontSize: font.xl, fontWeight: "700", color: colors.text },
-  h2: { fontSize: font.lg, fontWeight: "600", color: colors.text },
-  status: { borderRadius: radius.field, padding: space.md, backgroundColor: "#f5f5f4", fontSize: font.sm, color: colors.text },
-  done: { backgroundColor: "#f0fdf4", gap: space.xs },
-  doneTitle: { fontSize: font.sm, fontWeight: "600", color: colors.owed },
-  doneText: { fontSize: font.sm, color: colors.owed },
-  locked: { backgroundColor: "#fffbeb" },
-  muted: { fontSize: font.sm, color: colors.muted },
-  bar: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: space.lg, paddingVertical: space.md, borderTopWidth: 1, borderColor: colors.border, backgroundColor: colors.card },
-  total: { fontSize: font.xl, fontWeight: "700", color: colors.text, fontVariant: ["tabular-nums"] },
-});
+const useStyles = makeStyles((c) => ({
+  page: { flex: 1, backgroundColor: c.bg },
+  kicker: { fontSize: font.sm, color: c.muted, textTransform: "uppercase", letterSpacing: 1 },
+  title: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  h2: { fontSize: font.lg, fontWeight: "600", color: c.text },
+  status: { borderRadius: radius.field, padding: space.md, backgroundColor: c.subtle, fontSize: font.sm, color: c.text },
+  done: { backgroundColor: c.successBg, gap: space.xs },
+  doneTitle: { fontSize: font.sm, fontWeight: "600", color: c.owed },
+  doneText: { fontSize: font.sm, color: c.owed },
+  locked: { backgroundColor: c.warnBg },
+  muted: { fontSize: font.sm, color: c.muted },
+  bar: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", paddingHorizontal: space.lg, paddingVertical: space.md, borderTopWidth: 1, borderColor: c.border, backgroundColor: c.card },
+  total: { fontSize: font.xl, fontWeight: "700", color: c.text, fontVariant: ["tabular-nums"] },
+}));

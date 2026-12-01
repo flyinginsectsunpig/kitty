@@ -1,9 +1,10 @@
 import * as Clipboard from "expo-clipboard";
 import { useState } from "react";
-import { Pressable, StyleSheet, Text } from "react-native";
-import { colors, font, radius, space } from "../theme";
+import { Pressable, Text } from "react-native";
+import { font, makeStyles, radius, space } from "../theme";
 
 export function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const styles = useStyles();
   const [copied, setCopied] = useState(false);
   return (
     <Pressable
@@ -21,7 +22,7 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
-const styles = StyleSheet.create({
-  button: { minHeight: 40, paddingHorizontal: space.md, justifyContent: "center", borderRadius: radius.field, borderWidth: 1, borderColor: colors.fieldBorder, backgroundColor: colors.card },
-  text: { fontSize: font.sm, fontWeight: "600", color: colors.text },
-});
+const useStyles = makeStyles((c) => ({
+  button: { minHeight: 40, paddingHorizontal: space.md, justifyContent: "center", borderRadius: radius.field, borderWidth: 1, borderColor: c.fieldBorder, backgroundColor: c.card },
+  text: { fontSize: font.sm, fontWeight: "600", color: c.text },
+}));

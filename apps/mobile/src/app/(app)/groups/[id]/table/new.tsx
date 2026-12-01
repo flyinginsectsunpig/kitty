@@ -1,7 +1,7 @@
 import { randomUUID } from "expo-crypto";
 import { Stack, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
-import { StyleSheet, Text } from "react-native";
+import { Text } from "react-native";
 import { Button } from "../../../../../components/Button";
 import { Chips } from "../../../../../components/Chips";
 import { CurrencyPicker } from "../../../../../components/CurrencyPicker";
@@ -11,9 +11,10 @@ import { TextField } from "../../../../../components/TextField";
 import { useGroup } from "../../../../../group/GroupContext";
 import { useAction } from "../../../../../hooks/useAction";
 import { useLedger } from "../../../../../ledger";
-import { colors, font } from "../../../../../theme";
+import { font, makeStyles } from "../../../../../theme";
 
 export default function NewTableScreen() {
+  const styles = useStyles();
   const ledger = useLedger();
   const router = useRouter();
   const { group, me, nameOf } = useGroup();
@@ -55,4 +56,4 @@ export default function NewTableScreen() {
   );
 }
 
-const styles = StyleSheet.create({ lead: { fontSize: font.sm, color: colors.muted } });
+const useStyles = makeStyles((c) => ({ lead: { fontSize: font.sm, color: c.muted } }));

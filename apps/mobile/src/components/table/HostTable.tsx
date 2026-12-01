@@ -9,7 +9,7 @@ import { useGroup } from "../../group/GroupContext";
 import type { LedgerResult } from "../../hooks/useAction";
 import { useTableSession } from "../../hooks/useTableSession";
 import { useLedger } from "../../ledger";
-import { colors, font, radius, space } from "../../theme";
+import { font, makeStyles, radius, space, useColors } from "../../theme";
 import { Button } from "../Button";
 import { Chips } from "../Chips";
 import { ErrorBanner } from "../ErrorBanner";
@@ -22,6 +22,8 @@ type Row = { id: string; description: string; quantity: string; amount: string }
 
 /** The host's screen (web's HostTable, natively): scan or enter the bill, show the QR code, watch claims, match guests, confirm. */
 export function HostTable({ initial, groupId }: { initial: TableSession; groupId: string }) {
+  const styles = useStyles();
+  const c = useColors();
   const ledger = useLedger();
   const router = useRouter();
   const { group, reload: reloadGroup } = useGroup();
@@ -176,8 +178,8 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
         {rows.map((r, i) => (
           <View key={r.id} style={styles.itemRow}>
             <TextInput accessibilityLabel={`Item ${i + 1} quantity`} keyboardType="number-pad" style={[styles.field, styles.qty]} value={r.quantity} editable={open} onChangeText={(quantity) => setRow(r.id, { quantity })} />
-            <TextInput accessibilityLabel={`Item ${i + 1} name`} placeholder="Burger" placeholderTextColor={colors.faint} maxLength={80} style={[styles.field, styles.grow]} value={r.description} editable={open} onChangeText={(description) => setRow(r.id, { description })} />
-            <TextInput accessibilityLabel={`Item ${i + 1} price`} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={colors.faint} style={[styles.field, styles.price]} value={r.amount} editable={open} onChangeText={(amount) => setRow(r.id, { amount })} />
+            <TextInput accessibilityLabel={`Item ${i + 1} name`} placeholder="Burger" placeholderTextColor={c.faint} maxLength={80} style={[styles.field, styles.grow]} value={r.description} editable={open} onChangeText={(description) => setRow(r.id, { description })} />
+            <TextInput accessibilityLabel={`Item ${i + 1} price`} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={c.faint} style={[styles.field, styles.price]} value={r.amount} editable={open} onChangeText={(amount) => setRow(r.id, { amount })} />
             <Pressable accessibilityRole="button" accessibilityLabel={`Remove item ${i + 1}`} disabled={!open} hitSlop={8} onPress={() => setRows((rs) => rs.filter((x) => x.id !== r.id))}>
               <Text style={styles.remove}>×</Text>
             </Pressable>
@@ -194,7 +196,7 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
         <View style={styles.tip}>
           <View style={styles.grow}>
             <Text style={styles.label}>Tip</Text>
-            <TextInput accessibilityLabel="Tip" keyboardType="decimal-pad" placeholder={tipMode === "percent" ? "10" : "50.00"} placeholderTextColor={colors.faint} style={styles.field} value={tipInput} editable={open} onChangeText={setTipInput} />
+            <TextInput accessibilityLabel="Tip" keyboardType="decimal-pad" placeholder={tipMode === "percent" ? "10" : "50.00"} placeholderTextColor={c.faint} style={styles.field} value={tipInput} editable={open} onChangeText={setTipInput} />
           </View>
           <Chips label="Tip as" options={["percent", "amount"] as const} value={tipMode} onChange={setTipMode} render={(m) => (m === "percent" ? "%" : session.currency)} />
         </View>
@@ -260,6 +262,7 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
 }
 
 function Choice({ label, text, selected, disabled, onPress }: { label: string; text: string; selected: boolean; disabled: boolean; onPress: () => void }) {
+  const styles = useStyles();
   return (
     <Pressable accessibilityRole="radio" accessibilityLabel={label} accessibilityState={{ selected, disabled }} disabled={disabled} onPress={onPress} style={[styles.choice, selected && styles.choiceOn]}>
       <Text style={[styles.choiceText, selected && styles.choiceTextOn]}>{text}</Text>
@@ -267,30 +270,30 @@ function Choice({ label, text, selected, disabled, onPress }: { label: string; t
   );
 }
 
-const styles = StyleSheet.create({
-  kicker: { fontSize: font.sm, color: colors.muted, textTransform: "uppercase", letterSpacing: 1 },
-  title: { fontSize: font.xl, fontWeight: "700", color: colors.text },
-  h2: { fontSize: font.base, fontWeight: "600", color: colors.text },
-  h3: { fontSize: font.sm, fontWeight: "600", color: colors.text },
-  label: { fontSize: font.sm, fontWeight: "500", color: colors.muted, marginBottom: space.xs },
-  strong: { fontWeight: "600", color: colors.text },
-  muted: { fontSize: font.sm, color: colors.muted },
-  small: { fontSize: 12, color: colors.muted },
-  status: { borderRadius: radius.field, padding: space.md, backgroundColor: "#f5f5f4", fontSize: font.sm, color: colors.text },
-  done: { backgroundColor: "#f0fdf4", color: colors.owed },
+const useStyles = makeStyles((c) => ({
+  kicker: { fontSize: font.sm, color: c.muted, textTransform: "uppercase", letterSpacing: 1 },
+  title: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  h2: { fontSize: font.base, fontWeight: "600", color: c.text },
+  h3: { fontSize: font.sm, fontWeight: "600", color: c.text },
+  label: { fontSize: font.sm, fontWeight: "500", color: c.muted, marginBottom: space.xs },
+  strong: { fontWeight: "600", color: c.text },
+  muted: { fontSize: font.sm, color: c.muted },
+  small: { fontSize: 12, color: c.muted },
+  status: { borderRadius: radius.field, padding: space.md, backgroundColor: c.subtle, fontSize: font.sm, color: c.text },
+  done: { backgroundColor: c.successBg, color: c.owed },
   itemRow: { flexDirection: "row", alignItems: "center", gap: space.xs },
-  field: { minHeight: 44, borderWidth: 1, borderColor: colors.fieldBorder, borderRadius: radius.field, paddingHorizontal: space.sm, fontSize: font.base, color: colors.text, backgroundColor: colors.card },
+  field: { minHeight: 44, borderWidth: 1, borderColor: c.fieldBorder, borderRadius: radius.field, paddingHorizontal: space.sm, fontSize: font.base, color: c.text, backgroundColor: c.card },
   qty: { width: 48, textAlign: "center" },
   price: { width: 92, textAlign: "right" },
   grow: { flex: 1 },
-  remove: { fontSize: 22, color: colors.faint, paddingHorizontal: space.xs },
+  remove: { fontSize: 22, color: c.faint, paddingHorizontal: space.xs },
   pair: { flexDirection: "row", gap: space.sm },
-  tip: { gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: colors.border, paddingTop: space.md },
+  tip: { gap: space.sm, borderTopWidth: StyleSheet.hairlineWidth, borderColor: c.border, paddingTop: space.md },
   actions: { gap: space.sm },
   guest: { gap: space.xs, paddingVertical: space.xs },
   choices: { flexDirection: "row", flexWrap: "wrap", gap: space.xs },
-  choice: { minHeight: 36, paddingHorizontal: space.md, justifyContent: "center", borderRadius: 999, borderWidth: 1, borderColor: colors.fieldBorder, backgroundColor: colors.card },
-  choiceOn: { backgroundColor: colors.brand600, borderColor: colors.brand600 },
-  choiceText: { fontSize: font.sm, color: colors.text },
-  choiceTextOn: { color: "#fff", fontWeight: "600" },
-});
+  choice: { minHeight: 36, paddingHorizontal: space.md, justifyContent: "center", borderRadius: 999, borderWidth: 1, borderColor: c.fieldBorder, backgroundColor: c.card },
+  choiceOn: { backgroundColor: c.brand600, borderColor: c.brand600 },
+  choiceText: { fontSize: font.sm, color: c.text },
+  choiceTextOn: { color: c.onBrand, fontWeight: "600" },
+}));

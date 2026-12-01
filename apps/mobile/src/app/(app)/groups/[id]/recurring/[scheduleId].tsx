@@ -2,7 +2,7 @@ import type { RecurringDto, RecurringWriteDto } from "@kitty/api-client";
 import { errorMessage, isUuid, recurringForm } from "@kitty/core";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback } from "react";
-import { Alert, StyleSheet, Text, View } from "react-native";
+import { Alert, Text, View } from "react-native";
 import { Button } from "../../../../../components/Button";
 import { ErrorBanner } from "../../../../../components/ErrorBanner";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
@@ -12,10 +12,11 @@ import { useAction } from "../../../../../hooks/useAction";
 import { useFetchRate } from "../../../../../hooks/useFetchRate";
 import { useLoad } from "../../../../../hooks/useLoad";
 import { useLedger } from "../../../../../ledger";
-import { colors, font, space } from "../../../../../theme";
+import { font, makeStyles, space } from "../../../../../theme";
 
 /** A repeating expense: edit it (as the expense form), pause or resume it, or stop it. */
 export default function RecurringScreen() {
+  const styles = useStyles();
   const { scheduleId } = useLocalSearchParams<{ scheduleId: string }>();
   if (!isUuid(scheduleId))
     return (
@@ -42,6 +43,7 @@ function Loaded({ scheduleId }: { scheduleId: string }) {
 }
 
 function Editor({ schedule: s, reload }: { schedule: RecurringDto; reload: () => Promise<void> | void }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const router = useRouter();
   const { group, me } = useGroup();
@@ -107,7 +109,7 @@ function Editor({ schedule: s, reload }: { schedule: RecurringDto; reload: () =>
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   wrap: { gap: space.md },
-  muted: { fontSize: font.sm, color: colors.muted },
-});
+  muted: { fontSize: font.sm, color: c.muted },
+}));

@@ -1,11 +1,11 @@
 import { errorMessage, type PlainDraft } from "@kitty/core";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, StyleSheet, Text } from "react-native";
+import { ActivityIndicator, Text } from "react-native";
 import { useAi } from "../../../ai";
 import { PlainEntry } from "../../../components/PlainEntry";
 import { Card, Screen } from "../../../components/Screen";
-import { colors, font, space } from "../../../theme";
+import { font, makeStyles, space, useColors } from "../../../theme";
 
 /** Draft ids are random URL-safe text (see the ai service's drafts.py). */
 const DRAFT_ID = /^[A-Za-z0-9_-]{16,64}$/;
@@ -17,6 +17,8 @@ type State = { status: "loading" } | { status: "ready"; draft: PlainDraft } | { 
  * app. Kitty shows its usual card, filled in; nothing is saved or sent until the person taps Save or Send here.
  */
 export default function DraftLink() {
+  const styles = useStyles();
+  const c = useColors();
   const { id } = useLocalSearchParams<{ id: string }>();
   const ai = useAi();
   const [state, setState] = useState<State>({ status: "loading" });
@@ -36,7 +38,7 @@ export default function DraftLink() {
   return (
     <Screen>
       <Stack.Screen options={{ title: "Check and save" }} />
-      {state.status === "loading" && <ActivityIndicator color={colors.brand600} />}
+      {state.status === "loading" && <ActivityIndicator color={c.brand600} />}
       {state.status === "error" && (
         <Card>
           <Text style={styles.body}>{errorMessage(state.code)}</Text>
@@ -52,7 +54,7 @@ export default function DraftLink() {
   );
 }
 
-const styles = StyleSheet.create({
-  body: { fontSize: font.base, color: colors.text },
-  note: { fontSize: font.sm, color: colors.muted, marginBottom: space.sm },
-});
+const useStyles = makeStyles((c) => ({
+  body: { fontSize: font.base, color: c.text },
+  note: { fontSize: font.sm, color: c.muted, marginBottom: space.sm },
+}));

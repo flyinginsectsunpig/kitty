@@ -6,11 +6,12 @@ import { Card, LoadState, Screen } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
 import { useLoad } from "../../../../hooks/useLoad";
 import { useLedger } from "../../../../ledger";
-import { colors, font, space } from "../../../../theme";
+import { font, makeStyles, space } from "../../../../theme";
 
 const when = (iso: string) => new Date(iso).toLocaleString("en-ZA", { dateStyle: "medium", timeStyle: "short" });
 
 export default function ActivityScreen() {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, me } = useGroup();
   const feed = useLoad(() => ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: group.id }, query: { limit: 100 } } }), [ledger, group.id]);
@@ -42,6 +43,7 @@ export default function ActivityScreen() {
 }
 
 function SpinLine({ line }: { line: { text: string; detail: string } }) {
+  const styles = useStyles();
   return (
     <>
       <Text testID="activity-line" style={styles.body}>{line.text}</Text>
@@ -50,9 +52,9 @@ function SpinLine({ line }: { line: { text: string; detail: string } }) {
   );
 }
 
-const styles = StyleSheet.create({
-  entry: { paddingVertical: space.sm, gap: 2, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  body: { fontSize: font.sm, color: colors.text },
-  small: { fontSize: 12, color: colors.muted },
-  muted: { fontSize: font.sm, color: colors.muted },
-});
+const useStyles = makeStyles((c) => ({
+  entry: { paddingVertical: space.sm, gap: 2, borderBottomWidth: StyleSheet.hairlineWidth, borderColor: c.border },
+  body: { fontSize: font.sm, color: c.text },
+  small: { fontSize: 12, color: c.muted },
+  muted: { fontSize: font.sm, color: c.muted },
+}));

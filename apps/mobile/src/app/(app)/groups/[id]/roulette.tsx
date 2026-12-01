@@ -3,7 +3,7 @@ import { errorMessage, highlightSteps, keepSpinKey, percentages, ticketsLabel } 
 import { randomUUID } from "expo-crypto";
 import { Link, Stack } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, Pressable, Text, View } from "react-native";
 import { Button } from "../../../../components/Button";
 import { Checkbox } from "../../../../components/Checkbox";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
@@ -12,7 +12,7 @@ import { useGroup } from "../../../../group/GroupContext";
 import { problemMessage } from "../../../../hooks/useAction";
 import { useLedger } from "../../../../ledger";
 import { useOffline } from "../../../../offline/OfflineProvider";
-import { colors, font, radius, space } from "../../../../theme";
+import { font, makeStyles, radius, space } from "../../../../theme";
 
 type Mode = "equal" | "weighted";
 
@@ -31,6 +31,7 @@ const codeOf = (error: unknown) => (error as LedgerProblem | undefined)?.code;
  * picks the winner and records it; the highlight that steps through the names only shows a result already chosen.
  */
 export default function RouletteScreen() {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, me, reload } = useGroup();
   const { online } = useOffline();
@@ -197,16 +198,16 @@ export default function RouletteScreen() {
   );
 }
 
-const styles = StyleSheet.create({
-  modes: { flexDirection: "row", gap: space.xs, backgroundColor: colors.border, borderRadius: radius.field, padding: space.xs },
+const useStyles = makeStyles((c) => ({
+  modes: { flexDirection: "row", gap: space.xs, backgroundColor: c.border, borderRadius: radius.field, padding: space.xs },
   mode: { flex: 1, alignItems: "center", paddingVertical: space.sm, borderRadius: radius.field },
-  modeOn: { backgroundColor: colors.card },
+  modeOn: { backgroundColor: c.card },
   person: { borderRadius: radius.field, paddingHorizontal: space.xs },
-  lit: { backgroundColor: colors.brand100 },
-  h2: { fontSize: font.lg, fontWeight: "600", color: colors.text },
-  body: { fontSize: font.sm, color: colors.text },
-  small: { fontSize: 12, color: colors.muted },
-  muted: { fontSize: font.sm, color: colors.muted },
-  notice: { fontSize: font.sm, color: colors.text, backgroundColor: "#fef3c7", padding: space.md, borderRadius: radius.field },
-  result: { fontSize: 24, fontWeight: "700", color: colors.text, textAlign: "center" },
-});
+  lit: { backgroundColor: c.brand100 },
+  h2: { fontSize: font.lg, fontWeight: "600", color: c.text },
+  body: { fontSize: font.sm, color: c.text },
+  small: { fontSize: 12, color: c.muted },
+  muted: { fontSize: font.sm, color: c.muted },
+  notice: { fontSize: font.sm, color: c.text, backgroundColor: c.warnBg, padding: space.md, borderRadius: radius.field },
+  result: { fontSize: 24, fontWeight: "700", color: c.text, textAlign: "center" },
+}));

@@ -1,7 +1,7 @@
 import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { dayMonth, friendlyDay, localToday } from "../lib/day-month";
-import { colors, font, radius, space } from "../theme";
+import { font, makeStyles, radius, space } from "../theme";
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -28,6 +28,7 @@ type Props = {
 
 /** A date chosen from Android's calendar dialog, shown in words. */
 export function DateField({ label, value, onChange, disabled = false, optional = false }: Props) {
+  const styles = useStyles();
   const open = () =>
     DateTimePickerAndroid.open({
       mode: "date",
@@ -64,9 +65,9 @@ export function DateField({ label, value, onChange, disabled = false, optional =
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   wrap: { gap: space.xs },
-  label: { fontSize: font.sm, fontWeight: "500", color: colors.muted },
+  label: { fontSize: font.sm, fontWeight: "500", color: c.muted },
   row: { flexDirection: "row", alignItems: "center", gap: space.sm },
   field: {
     flex: 1,
@@ -75,16 +76,16 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "space-between",
     borderWidth: 1,
-    borderColor: colors.fieldBorder,
+    borderColor: c.fieldBorder,
     borderRadius: radius.field,
     paddingHorizontal: space.md,
-    backgroundColor: colors.card,
+    backgroundColor: c.card,
   },
-  pressed: { backgroundColor: colors.brand50 },
+  pressed: { backgroundColor: c.brand50 },
   off: { opacity: 0.5 },
-  value: { fontSize: font.base, color: colors.text },
-  empty: { fontSize: font.base, color: colors.faint },
+  value: { fontSize: font.base, color: c.text },
+  empty: { fontSize: font.base, color: c.faint },
   calendar: { fontSize: font.base },
   clear: { paddingHorizontal: space.sm, minHeight: 48, justifyContent: "center" },
-  clearText: { fontSize: font.sm, fontWeight: "600", color: colors.brand600 },
-});
+  clearText: { fontSize: font.sm, fontWeight: "600", color: c.brand600 },
+}));

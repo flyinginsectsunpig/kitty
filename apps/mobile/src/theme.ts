@@ -79,6 +79,9 @@ export const dark: Palette = {
   warnBg: "#451a03", // amber-950
 };
 
+/** What `StyleSheet.create` accepts (React Native 0.88 doesn't export the type by name). */
+type Styles = Parameters<typeof StyleSheet.create>[0];
+
 /** The palette for the phone's light or dark setting. */
 export function useColors(): Palette {
   return useColorScheme() === "dark" ? dark : light;
@@ -88,7 +91,7 @@ export function useColors(): Palette {
  * Styles built from the palette, made once for each setting: `const useStyles = makeStyles((c) => ({ … }))` beside
  * the component, then `const styles = useStyles()` inside it.
  */
-export function makeStyles<T extends StyleSheet.NamedStyles<T>>(build: (c: Palette) => T): () => T {
+export function makeStyles<S extends Styles>(build: (c: Palette) => S & Styles): () => Readonly<S> {
   const sheets = { light: StyleSheet.create(build(light)), dark: StyleSheet.create(build(dark)) };
   return function useStyles() {
     return useColorScheme() === "dark" ? sheets.dark : sheets.light;

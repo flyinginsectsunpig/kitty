@@ -1,5 +1,5 @@
-import { StyleSheet, Text, View } from "react-native";
-import { colors, font, radius, space } from "../theme";
+import { Text, View } from "react-native";
+import { font, makeStyles, radius, space } from "../theme";
 
 const hhmm = (at: number) => {
   const d = new Date(at);
@@ -8,6 +8,7 @@ const hhmm = (at: number) => {
 
 /** Shown above a screen showing its last saved copy because there's no connection (phase 6a). */
 export function OfflineNote({ since }: { since: number }) {
+  const styles = useStyles();
   return (
     <View style={styles.note} accessibilityRole="alert">
       <Text style={styles.text}>{`Offline · last updated ${hhmm(since)}`}</Text>
@@ -15,7 +16,7 @@ export function OfflineNote({ since }: { since: number }) {
   );
 }
 
-const styles = StyleSheet.create({
-  note: { paddingVertical: space.sm, paddingHorizontal: space.md, borderRadius: radius.field, backgroundColor: colors.border },
-  text: { fontSize: font.sm, color: colors.muted },
-});
+const useStyles = makeStyles((c) => ({
+  note: { paddingVertical: space.sm, paddingHorizontal: space.md, borderRadius: radius.field, backgroundColor: c.border },
+  text: { fontSize: font.sm, color: c.muted },
+}));

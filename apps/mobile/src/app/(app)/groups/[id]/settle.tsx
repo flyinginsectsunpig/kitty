@@ -3,7 +3,7 @@ import { allocateCovers, coverLines, coverNote, describeRate, draftMoney, errorM
 import { convertMinor, formatMoney, parseRate } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Alert, Pressable, StyleSheet, Text, View } from "react-native";
+import { Alert, Pressable, Text, View } from "react-native";
 import { Button } from "../../../../components/Button";
 import { Checkbox } from "../../../../components/Checkbox";
 import { TextField } from "../../../../components/TextField";
@@ -17,11 +17,12 @@ import { useFetchRate } from "../../../../hooks/useFetchRate";
 import { useLoad } from "../../../../hooks/useLoad";
 import { useLedger } from "../../../../ledger";
 import { dayMonth } from "../../../../lib/day-month";
-import { colors, font, radius, space } from "../../../../theme";
+import { font, makeStyles, radius, space } from "../../../../theme";
 
 type Transfer = Schemas["TransferDto"] & { currency: string };
 
 export default function SettleScreen() {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, me } = useGroup();
   const balances = useLoad(() => ledger.GET("/groups/{groupId}/balances", { params: { path: { groupId: group.id } } }), [ledger, group.id]);
@@ -89,6 +90,7 @@ const todayUtc = () => new Date().toISOString().slice(0, 10);
 
 /** Reminds someone what they owe you (the ledger works out the amount; once a day). */
 function RemindButton({ memberId }: { memberId: string }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, nameOf } = useGroup();
   const [sent, setSent] = useState(false);
@@ -113,6 +115,7 @@ function RemindButton({ memberId }: { memberId: string }) {
 }
 
 function TransferCard({ transfer: t, onPaid }: { transfer: Transfer; onPaid: () => void }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, me, nameOf } = useGroup();
   const id = useRef(randomUUID()).current; // one settlement per card, however many times it's retried
@@ -223,6 +226,7 @@ function CoversPicker({ items, ticked, onTicked, covers, currency }: {
   covers: { expenseId: string; amountMinor: number }[];
   currency: string;
 }) {
+  const styles = useStyles();
   const [open, setOpen] = useState(false);
   // Before saving, say what a ticked item doesn't get: part of what's open, or nothing once the payment runs out.
   const notes = coverLines(items, ticked, covers)
@@ -258,6 +262,7 @@ function CoversPicker({ items, ticked, onTicked, covers, currency }: {
 
 /** One of Recent payments, with Delete: the items it covered go back on the list. */
 function PaymentRow({ line: r, onDeleted }: { line: Schemas["SettlementLineDto"]; onDeleted: () => void }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const { group, me } = useGroup();
   const p = r.payment;
@@ -325,6 +330,7 @@ function ForeignFields({ transfer: t, groupCurrency, quote, inGroupCurrency, onI
   onTypedRate: (value: string) => void;
   showRateBox: boolean;
 }) {
+  const styles = useStyles();
   const ecb = quote && quote !== "failed" ? quote : null;
   const rate = parseRate(typedRate.trim()) ?? ecb?.rate ?? null;
   return (
@@ -346,19 +352,19 @@ function ForeignFields({ transfer: t, groupCurrency, quote, inGroupCurrency, onI
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   stack: { gap: space.sm },
-  heading: { fontSize: font.base, fontWeight: "600", color: colors.text },
+  heading: { fontSize: font.base, fontWeight: "600", color: c.text },
   toggle: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 32 },
   paymentRow: { flexDirection: "row", alignItems: "center", gap: space.md },
   grow: { flex: 1 },
   foreign: { gap: space.xs },
-  line: { fontSize: font.base, color: colors.text },
+  line: { fontSize: font.base, color: c.text },
   strong: { fontWeight: "600" },
   details: { flexDirection: "row", alignItems: "flex-start", gap: space.sm },
-  detailsText: { flex: 1, fontSize: font.sm, color: colors.text, backgroundColor: "#f5f5f4", borderRadius: 8, padding: space.sm },
-  small: { fontSize: 12, color: colors.muted },
-  muted: { fontSize: font.sm, color: colors.muted },
-  center: { fontSize: font.base, color: colors.muted, textAlign: "center" },
-  success: { fontSize: font.sm, color: colors.owed, backgroundColor: "#f0fdf4", borderRadius: radius.field, padding: space.md },
-});
+  detailsText: { flex: 1, fontSize: font.sm, color: c.text, backgroundColor: c.subtle, borderRadius: 8, padding: space.sm },
+  small: { fontSize: 12, color: c.muted },
+  muted: { fontSize: font.sm, color: c.muted },
+  center: { fontSize: font.base, color: c.muted, textAlign: "center" },
+  success: { fontSize: font.sm, color: c.owed, backgroundColor: c.successBg, borderRadius: radius.field, padding: space.md },
+}));

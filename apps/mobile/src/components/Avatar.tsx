@@ -1,14 +1,14 @@
-import { StyleSheet, Text, View } from "react-native";
-import { colors } from "../theme";
+import { Text, useColorScheme, View } from "react-native";
+import { makeStyles } from "../theme";
 
-// Warm tints that sit with the orange brand; a name always gets the same one.
+// Warm tints that sit with the orange brand; a name always gets the same one. Dark mode: Tailwind 950 fills, 300 letters.
 const TINTS = [
-  { bg: "#ffedd5", fg: "#c2410c" }, // orange
-  { bg: "#fef3c7", fg: "#b45309" }, // amber
-  { bg: "#dcfce7", fg: "#15803d" }, // green
-  { bg: "#e0f2fe", fg: "#0369a1" }, // sky
-  { bg: "#f3e8ff", fg: "#7e22ce" }, // purple
-  { bg: "#ffe4e6", fg: "#be123c" }, // rose
+  { light: { bg: "#ffedd5", fg: "#c2410c" }, dark: { bg: "#431407", fg: "#fdba74" } }, // orange
+  { light: { bg: "#fef3c7", fg: "#b45309" }, dark: { bg: "#451a03", fg: "#fcd34d" } }, // amber
+  { light: { bg: "#dcfce7", fg: "#15803d" }, dark: { bg: "#052e16", fg: "#86efac" } }, // green
+  { light: { bg: "#e0f2fe", fg: "#0369a1" }, dark: { bg: "#082f49", fg: "#7dd3fc" } }, // sky
+  { light: { bg: "#f3e8ff", fg: "#7e22ce" }, dark: { bg: "#3b0764", fg: "#d8b4fe" } }, // purple
+  { light: { bg: "#ffe4e6", fg: "#be123c" }, dark: { bg: "#4c0519", fg: "#fda4af" } }, // rose
 ] as const;
 
 function tintFor(name: string) {
@@ -19,7 +19,8 @@ function tintFor(name: string) {
 
 /** A name's first letter in a coloured circle. Decorative: the name is always written next to it. */
 export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
-  const tint = tintFor(name);
+  const styles = useStyles();
+  const tint = tintFor(name)[useColorScheme() === "dark" ? "dark" : "light"];
   const letter = Array.from(name.trim())[0]?.toUpperCase() ?? "?";
   return (
     <View
@@ -32,7 +33,7 @@ export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
   );
 }
 
-const styles = StyleSheet.create({
-  circle: { alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border },
+const useStyles = makeStyles((c) => ({
+  circle: { alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: c.border },
   letter: { fontWeight: "700" },
-});
+}));

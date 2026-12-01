@@ -2,7 +2,7 @@ import type { ExpenseDto, ExpenseWriteDto } from "@kitty/api-client";
 import { editExpenseForm, errorMessage, isUuid } from "@kitty/core";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback } from "react";
-import { Alert, StyleSheet, Text } from "react-native";
+import { Alert, Text } from "react-native";
 import { Button } from "../../../../../components/Button";
 import { ErrorBanner } from "../../../../../components/ErrorBanner";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
@@ -12,9 +12,10 @@ import { useAction } from "../../../../../hooks/useAction";
 import { useFetchRate } from "../../../../../hooks/useFetchRate";
 import { useLoad } from "../../../../../hooks/useLoad";
 import { useLedger } from "../../../../../ledger";
-import { colors, font } from "../../../../../theme";
+import { font, makeStyles } from "../../../../../theme";
 
 export default function EditExpenseScreen() {
+  const styles = useStyles();
   const { expenseId } = useLocalSearchParams<{ expenseId: string }>();
   if (!isUuid(expenseId))
     return (
@@ -40,6 +41,7 @@ function Loaded({ expenseId }: { expenseId: string }) {
 }
 
 function Editor({ expense }: { expense: ExpenseDto }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const router = useRouter();
   const { group, me } = useGroup();
@@ -103,7 +105,7 @@ function Editor({ expense }: { expense: ExpenseDto }) {
   );
 }
 
-const styles = StyleSheet.create({
-  title: { fontSize: font.lg, fontWeight: "600", color: colors.text },
-  muted: { fontSize: font.sm, color: colors.muted },
-});
+const useStyles = makeStyles((c) => ({
+  title: { fontSize: font.lg, fontWeight: "600", color: c.text },
+  muted: { fontSize: font.sm, color: c.muted },
+}));

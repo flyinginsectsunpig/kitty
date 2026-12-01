@@ -3,10 +3,10 @@ import { errorMessage, SCAN_PRIVACY_NOTE, scanStatusMessage, settle, SLOW_SCAN_M
 import { randomUUID } from "expo-crypto";
 import * as ImagePicker from "expo-image-picker";
 import { useEffect, useState } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { useLedger } from "../../ledger";
 import { preparePhoto } from "../../lib/photo";
-import { colors, font, space } from "../../theme";
+import { font, makeStyles, space } from "../../theme";
 import { Button } from "../Button";
 import { ErrorBanner } from "../ErrorBanner";
 import { Card } from "../Screen";
@@ -21,6 +21,7 @@ const outcome = (r: { data?: TableSession; response: Response }): Result =>
 
 /** The host photographs the receipt (or picks a photo); the items fill in on every screen once it's read. */
 export function ReceiptScan({ session, groupId, onSession }: { session: TableSession; groupId: string; onSession: (s: TableSession) => void }) {
+  const styles = useStyles();
   const ledger = useLedger();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -102,10 +103,10 @@ export function ReceiptScan({ session, groupId, onSession }: { session: TableSes
   );
 }
 
-const styles = StyleSheet.create({
-  h2: { fontSize: font.base, fontWeight: "600", color: colors.text },
-  small: { fontSize: 12, color: colors.muted },
-  status: { fontSize: font.sm, color: colors.text },
+const useStyles = makeStyles((c) => ({
+  h2: { fontSize: font.base, fontWeight: "600", color: c.text },
+  small: { fontSize: 12, color: c.muted },
+  status: { fontSize: font.sm, color: c.text },
   pair: { flexDirection: "row", gap: space.sm },
   grow: { flex: 1 },
-});
+}));

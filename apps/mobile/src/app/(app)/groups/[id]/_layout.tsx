@@ -1,11 +1,11 @@
 import { errorMessage, isUuid } from "@kitty/core";
 import { Stack, useLocalSearchParams } from "expo-router";
-import { StyleSheet, Text, View } from "react-native";
+import { Text, View } from "react-native";
 import { LoadState } from "../../../../components/Screen";
 import { groupContext, GroupProvider } from "../../../../group/GroupContext";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
 import { useLedger } from "../../../../ledger";
-import { colors, font, space } from "../../../../theme";
+import { font, makeStyles, space } from "../../../../theme";
 
 /** Every screen inside a group shares one load of the group and the signed-in user's place in it. */
 export default function GroupLayout() {
@@ -39,6 +39,7 @@ function LoadedGroup({ id }: { id: string }) {
 }
 
 function NotFound() {
+  const styles = useStyles();
   return (
     <View style={styles.center}>
       <Text style={styles.muted}>{errorMessage("not_found")}</Text>
@@ -46,7 +47,7 @@ function NotFound() {
   );
 }
 
-const styles = StyleSheet.create({
-  center: { flex: 1, padding: space.xl, justifyContent: "center", backgroundColor: colors.bg },
-  muted: { color: colors.muted, fontSize: font.base, textAlign: "center" },
-});
+const useStyles = makeStyles((c) => ({
+  center: { flex: 1, padding: space.xl, justifyContent: "center", backgroundColor: c.bg },
+  muted: { color: c.muted, fontSize: font.base, textAlign: "center" },
+}));

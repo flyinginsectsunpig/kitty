@@ -24,13 +24,13 @@ import {
 } from "@kitty/core";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useState } from "react";
-import { StyleSheet, Text, TextInput, View } from "react-native";
+import { Text, TextInput, View } from "react-native";
 import { useAi } from "../ai";
 import { useAction } from "../hooks/useAction";
 import { useLedger } from "../ledger";
 import { dayMonth } from "../lib/day-month";
 import { handOverDraft } from "../plain-entry/handOver";
-import { colors, font, radius, space } from "../theme";
+import { font, makeStyles, radius, space, useColors } from "../theme";
 import { Button } from "./Button";
 import { Checkbox } from "./Checkbox";
 import { ErrorBanner } from "./ErrorBanner";
@@ -58,6 +58,8 @@ export function PlainEntry({
   /** No connection: what's typed stays, but nothing can be sent until it's back. */
   offline?: boolean;
 }) {
+  const styles = useStyles();
+  const c = useColors();
   const ai = useAi();
   const ledger = useLedger();
   const router = useRouter();
@@ -230,7 +232,7 @@ export function PlainEntry({
           onFocus={() => setFocused(true)}
           onBlur={() => setFocused(false)}
           placeholder={routeFirst(turns) === "ask" ? "Ask a follow-up" : "petrol R600 with Sam, or: how much do I owe?"}
-          placeholderTextColor={colors.faint}
+          placeholderTextColor={c.faint}
           returnKeyType="go"
           onSubmitEditing={() => text.trim() && !reading && !offline && void say(text.trim())}
         />
@@ -291,6 +293,7 @@ function DraftCard(props: {
   onEdit: () => void;
   onCancel: () => void;
 }) {
+  const styles = useStyles();
   const { draft, busy } = props;
   const nameOf = (id: string | null) => draft.members.find((m) => m.id === id)?.displayName ?? "?";
   const group = draft.groups.find((g) => g.id === draft.groupId);
@@ -347,6 +350,7 @@ function DraftCard(props: {
 }
 
 function ExpenseSummary({ draft, nameOf }: { draft: PlainDraft; nameOf: (id: string | null) => string }) {
+  const styles = useStyles();
   const e = draft.expense!;
   const total = e.amountMinor === null ? "amount?" : draftMoney(e.amountMinor, e.currency);
   const shares = draftShares(draft);
@@ -369,6 +373,7 @@ function ExpenseSummary({ draft, nameOf }: { draft: PlainDraft; nameOf: (id: str
 }
 
 function ReminderSummary({ draft, groupName }: { draft: PlainDraft; groupName?: string }) {
+  const styles = useStyles();
   const r = draft.reminder!;
   const owed = r.owedMinorByCurrency;
   const owedText = owed && Object.keys(owed).length > 0 ? Object.entries(owed).map(([c, m]) => draftMoney(m, c)).join(" and ") : null;
@@ -420,6 +425,7 @@ function PaymentSummary({ draft, nameOf, busy, onToggle }: {
   busy: boolean;
   onToggle: (expenseId: string) => void;
 }) {
+  const styles = useStyles();
   const p = draft.payment!;
   const { other } = sides(draft);
   const name = other ? nameOf(other) : "someone";
@@ -458,6 +464,7 @@ function PaymentIssue({ issue, draft, nameOf, busy, onPickItem, onPickCounterpar
   onPickItem: (expenseId: string | null) => void;
   onPickCounterpart: (memberId: string) => void;
 }) {
+  const styles = useStyles();
   const p = draft.payment;
   const { other, me } = sides(draft);
 
@@ -522,6 +529,7 @@ async function countingBothAfter(ledger: LedgerClient, groupId: string, from: st
 }
 
 function IssuePicker({ issue, draft, onPick }: { issue: DraftIssue; draft: PlainDraft; onPick: (memberId: string | null) => void }) {
+  const styles = useStyles();
   const pickable = issue.field === "payer" || issue.field === "reminder.member" || /^people\[\d+\]$/.test(issue.field);
   if (!pickable) {
     const what =
@@ -545,29 +553,29 @@ function IssuePicker({ issue, draft, onPick }: { issue: DraftIssue; draft: Plain
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   row: { flexDirection: "row", gap: space.sm, alignItems: "center" },
   field: {
     flex: 1,
     borderWidth: 1,
-    borderColor: colors.fieldBorder,
+    borderColor: c.fieldBorder,
     borderRadius: radius.field,
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
     fontSize: font.base,
-    color: colors.text,
-    backgroundColor: colors.card,
+    color: c.text,
+    backgroundColor: c.card,
   },
-  note: { fontSize: font.sm, color: colors.muted },
+  note: { fontSize: font.sm, color: c.muted },
   conversation: { gap: space.sm },
   mine: {
     alignSelf: "flex-end",
     maxWidth: "85%",
     padding: space.sm,
     borderRadius: radius.field,
-    backgroundColor: colors.border,
+    backgroundColor: c.border,
     fontSize: font.base,
-    color: colors.text,
+    color: c.text,
   },
   kitty: {
     alignSelf: "flex-start",
@@ -575,16 +583,16 @@ const styles = StyleSheet.create({
     padding: space.sm,
     borderRadius: radius.field,
     borderWidth: 1,
-    borderColor: colors.border,
+    borderColor: c.border,
     fontSize: font.base,
-    color: colors.text,
+    color: c.text,
   },
-  success: { fontSize: font.sm, color: colors.owed },
+  success: { fontSize: font.sm, color: c.owed },
   card: { gap: space.md, paddingTop: space.sm },
   summary: { gap: space.xs },
-  title: { fontSize: font.base, fontWeight: "600", color: colors.text },
-  text: { fontSize: font.base, color: colors.text },
-  muted: { fontSize: font.sm, color: colors.muted },
-  problem: { fontSize: font.sm, color: colors.owes },
+  title: { fontSize: font.base, fontWeight: "600", color: c.text },
+  text: { fontSize: font.base, color: c.text },
+  muted: { fontSize: font.sm, color: c.muted },
+  problem: { fontSize: font.sm, color: c.owes },
   picks: { gap: space.sm },
-});
+}));

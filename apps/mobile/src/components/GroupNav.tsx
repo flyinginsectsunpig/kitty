@@ -1,7 +1,7 @@
 import { useRouter } from "expo-router";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
 import { useOffline } from "../offline/OfflineProvider";
-import { colors, font, radius, space } from "../theme";
+import { font, makeStyles, radius, space } from "../theme";
 
 const TABS = [
   { path: "", label: "Overview" },
@@ -14,6 +14,7 @@ export type GroupTab = (typeof TABS)[number]["path"];
 
 /** The group's sections, as on web: switching replaces the screen rather than stacking it. */
 export function GroupNav({ groupId, active }: { groupId: string; active: GroupTab }) {
+  const styles = useStyles();
   const router = useRouter();
   const { online } = useOffline(); // only the overview opens offline (from its saved copy)
   return (
@@ -40,11 +41,11 @@ export function GroupNav({ groupId, active }: { groupId: string; active: GroupTa
   );
 }
 
-const styles = StyleSheet.create({
+const useStyles = makeStyles((c) => ({
   off: { opacity: 0.4 },
-  bar: { flexDirection: "row", gap: space.xs, padding: space.xs, borderRadius: radius.field, backgroundColor: "#e7e5e499" },
+  bar: { flexDirection: "row", gap: space.xs, padding: space.xs, borderRadius: radius.field, backgroundColor: c.track },
   tab: { flex: 1, minHeight: 40, borderRadius: 8, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xs },
-  selected: { backgroundColor: colors.card },
-  text: { fontSize: font.sm, fontWeight: "500", color: colors.muted },
-  selectedText: { color: colors.text },
-});
+  selected: { backgroundColor: c.card },
+  text: { fontSize: font.sm, fontWeight: "500", color: c.muted },
+  selectedText: { color: c.text },
+}));
