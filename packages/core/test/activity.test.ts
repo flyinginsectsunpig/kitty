@@ -67,3 +67,14 @@ test("a deletion describes what was there before", () => {
   const deleted = entry({ action: "deleted", before: { description: "Petrol", amountMinor: 60000, currency: "ZAR" }, after: null });
   expect(activitySentence(deleted, null)).toMatch(/^Zee deleted expense "Petrol"/);
 });
+
+test("claiming a placeholder through an invite reads as joining", () => {
+  const claimed = entry({ entityType: "member", action: "updated", before: { displayName: "Friend", userId: null }, after: { displayName: "Friend", userId: "user-zee" } });
+  expect(activitySentence(claimed, "user-zee")).toBe("You joined the group");
+  expect(activitySentence(claimed, "user-sam")).toBe("Zee joined the group");
+});
+
+test("renaming yourself is still an update", () => {
+  const renamed = entry({ entityType: "member", action: "updated", before: { displayName: "Z", userId: "user-zee" }, after: { displayName: "Zee", userId: "user-zee" } });
+  expect(activitySentence(renamed, "user-zee")).toBe("You updated Zee");
+});

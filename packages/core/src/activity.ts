@@ -29,8 +29,11 @@ export type ActivityEntry = {
  */
 export function activitySentence(a: ActivityEntry, meUserId: string | null): string {
   const actor = a.actorUserId === meUserId ? "You" : a.actorDisplayName;
+  const before = a.before as ActivitySnapshot;
   const snapshot = (a.after ?? a.before) as ActivitySnapshot;
-  if (a.entityType === "member" && a.action === "created" && snapshot?.userId === a.actorUserId) return `${actor} joined the group`;
+  // Joining is either a new member for yourself, or claiming a placeholder through an invite (no account → yours).
+  const becameMine = snapshot?.userId === a.actorUserId && (a.action === "created" || (a.action === "updated" && !before?.userId));
+  if (a.entityType === "member" && becameMine) return `${actor} joined the group`;
   return `${actor} ${a.action} ${describeActivity(a.entityType, snapshot)}`;
 }
 
