@@ -32,9 +32,8 @@ export function DateField({ label, value, onChange, disabled = false, optional =
     DateTimePickerAndroid.open({
       mode: "date",
       value: toDate(value),
-      onChange: (event, date) => {
-        if (event.type === "set" && date) onChange(localToday(date));
-      },
+      onValueChange: (_event, date) => onChange(localToday(date)),
+      onDismiss: () => {}, // closed without choosing: the date stays
     });
 
   return (
