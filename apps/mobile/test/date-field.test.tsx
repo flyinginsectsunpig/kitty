@@ -19,6 +19,9 @@ test("shows the date in words and opens the calendar on it", async () => {
   await fireEvent.press(screen.getByLabelText("Date"));
   const opened = picker().mock.calls[0]![0];
   expect(opened.mode).toBe("date");
+  expect(opened.onChange).toBeUndefined(); // deprecated in datetimepicker 9: onValueChange and onDismiss instead
+  expect(typeof opened.onValueChange).toBe("function");
+  expect(typeof opened.onDismiss).toBe("function");
   expect([opened.value.getFullYear(), opened.value.getMonth(), opened.value.getDate()]).toEqual([2025, 2, 4]);
 });
 
