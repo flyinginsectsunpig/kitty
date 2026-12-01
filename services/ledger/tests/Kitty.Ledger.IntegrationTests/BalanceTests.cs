@@ -10,7 +10,7 @@ public sealed record CurrencyBalanceDto(string Currency, List<MemberNetDto> Memb
 public sealed record ConvertedBalanceDto(string Currency, List<MemberNetDto> Members, List<TransferDto> Transfers, int ExcludedCount);
 public sealed record BalancesDto(List<CurrencyBalanceDto> Currencies, ConvertedBalanceDto? Converted = null);
 public sealed record SettlementDto(Guid Id, Guid FromMemberId, Guid ToMemberId, string Currency, long AmountMinor);
-public sealed record ActivityDto(Guid Id, DateTimeOffset At, string ActorDisplayName, string EntityType, Guid EntityId,
+public sealed record ActivityDto(Guid Id, DateTimeOffset At, string ActorDisplayName, Guid ActorUserId, string EntityType, Guid EntityId,
     string Action, JsonElement? Before, JsonElement? After);
 
 [Collection(ApiCollection.Name)]
@@ -127,6 +127,8 @@ public class BalanceTests(LedgerApiFactory factory)
         Assert.Equal("expense:deleted", $"{feed[0].EntityType}:{feed[0].Action}");
         Assert.Equal("expense:created", $"{feed[1].EntityType}:{feed[1].Action}");
         Assert.Equal("Owner", feed[0].ActorDisplayName);
+        var meId = (await owner.GetFromJsonAsync<MeDto>("/me", Ct))!.Id;
+        Assert.All(feed, a => Assert.Equal(meId, a.ActorUserId)); // so apps can say "You"
         Assert.True(feed.Zip(feed.Skip(1)).All(p => p.First.At >= p.Second.At));
     }
 

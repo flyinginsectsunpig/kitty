@@ -1,5 +1,5 @@
 import type { SpinDto } from "@kitty/api-client";
-import { describeActivity, spinActivity, type ActivitySnapshot } from "@kitty/core";
+import { activitySentence, spinActivity } from "@kitty/core";
 import { StyleSheet, Text, View } from "react-native";
 import { GroupNav } from "../../../../components/GroupNav";
 import { Card, LoadState, Screen } from "../../../../components/Screen";
@@ -12,7 +12,7 @@ const when = (iso: string) => new Date(iso).toLocaleString("en-ZA", { dateStyle:
 
 export default function ActivityScreen() {
   const ledger = useLedger();
-  const { group } = useGroup();
+  const { group, me } = useGroup();
   const feed = useLoad(() => ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: group.id }, query: { limit: 100 } } }), [ledger, group.id]);
 
   return (
@@ -28,7 +28,7 @@ export default function ActivityScreen() {
                   <SpinLine line={spinActivity(a.after as unknown as SpinDto)} />
                 ) : (
                   <Text testID="activity-line" style={styles.body}>
-                    {`${a.actorDisplayName} ${a.action} ${describeActivity(a.entityType, (a.after ?? a.before) as ActivitySnapshot)}`}
+                    {activitySentence(a, me.userId)}
                   </Text>
                 )}
                 <Text style={styles.small}>{when(a.at)}</Text>

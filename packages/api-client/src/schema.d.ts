@@ -789,6 +789,8 @@ export interface components {
             /** Format: date-time */
             at: string;
             actorDisplayName: string;
+            /** Format: uuid */
+            actorUserId: string;
             entityType: string;
             /** Format: uuid */
             entityId: string;

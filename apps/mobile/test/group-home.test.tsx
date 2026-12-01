@@ -172,14 +172,14 @@ test("activity lists entries newest first as returned", async () => {
     groupRoutes({
       [`GET /groups/${G}/activity`]: () =>
         json(200, [
-          { id: "a2", at: "2026-11-21T09:00:00Z", actorDisplayName: "Sam", entityType: "expense", entityId: "e1", action: "updated", before: null, after: { description: "Petrol", amountMinor: 60000, currency: "ZAR" } },
-          { id: "a1", at: "2026-11-20T09:00:00Z", actorDisplayName: "Zee", entityType: "member", entityId: SAM, action: "added", before: null, after: { displayName: "Sam" } },
+          { id: "a2", at: "2026-11-21T09:00:00Z", actorDisplayName: "Sam", actorUserId: "user-sam", entityType: "expense", entityId: "e1", action: "updated", before: null, after: { description: "Petrol", amountMinor: 60000, currency: "ZAR" } },
+          { id: "a1", at: "2026-11-20T09:00:00Z", actorDisplayName: "Zee", actorUserId: "user-me", entityType: "member", entityId: SAM, action: "added", before: null, after: { displayName: "Sam" } },
         ]),
     }),
   );
   await renderApp(routes, client, `/groups/${G}/activity`);
   const lines = await screen.findAllByTestId("activity-line");
-  expect(lines.map((l) => l.props.children)).toEqual([expect.stringMatching(/^Sam updated expense "Petrol" \(R\s600,00\)$/), "Zee added Sam"]);
+  expect(lines.map((l) => l.props.children)).toEqual([expect.stringMatching(/^Sam updated expense "Petrol" \(R\s600,00\)$/), "You added Sam"]); // your own entries say You
 });
 
 test("an edited expense shows its new details after a reload", async () => {
