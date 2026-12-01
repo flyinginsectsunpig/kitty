@@ -35,6 +35,9 @@ const config: ExpoConfig = {
     ["expo-image-picker", { cameraPermission: "Kitty uses the camera to read receipts.", microphonePermission: false }],
     // The channel src/notifications/registerDevice.ts creates.
     ["expo-notifications", { defaultChannel: "default" }],
+    // The date dialog's header, selected day and buttons in Kitty's orange (a native style: needs a rebuild).
+    // theme.ts's brand600; Expo can't import src/ here, and test/app-config.test.ts keeps the two the same.
+    ["@react-native-community/datetimepicker", { android: { datePicker: { colorAccent: { light: "#ea580c" } } } }],
   ],
 };
 
