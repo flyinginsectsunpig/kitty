@@ -9,6 +9,8 @@ import Roulette from "../src/app/(app)/groups/[id]/roulette";
 import Wrapped from "../src/app/(app)/groups/[id]/wrapped";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import Groups from "../src/app/(app)/(tabs)/groups";
+import Home from "../src/app/(app)/(tabs)/home";
+import TabsLayout from "../src/app/(app)/(tabs)/_layout";
 import { WaitingToSync } from "../src/components/WaitingToSync";
 import { useCachedLoad } from "../src/hooks/useCachedLoad";
 import { readCache, writeCache } from "../src/offline/cache";
@@ -47,16 +49,16 @@ test("Discard says it only leaves this phone, since the first try may have reach
   );
 });
 
-test("offline, the groups list's New group and sentence box need a connection", async () => {
+test("offline, the groups list's New group needs a connection", async () => {
   network().getNetworkStateAsync.mockResolvedValue({ isConnected: false, isInternetReachable: false });
   const { client } = fakeLedger(groupRoutes({ "GET /groups": () => json(200, [{ id: G, name: "Flat 4B", baseCurrency: "ZAR", memberCount: 2, myNet: [] }]) }));
-  await renderApp({ "(app)/(tabs)/groups": Groups }, client, "/groups");
-  await waitFor(() => expect(screen.getByRole("button", { name: "New group" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true })));
+  await renderApp({ "(app)/(tabs)/_layout": TabsLayout, "(app)/(tabs)/groups": Groups }, client, "/groups");
+  await waitFor(() => expect(screen.getByRole("link", { name: "New group" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true })));
   expect(screen.getAllByText("Needs a connection").length).toBeGreaterThan(0);
 });
 
 test.each([
-  ["the groups list", "/groups"],
+  ["Home", "/home"],
   ["a group's page", `/groups/${G}`],
 ])("what you typed in the sentence box survives a connection blip on %s, and Go waits for the connection", async (_name, url) => {
   const { client } = fakeLedger(groupRoutes({
@@ -66,7 +68,7 @@ test.each([
     [`GET /groups/${G}/recurring`]: () => json(200, []),
     [`GET /groups/${G}/expenses`]: () => json(200, { items: [], nextCursor: null }),
   }));
-  await renderApp({ "(app)/(tabs)/groups": Groups, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview }, client, url);
+  await renderApp({ "(app)/(tabs)/home": Home, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview }, client, url);
   await fireEvent.changeText(await screen.findByLabelText("Add an expense or a reminder in a sentence"), "petrol R600 with Sam");
   await goOnline(false);
   expect(screen.getByLabelText("Add an expense or a reminder in a sentence").props.value).toBe("petrol R600 with Sam");

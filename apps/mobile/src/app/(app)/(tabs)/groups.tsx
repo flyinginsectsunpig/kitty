@@ -1,35 +1,37 @@
-import type { GroupSummaryDto } from "@kitty/api-client";
-import { formatMoney } from "@kitty/money";
-import { Link } from "expo-router";
-import { Pressable, Text, View } from "react-native";
-import { useOffline } from "../../../offline/OfflineProvider";
-import { Avatar } from "../../../components/Avatar";
-import { Button } from "../../../components/Button";
-import { PlainEntry } from "../../../components/PlainEntry";
+import { Link, Tabs } from "expo-router";
+import { Pressable, Text } from "react-native";
+import { GroupRow } from "../../../components/GroupRow";
+import { OfflineNote } from "../../../components/OfflineNote";
 import { Card, LoadState, Screen } from "../../../components/Screen";
 import { useCachedLoad } from "../../../hooks/useCachedLoad";
-import { OfflineNote } from "../../../components/OfflineNote";
-import { WaitingToSync } from "../../../components/WaitingToSync";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
+import { useOffline } from "../../../offline/OfflineProvider";
 import { font, makeStyles, space } from "../../../theme";
 
+/** The Groups tab: every group I'm in. "New group" sits in the header; the AI box and the sync list live on Home. */
 export default function GroupsScreen() {
   const styles = useStyles();
   const ledger = useLedger();
-  const { queue, syncNow, online } = useOffline();
+  const { syncNow, online } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
   return (
     <Screen onRefresh={() => void syncNow().finally(() => void groups.reload())} refreshing={groups.loading && groups.data !== null}>
+      <Tabs.Screen
+        options={{
+          headerRight: () => (
+            <Link href="/groups/new" asChild disabled={!online}>
+              <Pressable accessibilityRole="button" accessibilityLabel="New group" accessibilityState={{ disabled: !online }} disabled={!online} hitSlop={12}>
+                <Text style={[styles.headerLink, !online && styles.headerOff]}>New group</Text>
+              </Pressable>
+            </Link>
+          ),
+        }}
+      />
       {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
-      <WaitingToSync items={queue} showGroup />
-      <Link href="/groups/new" asChild>
-        <Button title="New group" disabled={!online} onPress={() => {}} />
-      </Link>
       {!online && <Text style={styles.muted}>Needs a connection</Text>}
-      {(groups.data?.length ?? 0) > 0 && <PlainEntry offline={!online} onChanged={() => void groups.reload()} />}
       <LoadState state={groups}>
         {(list) =>
           list.length === 0 ? (
@@ -45,52 +47,8 @@ export default function GroupsScreen() {
   );
 }
 
-function GroupRow({ group: g }: { group: GroupSummaryDto }) {
-  const styles = useStyles();
-  const people = `${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`;
-  const balances =
-    g.myNet.length === 0
-      ? ["Settled up"]
-      : g.myNet.map((n) => `${n.netMinor > 0 ? "You're owed" : "You owe"} ${formatMoney(Math.abs(n.netMinor), n.currency)}`);
-  return (
-    <Link href={{ pathname: "/groups/[id]", params: { id: g.id } }} asChild>
-      <Pressable accessibilityRole="link" accessibilityLabel={[g.name, people, ...balances].join(", ")}>
-        {({ pressed }) => (
-          <Card>
-            <View style={[styles.row, pressed && styles.pressed]}>
-              <Avatar name={g.name} />
-              <View style={styles.grow}>
-                <Text style={styles.name} numberOfLines={1}>
-                  {g.name}
-                </Text>
-                <Text style={styles.muted}>{people}</Text>
-              </View>
-              <View style={styles.right}>
-                {g.myNet.length === 0 ? (
-                  <Text style={styles.muted}>Settled up</Text>
-                ) : (
-                  g.myNet.map((n, i) => (
-                    <Text key={n.currency} style={n.netMinor > 0 ? styles.owed : styles.owes}>
-                      {balances[i]}
-                    </Text>
-                  ))
-                )}
-              </View>
-            </View>
-          </Card>
-        )}
-      </Pressable>
-    </Link>
-  );
-}
-
 const useStyles = makeStyles((c) => ({
-  row: { flexDirection: "row", alignItems: "center", gap: space.md },
-  grow: { flex: 1, gap: space.xs },
-  right: { alignItems: "flex-end", gap: space.xs },
-  name: { fontSize: font.base, fontWeight: "600", color: c.text },
   muted: { fontSize: font.sm, color: c.muted },
-  owed: { fontSize: font.sm, fontWeight: "600", color: c.owed },
-  owes: { fontSize: font.sm, fontWeight: "600", color: c.owes },
-  pressed: { opacity: 0.7 },
+  headerLink: { color: c.brand600, fontSize: font.base, fontWeight: "600", paddingHorizontal: space.lg },
+  headerOff: { color: c.faint },
 }));

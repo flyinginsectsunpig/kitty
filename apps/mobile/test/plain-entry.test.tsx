@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
-import GroupsIndex from "../src/app/(app)/(tabs)/groups";
+import GroupsIndex from "../src/app/(app)/(tabs)/home";
 import type { AiClient } from "../src/ai";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
@@ -11,7 +11,7 @@ import { renderApp } from "./support/render-app";
 import { noDrafts } from "./support/no-drafts";
 
 const routes = {
-  "(app)/(tabs)/groups": GroupsIndex,
+  "(app)/(tabs)/home": GroupsIndex,
   "(app)/groups/[id]/_layout": GroupLayout,
   "(app)/groups/[id]/index": () => <Text>Group home</Text>,
   "(app)/groups/[id]/expenses/new": NewExpense,
@@ -67,7 +67,7 @@ async function type(sentence: string) {
 test("a sentence shows the card and Save posts the expense", async () => {
   const { client, calls } = fakeLedger(groupRoutes({ ...groupsList, [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
   const ai = fakeAi({ draft: dinner });
-  const { app } = await renderApp(routes, client, "/groups", ai);
+  const { app } = await renderApp(routes, client, "/home", ai);
 
   await type("dinner R300 with Sam");
   expect(await screen.findByText(/Dinner · R\s300,00/)).toBeTruthy();
@@ -83,7 +83,7 @@ test("a sentence shows the card and Save posts the expense", async () => {
 
 test("the card shows each person's share", async () => {
   const { client } = fakeLedger(groupRoutes(groupsList));
-  await renderApp(routes, client, "/groups", fakeAi({ draft: dinner }));
+  await renderApp(routes, client, "/home", fakeAi({ draft: dinner }));
 
   await type("dinner R300 with Sam");
 
@@ -102,7 +102,7 @@ test("a retried Save keeps its key and its expense id", async () => {
       },
     }),
   );
-  await renderApp(routes, client, "/groups", fakeAi({ draft: dinner }));
+  await renderApp(routes, client, "/home", fakeAi({ draft: dinner }));
 
   await type("dinner R300 with Sam");
   await fireEvent.press(await screen.findByText("Save"));
@@ -118,7 +118,7 @@ test("a retried Save keeps its key and its expense id", async () => {
 test("Edit with a currency Kitty doesn't know opens an empty form instead of crashing", async () => {
   const { client } = fakeLedger(groupRoutes(groupsList));
   const odd: PlainDraft = { ...dinner, expense: { ...dinner.expense!, currency: "XYZ" } };
-  const { app } = await renderApp(routes, client, "/groups", fakeAi({ draft: odd }));
+  const { app } = await renderApp(routes, client, "/home", fakeAi({ draft: odd }));
 
   await type("dinner 300 xyz");
   await fireEvent.press(await screen.findByText("Edit"));
@@ -134,7 +134,7 @@ test("an ambiguous name blocks Save until picked", async () => {
     expense: { ...dinner.expense!, participants: [dinner.expense!.participants[0]!, { memberId: null, name: "S", amountMinor: null }] },
     issues: [{ field: "people[1]", kind: "ambiguous", text: "S", candidates: [SAM, ME] }],
   };
-  await renderApp(routes, client, "/groups", fakeAi({ draft: unsure }));
+  await renderApp(routes, client, "/home", fakeAi({ draft: unsure }));
 
   await type("dinner R300 with S");
   expect(await screen.findByText("Which S?")).toBeTruthy();
@@ -146,7 +146,7 @@ test("an ambiguous name blocks Save until picked", async () => {
 
 test("Edit opens the form pre-filled", async () => {
   const { client } = fakeLedger(groupRoutes(groupsList));
-  const { app } = await renderApp(routes, client, "/groups", fakeAi({ draft: dinner }));
+  const { app } = await renderApp(routes, client, "/home", fakeAi({ draft: dinner }));
 
   await type("dinner R300 with Sam");
   await fireEvent.press(await screen.findByText("Edit"));
@@ -164,7 +164,7 @@ test("a reminder card shows the balance and Send posts the reminder", async () =
     issues: [],
     reminder: { memberId: SAM, name: "Sam", owedMinorByCurrency: { ZAR: 15000 }, statedAmountMinor: 2000, statedCurrency: "ZAR" },
   };
-  await renderApp(routes, client, "/groups", fakeAi({ draft: remind }));
+  await renderApp(routes, client, "/home", fakeAi({ draft: remind }));
 
   await type("tell Sam he owes me R20");
   expect(await screen.findByText(/Remind Sam that they owe you R\s150,00 in Flat 4B\?/)).toBeTruthy();
@@ -185,7 +185,7 @@ test("already reminded today says so", async () => {
     issues: [],
     reminder: { memberId: SAM, name: "Sam", owedMinorByCurrency: { ZAR: 15000 }, statedAmountMinor: null, statedCurrency: "ZAR" },
   };
-  await renderApp(routes, client, "/groups", fakeAi({ draft: remind }));
+  await renderApp(routes, client, "/home", fakeAi({ draft: remind }));
 
   await type("remind Sam");
   await fireEvent.press(await screen.findByText("Send reminder"));
@@ -195,7 +195,7 @@ test("already reminded today says so", async () => {
 
 test("ai unavailable offers the full form", async () => {
   const { client } = fakeLedger(groupRoutes(groupsList));
-  await renderApp(routes, client, "/groups", fakeAi({ error: "ai_unavailable" }));
+  await renderApp(routes, client, "/home", fakeAi({ error: "ai_unavailable" }));
 
   await type("dinner R300 with Sam");
 
@@ -231,7 +231,7 @@ describe("a payment card", () => {
 
   test("a payment card saves the covers", async () => {
     const { client, calls } = fakeLedger(groupRoutes({ ...groupsList, [`POST /groups/${G}/settlements`]: () => json(201, {}) }));
-    await renderApp(routes, client, "/groups", fakeAi({ draft: uberPayment([{ expenseId: UBER, amountMinor: 2500 }]) }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: uberPayment([{ expenseId: UBER, amountMinor: 2500 }]) }));
 
     await type("paid Sam for the Uber");
     expect(await screen.findByText(/^You paid Sam R\s25,00$/)).toBeTruthy();
@@ -249,7 +249,7 @@ describe("a payment card", () => {
       ...uberPayment([{ expenseId: PIZZA, amountMinor: 5000 }]),
     };
     part.payment = { ...part.payment!, statedAmountMinor: 5000 };
-    await renderApp(routes, client, "/groups", fakeAi({ draft: part }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: part }));
 
     await type("paid Sam R50 for the pizza");
     expect(await screen.findByText(/^Pizza: R\s50,00 of R\s95,00$/)).toBeTruthy();
@@ -262,7 +262,7 @@ describe("a payment card", () => {
 
   test("saving a payment reloads the groups list", async () => {
     const { client, calls } = fakeLedger(groupRoutes({ ...groupsList, [`POST /groups/${G}/settlements`]: () => json(201, {}) }));
-    await renderApp(routes, client, "/groups", fakeAi({ draft: uberPayment([{ expenseId: UBER, amountMinor: 2500 }]) }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: uberPayment([{ expenseId: UBER, amountMinor: 2500 }]) }));
 
     await type("paid Sam for the Uber");
     await fireEvent.press(await screen.findByText("Save"));
@@ -277,7 +277,7 @@ describe("a payment card", () => {
       { expenseId: PIZZA, amountMinor: 9500 },
       { expenseId: UBER, amountMinor: 2500 },
     ]);
-    await renderApp(routes, client, "/groups", fakeAi({ draft: both }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: both }));
 
     await type("paid Sam for the pizza and the Uber");
     expect(await screen.findByText(/^You paid Sam R\s120,00$/)).toBeTruthy();
@@ -294,7 +294,7 @@ describe("a payment card", () => {
         [`GET /groups/${G}/open-items`]: () => json(200, openBoth(3000, 5000)),
       }),
     );
-    await renderApp(routes, client, "/groups", fakeAi({ draft: uberPayment([{ expenseId: UBER, amountMinor: 2500 }]) }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: uberPayment([{ expenseId: UBER, amountMinor: 2500 }]) }));
 
     await type("paid Sam for the Uber");
     await fireEvent.press(await screen.findByText("Save"));
@@ -319,7 +319,7 @@ describe("a payment card", () => {
       { expenseId: PIZZA, amountMinor: 9500 },
       { expenseId: UBER, amountMinor: 2500 },
     ]);
-    await renderApp(routes, client, "/groups", fakeAi({ draft: both }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: both }));
 
     await type("paid Sam for the pizza and the Uber");
     await fireEvent.press(await screen.findByText("Save"));
@@ -341,7 +341,7 @@ describe("a payment card", () => {
       ...uberPayment([]),
       issues: [{ field: "payment.items[0]", kind: "ambiguous", text: "food", candidates: [PIZZA, UBER] }],
     };
-    await renderApp(routes, client, "/groups", fakeAi({ draft: unsure }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: unsure }));
 
     await type("paid Sam for the food");
     expect(await screen.findByText("Which food?")).toBeTruthy();
@@ -366,7 +366,7 @@ describe("a payment card", () => {
       resolve: async (parsed, groupId) => (resolved.push({ parsed, groupId }), { draft: uberPayment([{ expenseId: UBER, amountMinor: 2500 }]) }),
       ask: async () => ({ error: "unexpected" }),
     };
-    await renderApp(routes, client, "/groups", ai);
+    await renderApp(routes, client, "/home", ai);
 
     await type("paid Sammy for the Uber");
     expect(await screen.findByText("“Sammy” isn't someone you can pay in this group. Who did you mean?")).toBeTruthy();

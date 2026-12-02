@@ -1,18 +1,72 @@
-import { Text } from "react-native";
-import { Screen } from "../../../components/Screen";
+import { Link } from "expo-router";
+import { Pressable, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { OfflineNote } from "../../../components/OfflineNote";
+import { LoadState, Screen } from "../../../components/Screen";
+import { WaitingToSync } from "../../../components/WaitingToSync";
+import { Coin } from "../../../home/Coin";
+import { coinFaces } from "../../../home/faces";
 import { greeting } from "../../../home/greeting";
+import { TellKitty, TopGroups, Welcome } from "../../../home/HomeParts";
+import { useOwingLimit } from "../../../home/limit";
+import { coinTotals } from "../../../home/totals";
+import { useCachedLoad } from "../../../hooks/useCachedLoad";
 import { useLoad } from "../../../hooks/useLoad";
+import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
-import { font, makeStyles } from "../../../theme";
+import { useOffline } from "../../../offline/OfflineProvider";
+import { font, makeStyles, space } from "../../../theme";
 
-/** Home: the greeting for now; the coin and the rest arrive with the home screen task. */
+/**
+ * Home: a greeting, the coin with what I owe and am owed across every group, the AI box, and my top groups. With no
+ * groups yet it welcomes me instead. Works offline from the last copy of my groups, like the Groups tab.
+ */
 export default function HomeScreen() {
   const styles = useStyles();
+  const insets = useSafeAreaInsets();
   const ledger = useLedger();
+  const { queue, syncNow, online } = useOffline();
+  const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
-  return <Screen>{me.data && <Text style={styles.greeting}>{greeting(new Date(), me.data.displayName)}</Text>}</Screen>;
+  const { limit } = useOwingLimit();
+  useReloadOnReturn(groups.reload); // back from a group, a new group or the limit setting
+
+  return (
+    <Screen onRefresh={() => void syncNow().finally(() => void groups.reload())} refreshing={groups.loading && groups.data !== null}>
+      <View style={{ paddingTop: insets.top }}>
+        <Text style={styles.greeting}>{me.data ? greeting(new Date(), me.data.displayName) : " "}</Text>
+      </View>
+      {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
+      <WaitingToSync items={queue} showGroup />
+      <LoadState state={groups}>
+        {(list) => {
+          if (list.length === 0) return <Welcome online={online} />;
+          const totals = coinTotals(list);
+          const { front } = coinFaces(totals, limit);
+          return (
+            <>
+              <View style={styles.coin}>
+                <Coin totals={totals} limit={limit} />
+                {front.setLimit && (
+                  <Link href="/limit" asChild>
+                    <Pressable accessibilityRole="link" accessibilityLabel="Set a limit" hitSlop={12}>
+                      <Text style={styles.link}>Set a limit</Text>
+                    </Pressable>
+                  </Link>
+                )}
+              </View>
+              <TellKitty offline={!online} onChanged={() => void groups.reload()} />
+              <TopGroups groups={list} />
+            </>
+          );
+        }}
+      </LoadState>
+    </Screen>
+  );
 }
 
 const useStyles = makeStyles((c) => ({
   greeting: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  coin: { alignItems: "center", gap: space.sm, marginVertical: space.sm },
+  link: { fontSize: font.sm, fontWeight: "600", color: c.brand600 },
 }));
