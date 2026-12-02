@@ -13,3 +13,12 @@ test("the fonts are embedded at build time", () => {
     { fonts: ["./assets/fonts/PlusJakartaSans-Regular.ttf", "./assets/fonts/PlusJakartaSans-SemiBold.ttf", "./assets/fonts/PlusJakartaSans-Bold.ttf"] },
   ]);
 });
+
+test("Kitty has its own icon: the cat hugging a coin, with Android's adaptive and themed versions", () => {
+  expect(config.icon).toBe("./assets/icon/icon.png");
+  expect(config.android?.adaptiveIcon).toEqual({
+    foregroundImage: "./assets/icon/adaptive-foreground.png",
+    monochromeImage: "./assets/icon/adaptive-monochrome.png",
+    backgroundColor: "#ffedd5",
+  });
+});
