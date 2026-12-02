@@ -3,7 +3,7 @@ import { Text } from "react-native";
 import { formatMoney as fmt } from "@kitty/money";
 import Account from "../src/app/(app)/(tabs)/account";
 import Limit from "../src/app/(app)/limit";
-import { loadLimit } from "../src/home/limit";
+import { loadLimit, saveLimit } from "../src/home/limit";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
@@ -79,4 +79,37 @@ describe("owing limit", () => {
     expect(await screen.findByText("Enter an amount above zero.")).toBeTruthy();
     expect(await loadLimit("test-user")).toBeNull();
   });
+
+  /** A ledger whose groups answer only when `release()` is called: a slow connection. */
+  function slowLedger() {
+    let release = () => {};
+    const ready = new Promise<void>((r) => (release = r));
+    const client = fakeLedger({
+      "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: null }),
+      "GET /groups": async () => {
+        await ready;
+        return json(200, [{ id: "g1", name: "Trip", baseCurrency: "EUR", memberCount: 2, myNet: [] }]);
+      },
+    }).client;
+    return { client, release: () => release() };
+  }
+
+  test("the limit can't be saved until the main currency is known", async () => {
+    const { client, release } = slowLedger();
+    await renderApp(limitRoutes, client, "/limit");
+    const save = await screen.findByRole("button", { name: "Save" });
+    expect(save.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+    expect(screen.queryByLabelText(/\(ZAR\)/)).toBeNull();
+    release();
+    expect(await screen.findByLabelText("Most you want to owe (EUR)")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+  });
+
+  test("while groups load, the Me row shows the saved limit, not Off", async () => {
+    await saveLimit("test-user", { currency: "EUR", minor: 50000 });
+    const { client } = slowLedger();
+    await renderApp(limitRoutes, client, "/account");
+    await waitFor(async () => expect((await row()).props.accessibilityLabel).toBe(`Owing limit, ${fmt(50000, "EUR")}`));
+  });
 });
+

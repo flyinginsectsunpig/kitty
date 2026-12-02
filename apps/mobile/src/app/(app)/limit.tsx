@@ -18,17 +18,19 @@ export default function LimitScreen() {
   const router = useRouter();
   const ledger = useLedger();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
+  const ready = groups.data !== null; // until then the main currency isn't known: never guess it
   const main = coinTotals(groups.data ?? []).main;
   const { limit, loaded, save, clear } = useOwingLimit();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (loaded && limit && limit.currency === main) setText(toDecimalString(limit.minor, exponent(main)));
-  }, [loaded, limit, main]);
+    if (ready && loaded && limit && limit.currency === main) setText(toDecimalString(limit.minor, exponent(main)));
+  }, [ready, loaded, limit, main]);
 
   const done = () => (router.canGoBack() ? router.back() : router.replace("/account"));
 
   async function onSave() {
+    if (!ready) return;
     const minor = parseMoney(text, main);
     if (!minor) return setError("Enter an amount above zero.");
     await save({ currency: main, minor });
@@ -40,7 +42,7 @@ export default function LimitScreen() {
       <Stack.Screen options={{ title: "Owing limit" }} />
       <Text style={styles.body}>The most you want to owe across your groups. The ring on the home coin fills toward it.</Text>
       <TextField
-        label={`Most you want to owe (${main})`}
+        label={ready ? `Most you want to owe (${main})` : "Most you want to owe"}
         value={text}
         onChangeText={(t) => {
           setText(t);
@@ -49,7 +51,7 @@ export default function LimitScreen() {
         keyboardType="decimal-pad"
       />
       <ErrorBanner message={error} />
-      <Button title="Save" onPress={() => void onSave()} />
+      <Button title="Save" disabled={!ready} onPress={() => void onSave()} />
       <Button
         title="Turn off"
         variant="secondary"

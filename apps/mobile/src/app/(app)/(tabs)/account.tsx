@@ -21,7 +21,8 @@ export default function AccountScreen() {
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   const { limit } = useOwingLimit();
   const main = coinTotals(groups.data ?? []).main;
-  const limitText = limit && limit.currency === main ? formatMoney(limit.minor, limit.currency) : "Off";
+  // Until groups load the main currency isn't known: show the saved limit as it is rather than "Off".
+  const limitText = limit && (groups.data === null || limit.currency === main) ? formatMoney(limit.minor, limit.currency) : "Off";
 
   return (
     <Screen>
