@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { useCallback, useEffect, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useState } from "react";
 import { useOffline } from "../offline/OfflineProvider";
 import type { Amount } from "./totals";
 
@@ -33,19 +34,21 @@ export function useOwingLimit(): { limit: Amount | null; loaded: boolean; save(l
   const { userKey } = useOffline();
   const [limit, setLimit] = useState<Amount | null>(null);
   const [loaded, setLoaded] = useState(false);
-  useEffect(() => {
-    let live = true;
-    setLoaded(false);
-    if (!userKey) return;
-    void loadLimit(userKey).then((l) => {
-      if (!live) return;
-      setLimit(l);
-      setLoaded(true);
-    });
-    return () => {
-      live = false;
-    };
-  }, [userKey]);
+  // Read again whenever the screen comes back into view: the limit is set on its own screen.
+  useFocusEffect(
+    useCallback(() => {
+      let live = true;
+      if (!userKey) return;
+      void loadLimit(userKey).then((l) => {
+        if (!live) return;
+        setLimit(l);
+        setLoaded(true);
+      });
+      return () => {
+        live = false;
+      };
+    }, [userKey]),
+  );
   const save = useCallback(
     async (l: Amount) => {
       if (!userKey) return;

@@ -1,6 +1,9 @@
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
+import { formatMoney as fmt } from "@kitty/money";
 import Account from "../src/app/(app)/(tabs)/account";
+import Limit from "../src/app/(app)/limit";
+import { loadLimit } from "../src/home/limit";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
@@ -30,4 +33,50 @@ test("signing out works even when your details couldn't load", async () => {
   const { store } = await renderApp(routes, client, "/account");
   await fireEvent.press(await screen.findByText("Sign out"));
   await waitFor(() => expect(store.data.has("kitty.tokens")).toBe(false));
+});
+
+describe("owing limit", () => {
+  const limitRoutes = { ...routes, "(app)/limit": Limit };
+  const ledger = () =>
+    fakeLedger({
+      "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: null }),
+      "GET /groups": () => json(200, [{ id: "g1", name: "Flat", baseCurrency: "ZAR", memberCount: 2, myNet: [] }]),
+    }).client;
+  const row = () => screen.findByRole("link", { name: /^Owing limit/ });
+
+  test("is off until set", async () => {
+    await renderApp(limitRoutes, ledger(), "/account");
+    expect((await row()).props.accessibilityLabel).toBe("Owing limit, Off");
+  });
+
+  test("setting R1,000 shows it on the Me tab", async () => {
+    await renderApp(limitRoutes, ledger(), "/account");
+    await fireEvent.press(await row());
+    await fireEvent.changeText(await screen.findByLabelText("Most you want to owe (ZAR)"), "1000");
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await waitFor(async () => expect((await row()).props.accessibilityLabel).toBe(`Owing limit, ${fmt(100000, "ZAR")}`));
+    expect(await loadLimit("test-user")).toEqual({ currency: "ZAR", minor: 100000 });
+  });
+
+  test("turning it off clears it", async () => {
+    await renderApp(limitRoutes, ledger(), "/limit");
+    await fireEvent.changeText(await screen.findByLabelText("Most you want to owe (ZAR)"), "500");
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    await waitFor(async () => expect(await loadLimit("test-user")).not.toBeNull());
+    await fireEvent.press(await row());
+    await fireEvent.press(await screen.findByRole("button", { name: "Turn off" }));
+    await waitFor(async () => expect((await row()).props.accessibilityLabel).toBe("Owing limit, Off"));
+    expect(await loadLimit("test-user")).toBeNull();
+  });
+
+  test("zero or nonsense isn't saved", async () => {
+    await renderApp(limitRoutes, ledger(), "/limit");
+    await fireEvent.changeText(await screen.findByLabelText("Most you want to owe (ZAR)"), "0");
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Enter an amount above zero.")).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Most you want to owe (ZAR)"), "abc");
+    await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Enter an amount above zero.")).toBeTruthy();
+    expect(await loadLimit("test-user")).toBeNull();
+  });
 });
