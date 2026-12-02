@@ -31,6 +31,11 @@ const config: ExpoConfig = {
   plugins: [
     "expo-router",
     "expo-secure-store",
+    // Plus Jakarta Sans (SIL Open Font License, assets/fonts/OFL.txt), built into the app: nothing loads at runtime.
+    [
+      "expo-font",
+      { fonts: ["./assets/fonts/PlusJakartaSans-Regular.ttf", "./assets/fonts/PlusJakartaSans-SemiBold.ttf", "./assets/fonts/PlusJakartaSans-Bold.ttf"] },
+    ],
     // Photos only: no microphone (the picker asks for it by default, for video).
     ["expo-image-picker", { cameraPermission: "Kitty uses the camera to read receipts.", microphonePermission: false }],
     // The channel src/notifications/registerDevice.ts creates.
