@@ -32,3 +32,9 @@ test("works with React Native's own URL class, which only knows http and https",
     globalThis.URL = nodeUrl;
   }
 });
+
+test("finds the link inside the message Kitty shares", () => {
+  expect(inviteToken("Join me on Kitty to split costs: https://kitty.example/invite/abc123", web)).toBe("abc123");
+  expect(inviteToken("Join me: kitty://invite/abc123. See you there", web)).toBe("abc123");
+  expect(inviteToken("Join me on Kitty: https://evil.example/invite/abc123", web)).toBeNull();
+});
