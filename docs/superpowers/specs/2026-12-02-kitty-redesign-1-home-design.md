@@ -97,8 +97,8 @@ comes after all four.
 **Totals.** From `/groups`: for each currency, *owe* is the sum of my negative nets and *owed* the sum of my positive
 nets, across groups.
 
-**Main currency.** The currency with the largest total money in it (owe + owed). If nobody owes anything, the base
-currency most of my groups use. With no groups, ZAR.
+**Main currency.** The base currency most of my groups use; on a tie, the first of those groups in the list. With no
+groups, ZAR. (Amounts in different currencies can't be compared without converting them, which this piece doesn't do.)
 
 **Faces.**
 - **"You owe" face:**
@@ -223,7 +223,7 @@ Today's list, restyled rows. "New group" sits in the header. The AI box moves to
 ## Calls Claude made (the owner didn't decide these)
 
 - **Owing limit storage:** on the phone, per user. It applies to the main currency only.
-- **Main currency:** the one with the most money in it; otherwise the most common group base currency; otherwise ZAR.
+- **Main currency:** the base currency most of my groups use; on a tie, the first such group in the list; otherwise ZAR.
 - **Which face opens:** "You owe" first, unless you owe nothing and are owed something.
 - **All square:** the coin doesn't flip.
 - **"You're owed" subline:** "across N groups".
