@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { useAuth } from "../../auth/AuthProvider";
 import { useLedger } from "../../ledger";
+import { fonts } from "../../theme";
 import { forgetDevice, registerDevice } from "../../notifications/registerDevice";
 import { useNotificationLinks } from "../../notifications/useNotificationLinks";
 
@@ -36,7 +37,7 @@ function SignedIn() {
   }, [ledger, beforeSignOut]);
   // A group's screens have their own stack (and header, named after the group): no second header above it.
   return (
-    <Stack>
+    <Stack screenOptions={{ headerTitleStyle: { fontFamily: fonts.bold } }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="groups/[id]" options={{ headerShown: false }} />
     </Stack>
