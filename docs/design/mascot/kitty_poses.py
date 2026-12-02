@@ -84,6 +84,7 @@ def icon():  # big coin held at the chest; arms come from low shoulders behind i
     return s
 
 
-OUT = {}
-for name, fn in (("sit", character), ("peek", peek), ("asleep", asleep), ("icon", icon)):
-    OUT[name] = K.render(fn(), os.path.join(P, f"cat_{name}.png"))
+POSES = (("sit", character), ("peek", peek), ("asleep", asleep), ("icon", icon))
+
+if __name__ == "__main__":  # rendering only when run directly; export_svg.py imports the poses
+    OUT = {name: K.render(fn(), os.path.join(P, f"cat_{name}.png")) for name, fn in POSES}
