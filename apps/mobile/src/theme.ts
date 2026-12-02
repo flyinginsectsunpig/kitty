@@ -114,12 +114,12 @@ export function fontFamily(weight?: TextStyle["fontWeight"]): string {
   return fonts.regular;
 }
 
-/** Every text style (one with a fontSize) gets the family for its weight, unless it names its own. */
+/** Every text style (one with a fontSize or a fontWeight) gets the family for its weight, unless it names its own. */
 function withFonts<S extends Styles>(styles: S): S {
   const out: Record<string, unknown> = {};
   for (const [name, style] of Object.entries(styles)) {
     const s = style as TextStyle;
-    out[name] = s && s.fontSize !== undefined && s.fontFamily === undefined ? { ...s, fontFamily: fontFamily(s.fontWeight) } : s;
+    out[name] = s && (s.fontSize !== undefined || s.fontWeight !== undefined) && s.fontFamily === undefined ? { ...s, fontFamily: fontFamily(s.fontWeight) } : s;
   }
   return out as S;
 }

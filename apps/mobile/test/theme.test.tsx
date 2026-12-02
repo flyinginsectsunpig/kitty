@@ -98,3 +98,15 @@ test("makeStyles gives text styles the font for their weight and leaves others a
   expect(s.box.fontFamily).toBeUndefined();
   expect(s.own.fontFamily).toBe("monospace");
 });
+
+test("a style that only sets a weight gets that weight's font too", async () => {
+  const useS = makeStyles(() => ({ strong: { fontWeight: "600" }, plain: { color: "#000" } }));
+  let s: any;
+  function Probe() {
+    s = useS();
+    return null;
+  }
+  await render(<Probe />);
+  expect(s.strong.fontFamily).toBe("PlusJakartaSans-SemiBold");
+  expect(s.plain.fontFamily).toBeUndefined();
+});
