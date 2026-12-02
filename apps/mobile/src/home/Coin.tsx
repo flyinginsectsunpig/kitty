@@ -35,13 +35,12 @@ export function Coin({ totals, limit, width = 240 }: { totals: CoinTotals; limit
   const turn = useRef(new Animated.Value(1)).current;
   const fade = useRef(new Animated.Value(1)).current;
   const busy = useRef(false);
-  useEffect(() => {
-    if (asleep) setFlipped(false);
-  }, [asleep]);
+  useEffect(() => setFlipped(false), [front.label]); // new totals can change which side it opens on: start there again
 
   async function flip() {
-    if (!back || busy.current) return;
+    if (!back || busy.current || !other) return;
     busy.current = true;
+    const next = other;
     const run = (a: Animated.CompositeAnimation) => new Promise<void>((done) => a.start(() => done()));
     const to = (v: Animated.Value, toValue: number, duration: number, easing = Easing.inOut(Easing.quad)) =>
       Animated.timing(v, { toValue, duration, easing, useNativeDriver: true });
@@ -49,18 +48,20 @@ export function Coin({ totals, limit, width = 240 }: { totals: CoinTotals; limit
       if (await AccessibilityInfo.isReduceMotionEnabled()) {
         await run(to(fade, 0, 90));
         setFlipped((f) => !f);
+        AccessibilityInfo.announceForAccessibility(spoken(next));
         await run(to(fade, 1, 90));
         return;
       }
       await run(Animated.sequence([to(paws, 0, 120), to(head, clip, 250, Easing.in(Easing.quad)), to(turn, 0, 200, Easing.in(Easing.quad))]));
       setFlipped((f) => !f);
+      AccessibilityInfo.announceForAccessibility(spoken(next));
       await run(Animated.sequence([to(turn, 1, 200, Easing.out(Easing.quad)), to(head, 0, 380, Easing.out(Easing.back(1.6))), to(paws, 1, 150)]));
     } finally {
       busy.current = false;
     }
   }
 
-  const label = `${[`${face.label} ${face.amount}`, face.line].filter(Boolean).join(", ")}.`;
+  const label = spoken(face);
   const hint = other ? ` Double-tap to see ${other.label === "You're owed" ? "what you're owed" : "what you owe"}.` : "";
   const svg = (children: React.ReactNode) => (
     <Svg width={width} height={height} viewBox={layer.viewBox} accessible={false}>
@@ -103,6 +104,9 @@ export function Coin({ totals, limit, width = 240 }: { totals: CoinTotals; limit
     </View>
   );
 }
+
+/** What a screen reader says for a side: "You owe R 367,00, and €20,00." */
+const spoken = (f: Face) => `${[`${f.label} ${f.amount}`, f.line].filter(Boolean).join(", ")}.`;
 
 /** The coin itself: a card-coloured disc with a rim, and the ring filled to `face.ring.fraction`. */
 function CoinFace({ face, size, card, rim, ring }: { face: Face; size: number; card: string; rim: string; ring: string }) {
