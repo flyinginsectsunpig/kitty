@@ -28,7 +28,7 @@ export function coinFaces(t: CoinTotals, limit: Amount | null): { front: Face; b
   const owed: Face = {
     label: "You're owed",
     amount: formatMoney(t.owed, t.main),
-    line: joined([extrasText(t.owedExtras), `across ${t.owedGroups} ${t.owedGroups === 1 ? "group" : "groups"}`]),
+    line: joined([extrasText(t.owedExtras), t.owedGroups > 0 ? `across ${t.owedGroups} ${t.owedGroups === 1 ? "group" : "groups"}` : null]),
     lineTone: "muted",
     setLimit: false,
     ring: owedAny ? { tone: "owed", fraction: 1 } : null,

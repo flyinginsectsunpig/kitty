@@ -50,3 +50,7 @@ test("all square has no back", () => {
   expect(front).toMatchObject({ label: "All square", amount: fmt(0, "ZAR"), line: null, ring: null, setLimit: false });
   expect(back).toBeNull();
 });
+
+test("the owed side doesn't say across 0 groups", () => {
+  expect(coinFaces(totals({ owe: 100 }), null).back?.line).toBeNull();
+});
