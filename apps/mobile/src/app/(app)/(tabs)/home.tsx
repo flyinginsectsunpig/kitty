@@ -12,6 +12,7 @@ import { useOwingLimit } from "../../../home/limit";
 import { coinTotals } from "../../../home/totals";
 import { useCachedLoad } from "../../../hooks/useCachedLoad";
 import { useLoad } from "../../../hooks/useLoad";
+import { usePullToRefresh } from "../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { useOffline } from "../../../offline/OfflineProvider";
@@ -29,10 +30,11 @@ export default function HomeScreen() {
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
   const { limit } = useOwingLimit();
+  const pull = usePullToRefresh(() => syncNow().finally(() => groups.reload()));
   useReloadOnReturn(groups.reload); // back from a group, a new group or the limit setting
 
   return (
-    <Screen onRefresh={() => void syncNow().finally(() => void groups.reload())} refreshing={groups.loading && groups.data !== null}>
+    <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <View style={{ paddingTop: insets.top }}>
         <Text style={styles.greeting}>{me.data ? greeting(new Date(), me.data.displayName) : " "}</Text>
       </View>

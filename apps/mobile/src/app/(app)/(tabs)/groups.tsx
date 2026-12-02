@@ -4,6 +4,7 @@ import { GroupRow } from "../../../components/GroupRow";
 import { OfflineNote } from "../../../components/OfflineNote";
 import { Card, LoadState, Screen } from "../../../components/Screen";
 import { useCachedLoad } from "../../../hooks/useCachedLoad";
+import { usePullToRefresh } from "../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { useOffline } from "../../../offline/OfflineProvider";
@@ -15,10 +16,11 @@ export default function GroupsScreen() {
   const ledger = useLedger();
   const { syncNow, online } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
+  const pull = usePullToRefresh(() => syncNow().finally(() => groups.reload()));
   useReloadOnReturn(groups.reload); // back from creating or joining a group
 
   return (
-    <Screen onRefresh={() => void syncNow().finally(() => void groups.reload())} refreshing={groups.loading && groups.data !== null}>
+    <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <Tabs.Screen
         options={{
           headerRight: () => (
