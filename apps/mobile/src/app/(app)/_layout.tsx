@@ -20,7 +20,7 @@ export default function AppLayout() {
     );
   if (status === "signedOut") {
     const next = here(pathname, segments, params);
-    return <Redirect href={{ pathname: "/sign-in", params: next === "/groups" ? {} : { next } }} />;
+    return <Redirect href={{ pathname: "/sign-in", params: next === "/home" ? {} : { next } }} />;
   }
   return <SignedIn />;
 }
@@ -37,6 +37,7 @@ function SignedIn() {
   // A group's screens have their own stack (and header, named after the group): no second header above it.
   return (
     <Stack>
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="groups/[id]" options={{ headerShown: false }} />
     </Stack>
   );

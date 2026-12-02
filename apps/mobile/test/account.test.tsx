@@ -1,10 +1,10 @@
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
-import Account from "../src/app/(app)/account";
+import Account from "../src/app/(app)/(tabs)/account";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
-const routes = { "(app)/account": Account, "(app)/notifications": () => <Text>Notifications page</Text> };
+const routes = { "(app)/(tabs)/account": Account, "(app)/notifications": () => <Text>Notifications page</Text> };
 
 test("shows who is signed in", async () => {
   const { client } = fakeLedger({ "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: "zee@example.com" }) });

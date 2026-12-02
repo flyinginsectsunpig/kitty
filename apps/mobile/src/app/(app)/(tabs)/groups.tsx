@@ -1,6 +1,6 @@
 import type { GroupSummaryDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
-import { Link, Stack } from "expo-router";
+import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { useOffline } from "../../../offline/OfflineProvider";
 import { Avatar } from "../../../components/Avatar";
@@ -23,18 +23,6 @@ export default function GroupsScreen() {
 
   return (
     <Screen onRefresh={() => void syncNow().finally(() => void groups.reload())} refreshing={groups.loading && groups.data !== null}>
-      <Stack.Screen
-        options={{
-          title: "Your groups",
-          headerRight: () => (
-            <Link href="/account" asChild>
-              <Pressable accessibilityRole="link" accessibilityLabel="Account" hitSlop={12}>
-                <Text style={styles.headerLink}>Account</Text>
-              </Pressable>
-            </Link>
-          ),
-        }}
-      />
       {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
       <WaitingToSync items={queue} showGroup />
       <Link href="/groups/new" asChild>
@@ -105,5 +93,4 @@ const useStyles = makeStyles((c) => ({
   owed: { fontSize: font.sm, fontWeight: "600", color: c.owed },
   owes: { fontSize: font.sm, fontWeight: "600", color: c.owes },
   pressed: { opacity: 0.7 },
-  headerLink: { color: c.brand600, fontSize: font.base, fontWeight: "600" },
 }));

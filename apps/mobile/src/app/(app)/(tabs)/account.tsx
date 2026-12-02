@@ -1,12 +1,12 @@
 import { Link, Stack } from "expo-router";
 import { Pressable, Text, View } from "react-native";
-import { Avatar } from "../../components/Avatar";
-import { Button } from "../../components/Button";
-import { Card, LoadState, Screen } from "../../components/Screen";
-import { useLoad } from "../../hooks/useLoad";
-import { useLedger } from "../../ledger";
-import { useOffline } from "../../offline/OfflineProvider";
-import { font, makeStyles, space } from "../../theme";
+import { Avatar } from "../../../components/Avatar";
+import { Button } from "../../../components/Button";
+import { Card, LoadState, Screen } from "../../../components/Screen";
+import { useLoad } from "../../../hooks/useLoad";
+import { useLedger } from "../../../ledger";
+import { useOffline } from "../../../offline/OfflineProvider";
+import { font, makeStyles, space } from "../../../theme";
 
 /** Who is signed in, their settings, and signing out (which works even if their details didn't load). */
 export default function AccountScreen() {
@@ -17,7 +17,7 @@ export default function AccountScreen() {
 
   return (
     <Screen>
-      <Stack.Screen options={{ title: "Account" }} />
+      <Stack.Screen options={{ title: "Me" }} />
       <LoadState state={me}>
         {(m) => (
           <Card>

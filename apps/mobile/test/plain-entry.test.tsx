@@ -3,7 +3,7 @@ import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
-import GroupsIndex from "../src/app/(app)/groups/index";
+import GroupsIndex from "../src/app/(app)/(tabs)/groups";
 import type { AiClient } from "../src/ai";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
@@ -11,7 +11,7 @@ import { renderApp } from "./support/render-app";
 import { noDrafts } from "./support/no-drafts";
 
 const routes = {
-  "(app)/groups/index": GroupsIndex,
+  "(app)/(tabs)/groups": GroupsIndex,
   "(app)/groups/[id]/_layout": GroupLayout,
   "(app)/groups/[id]/index": () => <Text>Group home</Text>,
   "(app)/groups/[id]/expenses/new": NewExpense,

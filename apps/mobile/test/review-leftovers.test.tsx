@@ -8,7 +8,7 @@ import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Roulette from "../src/app/(app)/groups/[id]/roulette";
 import Wrapped from "../src/app/(app)/groups/[id]/wrapped";
 import Overview from "../src/app/(app)/groups/[id]/index";
-import Groups from "../src/app/(app)/groups/index";
+import Groups from "../src/app/(app)/(tabs)/groups";
 import { WaitingToSync } from "../src/components/WaitingToSync";
 import { useCachedLoad } from "../src/hooks/useCachedLoad";
 import { readCache, writeCache } from "../src/offline/cache";
@@ -37,7 +37,7 @@ test("Discard says it only leaves this phone, since the first try may have reach
   const body = { id: "e1", description: "Petrol", category: "food", currency: "ZAR", amountMinor: 100, occurredOn: "2026-11-30",
     payers: [{ memberId: ME, amountMinor: 100 }], split: { method: "equal", participants: [{ memberId: ME, value: null }] }, version: null } as ExpenseWriteDto;
   await enqueue("test-user", { id: "e1", groupId: G, groupName: "Flat 4B", idempotencyKey: "k1", body });
-  await renderApp({ "(app)/groups/index": () => <WaitingToSync items={[]} /> , "(app)/q": function Q() {
+  await renderApp({ "(app)/(tabs)/groups": () => <WaitingToSync items={[]} /> , "(app)/q": function Q() {
     const { queue } = useOffline();
     return <WaitingToSync items={queue} />;
   } }, fakeLedger(groupRoutes()).client, "/q");
@@ -50,7 +50,7 @@ test("Discard says it only leaves this phone, since the first try may have reach
 test("offline, the groups list's New group and sentence box need a connection", async () => {
   network().getNetworkStateAsync.mockResolvedValue({ isConnected: false, isInternetReachable: false });
   const { client } = fakeLedger(groupRoutes({ "GET /groups": () => json(200, [{ id: G, name: "Flat 4B", baseCurrency: "ZAR", memberCount: 2, myNet: [] }]) }));
-  await renderApp({ "(app)/groups/index": Groups }, client, "/groups");
+  await renderApp({ "(app)/(tabs)/groups": Groups }, client, "/groups");
   await waitFor(() => expect(screen.getByRole("button", { name: "New group" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true })));
   expect(screen.getAllByText("Needs a connection").length).toBeGreaterThan(0);
 });
@@ -66,7 +66,7 @@ test.each([
     [`GET /groups/${G}/recurring`]: () => json(200, []),
     [`GET /groups/${G}/expenses`]: () => json(200, { items: [], nextCursor: null }),
   }));
-  await renderApp({ "(app)/groups/index": Groups, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview }, client, url);
+  await renderApp({ "(app)/(tabs)/groups": Groups, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview }, client, url);
   await fireEvent.changeText(await screen.findByLabelText("Add an expense or a reminder in a sentence"), "petrol R600 with Sam");
   await goOnline(false);
   expect(screen.getByLabelText("Add an expense or a reminder in a sentence").props.value).toBe("petrol R600 with Sam");
