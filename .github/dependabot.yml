@@ -82,6 +82,7 @@ updates:
       - dependency-name: "react-native-*"
       - dependency-name: "@react-native/*"
       - dependency-name: "@react-native-community/*"
+      - dependency-name: "@react-native-async-storage/*" # its own scope, so react-native-* misses it (#93)
       - dependency-name: expo
       - dependency-name: "expo-*"
       - dependency-name: jest-expo

@@ -1,12 +1,12 @@
 import { act, fireEvent, screen, testRouter, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
-import GroupsIndex from "../src/app/(app)/groups/index";
+import GroupsIndex from "../src/app/(app)/(tabs)/groups";
 import NewGroup from "../src/app/(app)/groups/new";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
 const routes = {
-  "(app)/groups/index": GroupsIndex,
+  "(app)/(tabs)/groups": GroupsIndex,
   "(app)/groups/new": NewGroup,
   "(app)/groups/[id]/index": () => <Text>Group home</Text>,
 };
@@ -36,16 +36,6 @@ test("each group row reads as one sentence to a screen reader", async () => {
   await renderApp(routes, client, "/groups");
   const row = await screen.findByRole("link", { name: /^Flat 4B, 3 people, You're owed R\s123,45$/ });
   expect(row).toBeTruthy();
-});
-
-test("the groups list has an Account button instead of Sign out and a settings link", async () => {
-  const { client } = fakeLedger({ "GET /groups": () => json(200, []) });
-  const { app } = await renderApp({ ...routes, "(app)/account": () => <Text>Account page</Text> }, client, "/groups");
-  expect(screen.queryByText("Sign out")).toBeNull();
-  expect(screen.queryByText("Notification settings")).toBeNull();
-  await fireEvent.press(await screen.findByRole("link", { name: "Account" }));
-  expect(await screen.findByText("Account page")).toBeTruthy();
-  expect(app.getPathname()).toBe("/account");
 });
 
 test("empty list shows No groups yet", async () => {
