@@ -13,7 +13,7 @@ test("the hub lives under the ledger API", () => {
   expect(config.hubUrl).toBe(`${config.apiUrl}/hubs/table`);
 });
 
-test("opening the app goes to the groups list", async () => {
-  const app = await renderRouter({ index: Index, "groups/index": () => null }, { initialUrl: "/" });
-  expect(app.getPathname()).toBe("/groups");
+test("opening the app goes to Home", async () => {
+  const app = await renderRouter({ index: Index, "(app)/(tabs)/home": () => null }, { initialUrl: "/" });
+  expect(app.getPathname()).toBe("/home");
 });

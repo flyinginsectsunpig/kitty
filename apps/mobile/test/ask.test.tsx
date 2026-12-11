@@ -2,7 +2,7 @@ import type { AskResult, PlainDraft } from "@kitty/core";
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
-import GroupsIndex from "../src/app/(app)/groups/index";
+import GroupsIndex from "../src/app/(app)/(tabs)/home";
 import type { AiClient, AiResult } from "../src/ai";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
@@ -10,7 +10,7 @@ import { renderApp } from "./support/render-app";
 import { noDrafts } from "./support/no-drafts";
 
 const routes = {
-  "(app)/groups/index": GroupsIndex,
+  "(app)/(tabs)/home": GroupsIndex,
   "(app)/groups/[id]/_layout": GroupLayout,
   "(app)/groups/[id]/index": () => <Text>Group home</Text>,
 };
@@ -71,7 +71,7 @@ async function type(sentence: string) {
 
 async function open(ai: AiClient) {
   const { client } = fakeLedger(groupRoutes(groupsList));
-  return renderApp(routes, client, "/groups", ai);
+  return renderApp(routes, client, "/home", ai);
 }
 
 test("a question gets an answer", async () => {

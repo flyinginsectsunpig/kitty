@@ -209,6 +209,241 @@
         }
       }
     },
+    "/me/personal": {
+      "get": {
+        "tags": [
+          "Personal"
+        ],
+        "operationId": "GetPersonal",
+        "parameters": [
+          {
+            "name": "today",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/bills": {
+      "post": {
+        "tags": [
+          "Personal"
+        ],
+        "operationId": "CreateBill",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateBillDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillLineDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/bills/{billId}": {
+      "put": {
+        "tags": [
+          "Personal"
+        ],
+        "operationId": "UpdateBill",
+        "parameters": [
+          {
+            "name": "billId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateBillDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillLineDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Personal"
+        ],
+        "operationId": "DeleteBill",
+        "parameters": [
+          {
+            "name": "billId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/me/bills/{billId}/payments/{dueOn}": {
+      "put": {
+        "tags": [
+          "Personal"
+        ],
+        "operationId": "PayBill",
+        "parameters": [
+          {
+            "name": "billId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dueOn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayBillDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Personal"
+        ],
+        "operationId": "UnpayBill",
+        "parameters": [
+          {
+            "name": "billId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "dueOn",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/me/pay": {
+      "put": {
+        "tags": [
+          "Personal"
+        ],
+        "operationId": "SetPay",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PayDto"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PayDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Personal"
+        ],
+        "operationId": "ClearPay",
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
     "/groups": {
       "post": {
         "tags": [
@@ -2545,6 +2780,84 @@
           }
         }
       },
+      "BillLineDto": {
+        "required": [
+          "id",
+          "name",
+          "expectedMinor",
+          "currency",
+          "varies",
+          "repeat",
+          "dayOfMonth",
+          "onDate",
+          "dueOn",
+          "paid",
+          "actualMinor",
+          "paidDueOn",
+          "removed"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "expectedMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "varies": {
+            "type": "boolean"
+          },
+          "repeat": {
+            "type": "string"
+          },
+          "dayOfMonth": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "onDate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "dueOn": {
+            "type": "string",
+            "format": "date"
+          },
+          "paid": {
+            "type": "boolean"
+          },
+          "actualMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "paidDueOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "removed": {
+            "type": "boolean"
+          }
+        }
+      },
       "CategoryTotalDto": {
         "required": [
           "category",
@@ -2681,6 +2994,60 @@
           },
           "amount": {
             "$ref": "#/components/schemas/MoneyDto"
+          }
+        }
+      },
+      "CreateBillDto": {
+        "required": [
+          "id",
+          "name",
+          "expectedMinor",
+          "currency",
+          "varies",
+          "repeat",
+          "dayOfMonth",
+          "onDate",
+          "today"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "expectedMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "varies": {
+            "type": "boolean"
+          },
+          "repeat": {
+            "type": "string"
+          },
+          "dayOfMonth": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "onDate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "today": {
+            "type": "string",
+            "format": "date"
           }
         }
       },
@@ -3806,6 +4173,39 @@
           }
         }
       },
+      "PayBillDto": {
+        "required": [
+          "actualMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "actualMinor": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "PayDto": {
+        "required": [
+          "payMinor",
+          "currency",
+          "payday"
+        ],
+        "type": "object",
+        "properties": {
+          "payMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "payday": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "PayerDto": {
         "required": [
           "memberId",
@@ -3840,6 +4240,59 @@
           },
           "paid": {
             "$ref": "#/components/schemas/MoneyDto"
+          }
+        }
+      },
+      "PeriodDto": {
+        "required": [
+          "start",
+          "end"
+        ],
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": "string",
+            "format": "date"
+          },
+          "end": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
+      "PersonalDto": {
+        "required": [
+          "pay",
+          "period",
+          "bills",
+          "later"
+        ],
+        "type": "object",
+        "properties": {
+          "pay": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PayDto"
+              }
+            ]
+          },
+          "period": {
+            "$ref": "#/components/schemas/PeriodDto"
+          },
+          "bills": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillLineDto"
+            }
+          },
+          "later": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BillLineDto"
+            }
           }
         }
       },
@@ -4777,6 +5230,55 @@
           }
         }
       },
+      "UpdateBillDto": {
+        "required": [
+          "name",
+          "expectedMinor",
+          "currency",
+          "varies",
+          "repeat",
+          "dayOfMonth",
+          "onDate",
+          "today"
+        ],
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "expectedMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "varies": {
+            "type": "boolean"
+          },
+          "repeat": {
+            "type": "string"
+          },
+          "dayOfMonth": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "onDate": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "today": {
+            "type": "string",
+            "format": "date"
+          }
+        }
+      },
       "UpdateGroupDto": {
         "required": [
           "name"
@@ -5055,6 +5557,9 @@
     },
     {
       "name": "Notifications"
+    },
+    {
+      "name": "Personal"
     },
     {
       "name": "Groups"
