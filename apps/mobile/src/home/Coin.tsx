@@ -138,7 +138,7 @@ const useStyles = makeStyles((c) => ({
   fill: { flex: 1, alignItems: "center", justifyContent: "center" },
   words: { alignItems: "center", gap: space.xs, paddingHorizontal: space.xl, paddingTop: space.lg },
   label: { fontSize: font.sm, color: c.muted },
-  amount: { fontSize: font.title, fontWeight: "700", color: c.text, fontVariant: ["tabular-nums"] },
+  amount: { fontSize: font.title, fontWeight: "700", color: c.text }, // one number on its own: no tabular figures, which leave a gap before the comma
   line: { fontSize: 12, color: c.muted, textAlign: "center" },
   lineOwes: { color: c.owes, fontWeight: "600" },
 }));
