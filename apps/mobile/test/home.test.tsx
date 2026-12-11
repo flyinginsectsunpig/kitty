@@ -17,8 +17,8 @@ const routes = {
 const ME = { id: "m1", displayName: "Sam Smith", email: "sam@example.com" };
 const summary = (id: string, name: string, netMinor: number) => ({ id, name, baseCurrency: "ZAR", memberCount: 3, myNet: netMinor ? [{ currency: "ZAR", netMinor }] : [] });
 
-function ledger(groups: unknown[], down = false) {
-  const routes: Record<string, Handler> = { "GET /groups": () => json(200, groups), "GET /me": () => json(200, ME) };
+function ledger(groups: unknown[], down = false, personal?: Handler) {
+  const routes: Record<string, Handler> = { "GET /groups": () => json(200, groups), "GET /me": () => json(200, ME), ...(personal ? { "GET /me/personal": personal } : {}) };
   return fakeLedger(Object.fromEntries(Object.entries(routes).map(([k, h]) => [k, (req: Request) => (down ? Promise.reject(new TypeError("Network request failed")) : h(req))]))).client;
 }
 const reduceMotion = (on: boolean) => jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(on);
@@ -103,3 +103,33 @@ test("Set a limit opens the limit setting", async () => {
   await fireEvent.press(await screen.findByRole("link", { name: "Set a limit" }));
   expect(await screen.findByText("Limit page")).toBeTruthy();
 });
+
+describe("with bills and pay", () => {
+  const rent = { id: "r1", name: "Rent", expectedMinor: 600000, currency: "ZAR", varies: false, repeat: "monthly", dayOfMonth: 1, onDate: null, dueOn: "2026-12-01", paid: false, actualMinor: null };
+  const personal = (pay: unknown = null) => () => json(200, { pay, period: { start: "2026-12-01", end: "2026-12-31" }, bills: [rent], later: [] });
+
+  test("You owe adds this period's unpaid bills to what you owe friends", async () => {
+    await renderApp(routes, ledger([summary("a", "Flat", -36700)], false, personal()), "/home");
+    expect(await screen.findByText(fmt(636700, "ZAR"))).toBeTruthy();
+    expect(screen.getByText(`${fmt(36700, "ZAR")} friends · ${fmt(600000, "ZAR")} bills`)).toBeTruthy();
+  });
+
+  test("with pay set, the coin shows what's left of it", async () => {
+    await renderApp(routes, ledger([summary("a", "Flat", -36700)], false, personal({ payMinor: 1800000, currency: "ZAR", payday: 1 })), "/home");
+    expect(await screen.findByText("Left of your pay")).toBeTruthy();
+    expect(screen.getByText(fmt(1163300, "ZAR"))).toBeTruthy();
+  });
+
+  test("if bills can't load, the coin still shows what you owe friends", async () => {
+    await renderApp(routes, ledger([summary("a", "Flat", -36700)], false, () => json(500, { code: "boom" })), "/home");
+    expect(await screen.findByText("You owe")).toBeTruthy();
+    expect(screen.getByText(fmt(36700, "ZAR"))).toBeTruthy();
+  });
+
+  test("with bills but no groups yet, the welcome's coin still counts the bills", async () => {
+    await renderApp(routes, ledger([], false, personal()), "/home");
+    expect(await screen.findByText("Start your first group")).toBeTruthy();
+    expect(await screen.findByText(`${fmt(600000, "ZAR")} in bills`)).toBeTruthy();
+  });
+});
+

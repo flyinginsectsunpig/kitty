@@ -6,6 +6,7 @@ import { GroupRow } from "../components/GroupRow";
 import { PlainEntry } from "../components/PlainEntry";
 import { font, makeStyles, space } from "../theme";
 import { Coin } from "./Coin";
+import type { PersonalTotals } from "../personal/totals";
 import { coinTotals } from "./totals";
 
 /** The AI box, introduced: without a title and an example, a new user sees an unexplained text field. */
@@ -43,13 +44,13 @@ export function TopGroups({ groups }: { groups: readonly GroupSummaryDto[] }) {
   );
 }
 
-/** First sign-in, or no groups: the sleeping cat on an all-square coin, and the two ways in. */
-export function Welcome({ online }: { online: boolean }) {
+/** No groups yet: the two ways in, under the coin (all square with the sleeping cat, unless there are bills or pay). */
+export function Welcome({ online, personal = null, countBills = true }: { online: boolean; personal?: PersonalTotals | null; countBills?: boolean }) {
   const styles = useStyles();
   return (
     <View style={styles.welcome}>
       <View style={styles.center}>
-        <Coin totals={coinTotals([])} limit={null} />
+        <Coin totals={coinTotals([])} limit={null} personal={personal} countBills={countBills} />
       </View>
       <Text style={styles.title}>Start your first group</Text>
       <Text style={styles.lead}>For your flat, a trip or a dinner. Kitty keeps track of who owes what.</Text>
