@@ -41,6 +41,7 @@ test("with no bills, an invitation to add the first one", async () => {
   await renderApp(routes, ledger(personal([])).client, "/personal");
   expect(await screen.findByText("Add your first bill")).toBeTruthy();
   expect(screen.getByText("Rent, electricity, subscriptions: what you pay each month, so Kitty can show what's left of your pay.")).toBeTruthy();
+  expect(screen.getByTestId("empty-cat")).toHaveStyle({ alignItems: "center" }); // centred over the heading, not at the left edge
 });
 
 test("bills show with this period's totals", async () => {

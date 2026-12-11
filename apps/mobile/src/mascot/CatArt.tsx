@@ -19,17 +19,47 @@ export function ArtPaths({ layer }: { layer: ArtLayer }) {
   );
 }
 
-/** The height a layer takes at `width`, keeping its proportions. */
-export function artHeight(layer: ArtLayer, width: number): number {
-  const [, , w, h] = layer.viewBox.split(" ").map(Number);
+/** The height a viewBox takes at `width`, keeping its proportions. */
+export function boxHeight(viewBox: string, width: number): number {
+  const [, , w, h] = viewBox.split(" ").map(Number);
   return (width * h!) / w!;
 }
 
-/** One pose layer of the cat, on its own. Decorative: whatever it sits on carries the label. */
-export function CatArt({ layer, width }: { layer: CatLayer; width: number }) {
+/** The height a layer takes at `width`, keeping its proportions. */
+export function artHeight(layer: ArtLayer, width: number): number {
+  return boxHeight(layer.viewBox, width);
+}
+
+/**
+ * A viewBox around just what a layer draws, padded by half its widest stroke. A layer's own viewBox is the whole
+ * coin scene (the asleep cat's is mostly the coin below it), which is too tall for the cat on its own. The paths are
+ * absolute M/C/Z only, so their numbers are x,y pairs, and a curve stays inside its control points.
+ */
+export function drawnViewBox(layer: ArtLayer): string {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const p of layer.paths) {
+    const n = p.d.match(/-?\d*\.?\d+/g)!.map(Number);
+    for (let i = 0; i + 1 < n.length; i += 2) {
+      xs.push(n[i]!);
+      ys.push(n[i + 1]!);
+    }
+  }
+  const pad = Math.max(0, ...layer.paths.map((p) => p.width ?? 0)) / 2;
+  const x = Math.min(...xs) - pad;
+  const y = Math.min(...ys) - pad;
+  return `${x} ${y} ${Math.max(...xs) + pad - x} ${Math.max(...ys) + pad - y}`;
+}
+
+/**
+ * One pose layer of the cat, on its own. Decorative: whatever it sits on carries the label. `crop` frames just the cat,
+ * leaving out the empty space where the coin would be.
+ */
+export function CatArt({ layer, width, crop = false }: { layer: CatLayer; width: number; crop?: boolean }) {
   const l = art[layer];
+  const viewBox = crop ? drawnViewBox(l) : l.viewBox;
   return (
-    <Svg width={width} height={artHeight(l, width)} viewBox={l.viewBox} accessible={false}>
+    <Svg width={width} height={boxHeight(viewBox, width)} viewBox={viewBox} accessible={false}>
       <ArtPaths layer={l} />
     </Svg>
   );

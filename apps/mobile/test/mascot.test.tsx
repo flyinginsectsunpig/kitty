@@ -1,6 +1,6 @@
 import { render } from "@testing-library/react-native";
 import { art } from "../src/mascot/art.generated";
-import { CatArt } from "../src/mascot/CatArt";
+import { artHeight, boxHeight, CatArt, drawnViewBox } from "../src/mascot/CatArt";
 
 const layers = ["peekHead", "peekPaws", "asleep"] as const;
 
@@ -29,4 +29,29 @@ test("the art uses the cat's colours and no coin parts", () => {
 
 test("CatArt draws a layer", async () => {
   await render(<CatArt layer="asleep" width={200} />);
+});
+
+test("a layer's drawn box holds every point of its paths, padded by the stroke, and drops the coin's empty frame", () => {
+  const box = drawnViewBox(art.asleep).split(" ").map(Number);
+  const [x, y, w, h] = box as [number, number, number, number];
+  const pad = Math.max(...art.asleep.paths.map((p) => p.width ?? 0)) / 2;
+  for (const p of art.asleep.paths) {
+    const n = p.d.match(/-?\d*\.?\d+/g)!.map(Number);
+    for (let i = 0; i < n.length; i += 2) {
+      expect(n[i]!).toBeGreaterThanOrEqual(x + pad - 1e-9);
+      expect(n[i]!).toBeLessThanOrEqual(x + w - pad + 1e-9);
+      expect(n[i + 1]!).toBeGreaterThanOrEqual(y + pad - 1e-9);
+      expect(n[i + 1]!).toBeLessThanOrEqual(y + h - pad + 1e-9);
+    }
+  }
+  const frameHeight = Number(art.asleep.viewBox.split(" ")[3]);
+  expect(h).toBeLessThan(frameHeight / 3); // the sleeping cat alone, not the coin it sleeps on in Home
+});
+
+test("CatArt with crop draws just the cat: its height follows the drawn box, not the frame", async () => {
+  const [, , w, h] = drawnViewBox(art.asleep).split(" ").map(Number) as [number, number, number, number];
+  expect(boxHeight(drawnViewBox(art.asleep), 140)).toBeCloseTo((140 * h) / w);
+  expect(boxHeight(drawnViewBox(art.asleep), 140)).toBeLessThan(140); // a curled-up cat: wider than tall
+  expect(artHeight(art.asleep, 140)).toBeGreaterThan(140); // the whole coin scene is taller than wide
+  await render(<CatArt layer="asleep" width={140} crop />);
 });
