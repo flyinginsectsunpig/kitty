@@ -3,7 +3,7 @@ import { Text } from "react-native";
 import { formatMoney as fmt } from "@kitty/money";
 import Account from "../src/app/(app)/(tabs)/account";
 import Limit from "../src/app/(app)/limit";
-import { loadLimit, saveLimit } from "../src/home/limit";
+import { loadCountBills, loadLimit, saveLimit } from "../src/home/limit";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
@@ -110,6 +110,14 @@ describe("owing limit", () => {
     const { client } = slowLedger();
     await renderApp(limitRoutes, client, "/account");
     await waitFor(async () => expect((await row()).props.accessibilityLabel).toBe(`Owing limit, ${fmt(50000, "EUR")}`));
+  });
+
+  test("the limit screen can stop counting bills toward the limit", async () => {
+    await renderApp(limitRoutes, ledger(), "/limit");
+    const toggle = await screen.findByLabelText("Count bills toward my limit");
+    expect(toggle.props.value).toBe(true);
+    await fireEvent(toggle, "valueChange", false);
+    await waitFor(async () => expect(await loadCountBills("test-user")).toBe(false));
   });
 });
 
