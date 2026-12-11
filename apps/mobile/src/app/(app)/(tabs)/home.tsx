@@ -16,6 +16,8 @@ import { usePullToRefresh } from "../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { useOffline } from "../../../offline/OfflineProvider";
+import { localToday } from "../../../lib/day-month";
+import { personalTotals } from "../../../personal/totals";
 import { font, makeStyles, space } from "../../../theme";
 
 /**
@@ -29,26 +31,33 @@ export default function HomeScreen() {
   const { queue, syncNow, online } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
-  const { limit } = useOwingLimit();
-  const pull = usePullToRefresh(() => syncNow().finally(() => groups.reload()));
+  const { limit, countBills } = useOwingLimit();
+  // Bills and pay (piece 2). If they can't load, the coin still shows what you owe friends, as before.
+  const personal = useCachedLoad("personal", () => ledger.GET("/me/personal", { params: { query: { today: localToday() } } }), [ledger]);
+  const pull = usePullToRefresh(() => syncNow().finally(() => Promise.all([groups.reload(), personal.reload()])));
   useReloadOnReturn(groups.reload); // back from a group, a new group or the limit setting
+  useReloadOnReturn(personal.reload); // back from the Personal tab
+  // Either copy may be the offline one: say so, from the older of the two, so a stale "Left of your pay" never looks current.
+  const stale = [groups.offlineSince, personal.offlineSince].filter((t): t is number => t !== null);
+  const offlineSince = stale.length ? Math.min(...stale) : null;
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <View style={{ paddingTop: insets.top }}>
         <Text style={styles.greeting}>{me.data ? greeting(new Date(), me.data.displayName) : " "}</Text>
       </View>
-      {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
+      {offlineSince !== null && <OfflineNote since={offlineSince} />}
       <WaitingToSync items={queue} showGroup />
       <LoadState state={groups}>
         {(list) => {
-          if (list.length === 0) return <Welcome online={online} />;
           const totals = coinTotals(list);
-          const { front } = coinFaces(totals, limit);
+          const mine = personal.data ? personalTotals(personal.data, totals.main) : null;
+          if (list.length === 0) return <Welcome online={online} personal={mine} countBills={countBills} />;
+          const { front } = coinFaces(totals, limit, mine, countBills);
           return (
             <>
               <View style={styles.coin}>
-                <Coin totals={totals} limit={limit} />
+                <Coin totals={totals} limit={limit} personal={mine} countBills={countBills} />
                 {front.setLimit && (
                   <Link href="/limit" asChild>
                     <Pressable accessibilityRole="link" accessibilityLabel="Set a limit" hitSlop={12}>

@@ -5,6 +5,7 @@ import { art } from "../mascot/art.generated";
 import { ArtPaths } from "../mascot/CatArt";
 import { font, makeStyles, space, useColors } from "../theme";
 import { coinFaces, type Face } from "./faces";
+import type { PersonalTotals } from "../personal/totals";
 import type { Amount, CoinTotals } from "./totals";
 
 const RIM = 6; // the coin's edge and ring, in px
@@ -15,10 +16,22 @@ const RIM = 6; // the coin's edge and ring, in px
  * either way the cat sleeps on an "All square" coin that doesn't flip. With "remove animations" on, the cat stays still
  * and the sides cross-fade. The number is always on show: nothing has to be tapped to see it.
  */
-export function Coin({ totals, limit, width = 240 }: { totals: CoinTotals; limit: Amount | null; width?: number }) {
+export function Coin({
+  totals,
+  limit,
+  personal = null,
+  countBills = true,
+  width = 240,
+}: {
+  totals: CoinTotals;
+  limit: Amount | null;
+  personal?: PersonalTotals | null;
+  countBills?: boolean;
+  width?: number;
+}) {
   const c = useColors();
   const styles = useStyles();
-  const { front, back } = coinFaces(totals, limit);
+  const { front, back } = coinFaces(totals, limit, personal, countBills);
   const [flipped, setFlipped] = useState(false);
   const face = flipped && back ? back : front;
   const other = flipped && back ? front : back;
@@ -84,7 +97,7 @@ export function Coin({ totals, limit, width = 240 }: { totals: CoinTotals; limit
         style={[styles.layer, { left: coin.left, top: coin.top, width: coin.size, height: coin.size }]}
       >
         <Animated.View style={[styles.fill, { opacity: fade, transform: [{ scaleX: turn }] }]}>
-          <CoinFace face={face} size={coin.size} card={c.card} rim={c.border} ring={face.ring?.tone === "owed" ? c.owed : c.owes} />
+          <CoinFace face={face} size={coin.size} card={c.card} rim={c.border} ring={face.ring?.tone === "owes" ? c.owes : c.owed} />
           <View style={styles.words}>
             <Text style={styles.label}>{face.label}</Text>
             <Text style={styles.amount} adjustsFontSizeToFit numberOfLines={1}>

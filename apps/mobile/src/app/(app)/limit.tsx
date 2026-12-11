@@ -1,7 +1,7 @@
 import { parseMoney, toDecimalString, exponent } from "@kitty/money";
 import { Stack, useRouter } from "expo-router";
 import { useEffect, useState } from "react";
-import { Text } from "react-native";
+import { Switch, Text, View } from "react-native";
 import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
 import { Screen } from "../../components/Screen";
@@ -20,7 +20,7 @@ export default function LimitScreen() {
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   const ready = groups.data !== null; // until then the main currency isn't known: never guess it
   const main = coinTotals(groups.data ?? []).main;
-  const { limit, loaded, save, clear } = useOwingLimit();
+  const { limit, loaded, save, clear, countBills, setCountBills } = useOwingLimit();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -50,6 +50,10 @@ export default function LimitScreen() {
         }}
         keyboardType="decimal-pad"
       />
+      <View style={styles.row}>
+        <Text style={styles.label}>Count bills toward my limit</Text>
+        <Switch accessibilityLabel="Count bills toward my limit" value={countBills} onValueChange={(on) => void setCountBills(on)} />
+      </View>
       <ErrorBanner message={error} />
       <Button title="Save" disabled={!ready} onPress={() => void onSave()} />
       <Button
@@ -65,4 +69,6 @@ export default function LimitScreen() {
 
 const useStyles = makeStyles((c) => ({
   body: { fontSize: font.base, color: c.muted },
+  row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  label: { fontSize: font.base, color: c.text, flex: 1 },
 }));

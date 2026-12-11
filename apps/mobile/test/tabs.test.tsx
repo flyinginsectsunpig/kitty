@@ -5,6 +5,7 @@ import TabsLayout from "../src/app/(app)/(tabs)/_layout";
 import Account from "../src/app/(app)/(tabs)/account";
 import Groups from "../src/app/(app)/(tabs)/groups";
 import Home from "../src/app/(app)/(tabs)/home";
+import Personal from "../src/app/(app)/(tabs)/personal";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
@@ -15,6 +16,7 @@ const routes = {
   "(app)/(tabs)/_layout": TabsLayout,
   "(app)/(tabs)/home": Home,
   "(app)/(tabs)/groups": Groups,
+  "(app)/(tabs)/personal": Personal,
   "(app)/(tabs)/account": Account,
   "(app)/groups/[id]/index": () => <Text>Group home</Text>,
 };
@@ -24,10 +26,11 @@ const ledger = () =>
     "GET /me": () => json(200, { id: "m1", displayName: "Sam Smith", email: "sam@example.com" }),
   }).client;
 
-test("home has Home, Groups and Me tabs", async () => {
+test("home has Home, Groups, Personal and Me tabs", async () => {
   await renderApp(routes, ledger(), "/home");
   expect(await screen.findByRole("button", { name: /^Home, tab/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Groups, tab/ })).toBeTruthy();
+  expect(screen.getByRole("button", { name: /^Personal, tab/ })).toBeTruthy();
   expect(screen.getByRole("button", { name: /^Me, tab/ })).toBeTruthy();
 });
 

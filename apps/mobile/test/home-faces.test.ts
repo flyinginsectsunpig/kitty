@@ -54,3 +54,44 @@ test("all square has no back", () => {
 test("the owed side doesn't say across 0 groups", () => {
   expect(coinFaces(totals({ owe: 100 }), null).back?.line).toBeNull();
 });
+
+describe("with bills and pay", () => {
+  const { dayMonth } = require("../src/lib/day-month");
+  const P = (p: Partial<import("../src/personal/totals").PersonalTotals>) => ({ unpaid: 0, committed: 0, pay: null, periodEnd: "2026-12-24", otherCurrency: 0, ...p });
+
+  test("You owe adds unpaid bills and says which part is which", () => {
+    const { front } = coinFaces(totals({ owe: 36700 }), null, P({ unpaid: 600000, committed: 600000 }));
+    expect(front).toMatchObject({ label: "You owe", amount: fmt(636700, "ZAR"), line: `${fmt(36700, "ZAR")} friends · ${fmt(600000, "ZAR")} bills` });
+  });
+
+  test("bills alone say so", () => {
+    const { front } = coinFaces(totals({}), null, P({ unpaid: 600000, committed: 600000 }));
+    expect(front).toMatchObject({ label: "You owe", amount: fmt(600000, "ZAR"), line: `${fmt(600000, "ZAR")} in bills` });
+  });
+
+  test("the limit counts bills unless told not to", () => {
+    const withBills = coinFaces(totals({ owe: 36700 }), R1000, P({ unpaid: 600000, committed: 600000 })).front;
+    expect(withBills).toMatchObject({ lineTone: "owes", ring: { tone: "owes", fraction: 1 } });
+    expect(withBills.line).toContain(`${fmt(536700, "ZAR")} over your limit`);
+    const friendsOnly = coinFaces(totals({ owe: 36700 }), R1000, P({ unpaid: 600000, committed: 600000 }), false).front;
+    expect(friendsOnly.line).toContain(`of your ${fmt(100000, "ZAR")} limit`);
+    expect(friendsOnly.ring?.fraction).toBeCloseTo(0.367);
+  });
+
+  test("with pay set, the front is what's left of it", () => {
+    const { front } = coinFaces(totals({ owe: 36700, owed: 52000 }), null, P({ unpaid: 680000, committed: 699900, pay: 1800000 }));
+    expect(front).toMatchObject({ label: "Left of your pay", amount: fmt(1063400, "ZAR"), line: `of ${fmt(1800000, "ZAR")} · until ${dayMonth("2026-12-24")}`, lineTone: "muted" });
+    expect(front.ring?.tone).toBe("left");
+    expect(front.ring?.fraction).toBeCloseTo(1063400 / 1800000);
+  });
+
+  test("past your pay it says by how much", () => {
+    const { front } = coinFaces(totals({ owe: 100000 }), null, P({ unpaid: 0, committed: 1820000, pay: 1800000 }));
+    expect(front).toMatchObject({ label: "Left of your pay", amount: fmt(0, "ZAR"), line: `${fmt(120000, "ZAR")} over your pay`, lineTone: "owes", ring: { tone: "owes", fraction: 1 } });
+  });
+
+  test("its back breaks down what you owe and what you're owed", () => {
+    const { back } = coinFaces(totals({ owe: 36700, owed: 52000 }), null, P({ unpaid: 680000, committed: 699900, pay: 1800000 }));
+    expect(back).toMatchObject({ label: "You owe", amount: fmt(716700, "ZAR"), line: `${fmt(36700, "ZAR")} friends · ${fmt(680000, "ZAR")} bills · you're owed ${fmt(52000, "ZAR")}` });
+  });
+});
