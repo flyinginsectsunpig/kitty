@@ -17,7 +17,7 @@
     "@microsoft/signalr": "11.0.0",
     "@opentelemetry/api": "1.9.1",
     "@vercel/otel": "2.3.0",
-    "next": "16.4.6",
+    "next": "16.5.0",
     "next-auth": "5.0.0-beta.32",
     "qrcode": "1.5.4",
     "react": "19.3.1",
