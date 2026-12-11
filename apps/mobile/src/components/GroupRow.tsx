@@ -1,0 +1,58 @@
+import type { GroupSummaryDto } from "@kitty/api-client";
+import { formatMoney } from "@kitty/money";
+import { Link } from "expo-router";
+import { Pressable, Text, View } from "react-native";
+import { font, makeStyles, space } from "../theme";
+import { Avatar } from "./Avatar";
+import { Card } from "./Screen";
+
+/** One group in a list (the Groups tab, Home's top groups): its name, size and my balance, opening the group. */
+export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
+  const styles = useStyles();
+  const people = `${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`;
+  const balances =
+    g.myNet.length === 0
+      ? ["Settled up"]
+      : g.myNet.map((n) => `${n.netMinor > 0 ? "You're owed" : "You owe"} ${formatMoney(Math.abs(n.netMinor), n.currency)}`);
+  return (
+    <Link href={{ pathname: "/groups/[id]", params: { id: g.id } }} asChild>
+      <Pressable accessibilityRole="link" accessibilityLabel={[g.name, people, ...balances].join(", ")}>
+        {({ pressed }) => (
+          <Card>
+            <View style={[styles.row, pressed && styles.pressed]}>
+              <Avatar name={g.name} />
+              <View style={styles.grow}>
+                <Text style={styles.name} numberOfLines={1}>
+                  {g.name}
+                </Text>
+                <Text style={styles.muted}>{people}</Text>
+              </View>
+              <View style={styles.right}>
+                {g.myNet.length === 0 ? (
+                  <Text style={styles.muted}>Settled up</Text>
+                ) : (
+                  g.myNet.map((n, i) => (
+                    <Text key={n.currency} style={n.netMinor > 0 ? styles.owed : styles.owes}>
+                      {balances[i]}
+                    </Text>
+                  ))
+                )}
+              </View>
+            </View>
+          </Card>
+        )}
+      </Pressable>
+    </Link>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  row: { flexDirection: "row", alignItems: "center", gap: space.md },
+  grow: { flex: 1, gap: space.xs },
+  right: { alignItems: "flex-end", gap: space.xs },
+  name: { fontSize: font.base, fontWeight: "600", color: c.text },
+  muted: { fontSize: font.sm, color: c.muted },
+  owed: { fontSize: font.sm, fontWeight: "600", color: c.owed, fontVariant: ["tabular-nums"] },
+  owes: { fontSize: font.sm, fontWeight: "600", color: c.owes, fontVariant: ["tabular-nums"] },
+  pressed: { opacity: 0.7 },
+}));

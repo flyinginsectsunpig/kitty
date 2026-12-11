@@ -19,7 +19,7 @@ export default function SignIn() {
     setBusy(true);
     setError(null);
     try {
-      if (await signIn()) router.replace(safeNext(next));
+      if (await signIn()) router.replace(safeNext(next, "/home"));
     } catch {
       setError("Couldn't reach Kitty to sign in. Check your connection and try again.");
     } finally {
