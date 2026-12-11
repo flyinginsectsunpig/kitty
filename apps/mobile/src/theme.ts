@@ -1,4 +1,4 @@
-import { StyleSheet, useColorScheme } from "react-native";
+import { StyleSheet, useColorScheme, type TextStyle } from "react-native";
 
 /**
  * The web app's look (apps/web/src/app/globals.css and the Tailwind stone palette), for native components, in the
@@ -96,10 +96,36 @@ export function useColors(): Palette {
  * the component, then `const styles = useStyles()` inside it.
  */
 export function makeStyles<S extends Styles>(build: (c: Palette) => S & Styles): () => Readonly<S> {
-  const sheets = { light: StyleSheet.create(build(light)), dark: StyleSheet.create(build(dark)) };
+  const sheets = { light: StyleSheet.create(withFonts(build(light))), dark: StyleSheet.create(withFonts(build(dark))) };
   return function useStyles() {
     return useColorScheme() === "dark" ? sheets.dark : sheets.light;
   };
+}
+
+/** Plus Jakarta Sans, embedded by expo-font's config plugin; on Android a custom font ignores fontWeight, so each weight is its own family. */
+export const fonts = { regular: "PlusJakartaSans-Regular", semibold: "PlusJakartaSans-SemiBold", bold: "PlusJakartaSans-Bold" } as const;
+
+/** The font family that draws `weight`: 500 and 600 are SemiBold, 700 and up (and "bold") are Bold, the rest Regular. */
+export function fontFamily(weight?: TextStyle["fontWeight"]): string {
+  if (weight === "bold") return fonts.bold;
+  const n = typeof weight === "number" ? weight : Number(weight);
+  if (n >= 700) return fonts.bold;
+  if (n >= 500) return fonts.semibold;
+  return fonts.regular;
+}
+
+/**
+ * Every text style (one with a fontSize or a fontWeight) gets the family for its weight, unless it names its own. The
+ * family carries the weight, so the style's own fontWeight becomes "normal": on Android a custom font plus a weight falls
+ * back to the system font.
+ */
+function withFonts<S extends Styles>(styles: S): S {
+  const out: Record<string, unknown> = {};
+  for (const [name, style] of Object.entries(styles)) {
+    const s = style as TextStyle;
+    out[name] = s && (s.fontSize !== undefined || s.fontWeight !== undefined) && s.fontFamily === undefined ? { ...s, fontFamily: fontFamily(s.fontWeight), fontWeight: "normal" } : s;
+  }
+  return out as S;
 }
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;

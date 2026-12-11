@@ -29,10 +29,10 @@ function Groups() {
   useEffect(() => {
     getAccessToken().catch(() => {});
   }, [getAccessToken]);
-  return <Text>Groups screen</Text>;
+  return <Text>Home screen</Text>;
 }
 
-async function renderApp(client: AuthClient, store: TokenStore, initialUrl = "/groups") {
+async function renderApp(client: AuthClient, store: TokenStore, initialUrl = "/home") {
   const ledger = fakeLedger({}).client; // the app's tree always has one; signed-in screens register for push
   return renderRouter(
     {
@@ -48,7 +48,7 @@ async function renderApp(client: AuthClient, store: TokenStore, initialUrl = "/g
       "auth/callback": AuthCallback,
       "(app)/_layout": AppLayout,
       "(app)/t/[sessionId]": () => <Text>Table link</Text>,
-      "(app)/groups/index": Groups,
+      "(app)/(tabs)/home": Groups,
     },
     { initialUrl },
   );
@@ -69,12 +69,12 @@ test("cancelled sign-in stores nothing and shows no error", async () => {
   expect(screen.queryByRole("alert")).toBeNull();
 });
 
-test("successful sign-in stores tokens and routes to /groups", async () => {
+test("successful sign-in stores tokens and routes to /home", async () => {
   const store = memoryStore();
   const app = await renderApp(fakeClient(), store);
   await fireEvent.press(await screen.findByText("Sign in"));
-  expect(await screen.findByText("Groups screen")).toBeTruthy();
-  expect(app.getPathname()).toBe("/groups");
+  expect(await screen.findByText("Home screen")).toBeTruthy();
+  expect(app.getPathname()).toBe("/home");
   expect(store.data.size).toBe(1);
 });
 
@@ -96,7 +96,7 @@ test("no signal on start-up keeps the user signed in", async () => {
   const store = memoryStore();
   await store.set("kitty.tokens", JSON.stringify({ ...good, expiresAt: now() - 10 }));
   await renderApp(fakeClient({ refresh: jest.fn(async () => Promise.reject(new TypeError("Network request failed"))) }), store);
-  expect(await screen.findByText("Groups screen")).toBeTruthy();
+  expect(await screen.findByText("Home screen")).toBeTruthy();
   expect(screen.queryByText("You've been signed out. Sign in again.")).toBeNull();
   expect(store.data.size).toBe(1);
 });
@@ -105,8 +105,8 @@ test("the sign-in redirect (kitty://auth/callback) opening the app lands somewhe
   const store = memoryStore();
   await store.set("kitty.tokens", JSON.stringify(good));
   const app = await renderApp(fakeClient(), store, "/auth/callback");
-  expect(await screen.findByText("Groups screen")).toBeTruthy();
-  expect(app.getPathname()).toBe("/groups");
+  expect(await screen.findByText("Home screen")).toBeTruthy();
+  expect(app.getPathname()).toBe("/home");
 });
 
 test("after signing out, the redirect back to the app shows sign-in", async () => {

@@ -30,6 +30,9 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<WeeklySummary> WeeklySummaries => Set<WeeklySummary>();
     public DbSet<Reminder> Reminders => Set<Reminder>();
+    public DbSet<PaySettings> PaySettings => Set<PaySettings>();
+    public DbSet<Bill> Bills => Set<Bill>();
+    public DbSet<BillPayment> BillPayments => Set<BillPayment>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -104,6 +107,29 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
             // Every publish bumps it: two changes racing from the same version can't both publish (pulse keeps the higher).
             e.Property(x => x.Version).IsConcurrencyToken();
             e.HasOne<User>().WithOne().HasForeignKey<NotificationSettings>(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<PaySettings>(e =>
+        {
+            e.HasKey(x => x.UserId);
+            e.Property(x => x.Currency).HasMaxLength(3).IsFixedLength();
+            e.HasOne<User>().WithOne().HasForeignKey<PaySettings>(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<Bill>(e =>
+        {
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Name).HasMaxLength(100);
+            e.Property(x => x.Currency).HasMaxLength(3).IsFixedLength();
+            e.Property(x => x.Repeat).HasConversion<string>().HasMaxLength(10);
+            e.HasIndex(x => x.UserId);
+            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
+        });
+
+        b.Entity<BillPayment>(e =>
+        {
+            e.HasKey(x => new { x.BillId, x.DueOn });
+            e.HasOne<Bill>().WithMany().HasForeignKey(x => x.BillId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<WeeklySummary>(e =>

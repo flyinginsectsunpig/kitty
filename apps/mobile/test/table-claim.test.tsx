@@ -18,7 +18,7 @@ const routes = {
   "(app)/groups/[id]/table/new": NewTable,
   "(app)/groups/[id]/table/[sessionId]": TableScreen,
   "(app)/t/[sessionId]": TableLink,
-  "(app)/groups/index": () => <Text>Groups</Text>,
+  "(app)/(tabs)/groups": () => <Text>Groups</Text>,
 };
 
 /** The ledger as one bill: `current` is what a GET returns; tests move it forward. */
