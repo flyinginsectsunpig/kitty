@@ -36,17 +36,24 @@ public static class PersonalEndpoints
         var pay = await db.PaySettings.AsNoTracking().FirstOrDefaultAsync(p => p.UserId == user.Id, ct);
         var period = PayPeriods.For(pay?.Payday ?? 1, day);
 
-        var bills = await db.Bills.AsNoTracking().Where(b => b.UserId == user.Id && b.DeletedAt == null).ToListAsync(ct);
-        var ids = bills.Select(b => b.Id).ToList();
-        var payments = await db.BillPayments.AsNoTracking()
-            .Where(p => ids.Contains(p.BillId) && p.DueOn >= period.Start && p.DueOn <= period.End).ToListAsync(ct);
+        // Ticks this period, for any of the person's bills: a bill deleted or moved after it was paid still counts here.
+        var payments = await (from p in db.BillPayments.AsNoTracking()
+                              join b in db.Bills on p.BillId equals b.Id
+                              where b.UserId == user.Id && p.DueOn >= period.Start && p.DueOn <= period.End
+                              select p).ToListAsync(ct);
+        var paidIds = payments.Select(p => p.BillId).ToList();
+        var bills = await db.Bills.AsNoTracking()
+            .Where(b => b.UserId == user.Id && (b.DeletedAt == null || paidIds.Contains(b.Id))).ToListAsync(ct);
 
         var now = new List<BillLineDto>();
         var later = new List<BillLineDto>();
         foreach (var b in bills)
         {
-            if (b.Repeat == BillRepeat.Once && b.OnDate > period.End) later.Add(Line(b, b.OnDate.Value, null));
-            else if (Due(b, period) is { } due) now.Add(Line(b, due, payments.FirstOrDefault(p => p.BillId == b.Id)));
+            var paid = payments.FirstOrDefault(p => p.BillId == b.Id);
+            if (b.DeletedAt is not null) now.Add(Line(b, paid!.DueOn, paid, removed: true));
+            else if (paid is not null) now.Add(Line(b, Due(b, period) ?? paid.DueOn, paid));
+            else if (b.Repeat == BillRepeat.Once && b.OnDate > period.End) later.Add(Line(b, b.OnDate.Value, null));
+            else if (Due(b, period) is { } due) now.Add(Line(b, due, null));
         }
         return Results.Ok(new PersonalDto(
             pay is null ? null : ToDto(pay),
@@ -60,6 +67,7 @@ public static class PersonalEndpoints
         if (Invalid(body.Name, body.ExpectedMinor, body.Currency, body.Repeat, body.DayOfMonth, body.OnDate, body.Today) is { } error)
             return ApiError.Validation(error);
         var user = await current.GetAsync(ct);
+        if (await BeforePeriodAsync(db, user.Id, body.Repeat, body.OnDate, body.Today, ct)) return ApiError.Validation(PastOneOff);
         if (await db.Bills.AnyAsync(b => b.Id == body.Id, ct)) return ApiError.Validation("A bill with this id already exists.");
 
         var bill = new Bill
@@ -79,6 +87,7 @@ public static class PersonalEndpoints
         var user = await current.GetAsync(ct);
         var bill = await FindAsync(db, user.Id, billId, ct);
         if (bill is null) return ApiError.NotFound();
+        if (await BeforePeriodAsync(db, user.Id, body.Repeat, body.OnDate, body.Today, ct)) return ApiError.Validation(PastOneOff);
 
         bill.Name = body.Name.Trim();
         bill.Currency = body.Currency;
@@ -155,12 +164,22 @@ public static class PersonalEndpoints
         var due = Due(b, period) ?? b.OnDate!.Value;
         var payment = await db.BillPayments.AsNoTracking()
             .FirstOrDefaultAsync(p => p.BillId == b.Id && p.DueOn >= period.Start && p.DueOn <= period.End, ct);
-        return Line(b, due, payment);
+        return Line(b, Due(b, period) ?? payment?.DueOn ?? due, payment);
     }
 
-    private static BillLineDto Line(Bill b, DateOnly due, BillPayment? payment) =>
+    private static BillLineDto Line(Bill b, DateOnly due, BillPayment? payment, bool removed = false) =>
         new(b.Id, b.Name, b.ExpectedMinor, b.Currency.Trim(), b.Varies, b.Repeat == BillRepeat.Monthly ? "monthly" : "once",
-            b.DayOfMonth, b.OnDate, due, payment is not null, payment?.ActualMinor);
+            b.DayOfMonth, b.OnDate, due, payment is not null, payment?.ActualMinor, payment?.DueOn, removed);
+
+    private const string PastOneOff = "onDate is before this pay period: a one-off bill can't be dated in the past.";
+
+    /// <summary>A one-off dated before the current period would never show anywhere (no carry-over), so it's refused.</summary>
+    private static async Task<bool> BeforePeriodAsync(LedgerDbContext db, Guid userId, string? repeat, DateOnly? on, DateOnly today, CancellationToken ct)
+    {
+        if (repeat != "once" || on is null) return false;
+        var payday = await db.PaySettings.Where(p => p.UserId == userId).Select(p => (int?)p.Payday).FirstOrDefaultAsync(ct);
+        return on < PayPeriods.For(payday ?? 1, today).Start;
+    }
 
     private static PayDto ToDto(PaySettings p) => new(p.PayMinor, p.Currency.Trim(), p.Payday);
 

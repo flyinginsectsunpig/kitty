@@ -903,6 +903,9 @@ export interface components {
             paid: boolean;
             /** Format: int64 */
             actualMinor: null | number;
+            /** Format: date */
+            paidDueOn: null | string;
+            removed: boolean;
         };
         CategoryTotalDto: {
             category: string;

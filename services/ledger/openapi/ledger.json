@@ -2792,7 +2792,9 @@
           "onDate",
           "dueOn",
           "paid",
-          "actualMinor"
+          "actualMinor",
+          "paidDueOn",
+          "removed"
         ],
         "type": "object",
         "properties": {
@@ -2843,6 +2845,16 @@
               "integer"
             ],
             "format": "int64"
+          },
+          "paidDueOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "removed": {
+            "type": "boolean"
           }
         }
       },

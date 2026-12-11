@@ -6,7 +6,7 @@ namespace Kitty.Ledger.IntegrationTests;
 public sealed record PayDto(long PayMinor, string Currency, int Payday);
 public sealed record PeriodDto(DateOnly Start, DateOnly End);
 public sealed record BillLineDto(Guid Id, string Name, long ExpectedMinor, string Currency, bool Varies, string Repeat,
-    int? DayOfMonth, DateOnly? OnDate, DateOnly DueOn, bool Paid, long? ActualMinor);
+    int? DayOfMonth, DateOnly? OnDate, DateOnly DueOn, bool Paid, long? ActualMinor, DateOnly? PaidDueOn, bool Removed);
 public sealed record PersonalDto(PayDto? Pay, PeriodDto Period, List<BillLineDto> Bills, List<BillLineDto> Later);
 
 [Collection(ApiCollection.Name)]
@@ -121,6 +121,46 @@ public class PersonalTests(LedgerApiFactory factory)
         var rent = Assert.Single((await ReadAsync(c)).Bills);
         Assert.Equal(new DateOnly(2026, 12, 2), rent.DueOn);
         Assert.True(rent.Paid);
+        Assert.Equal(new DateOnly(2026, 12, 1), rent.PaidDueOn); // the tick keeps its own date, so it can be unticked
+
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync($"/me/bills/{id}/payments/{rent.PaidDueOn:yyyy-MM-dd}", null)).StatusCode);
+        Assert.False(Assert.Single((await ReadAsync(c)).Bills).Paid);
+    }
+
+    [Fact]
+    public async Task A_bill_paid_this_period_keeps_counting_after_it_is_deleted()
+    {
+        var c = User();
+        var id = await AddAsync(c, Monthly(Guid.NewGuid(), "Netflix", 19900, 12));
+        await c.PutJsonAsync($"/me/bills/{id}/payments/2026-12-12", new { actualMinor = 19900L });
+        await c.DeleteAsync($"/me/bills/{id}", null);
+
+        var netflix = Assert.Single((await ReadAsync(c)).Bills);
+        Assert.True(netflix.Paid);
+        Assert.True(netflix.Removed);
+        Assert.Equal(19900, netflix.ActualMinor);
+        Assert.Empty((await ReadAsync(c, "2027-01-11")).Bills); // gone from the next period on
+    }
+
+    [Fact]
+    public async Task A_paid_one_off_moved_out_of_the_period_still_counts_where_it_was_paid()
+    {
+        var c = User();
+        var id = await AddAsync(c, new { id = Guid.NewGuid(), name = "Car service", expectedMinor = 250000L, currency = "ZAR", varies = false, repeat = "once", dayOfMonth = (int?)null, onDate = new DateOnly(2026, 12, 20), today = Today });
+        await c.PutJsonAsync($"/me/bills/{id}/payments/2026-12-20", new { actualMinor = 250000L });
+        await c.PutJsonAsync($"/me/bills/{id}", new { name = "Car service", expectedMinor = 250000L, currency = "ZAR", varies = false, repeat = "once", dayOfMonth = (int?)null, onDate = new DateOnly(2027, 2, 2), today = Today });
+
+        var p = await ReadAsync(c);
+        var service = Assert.Single(p.Bills);
+        Assert.True(service.Paid);
+        Assert.Empty(p.Later);
+    }
+
+    [Fact]
+    public async Task A_one_off_dated_before_this_period_is_refused()
+    {
+        var r = await User().PostJsonAsync("/me/bills", new { id = Guid.NewGuid(), name = "Old", expectedMinor = 1L, currency = "ZAR", varies = false, repeat = "once", dayOfMonth = (int?)null, onDate = new DateOnly(2026, 11, 30), today = Today });
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
     }
 
     [Fact]
