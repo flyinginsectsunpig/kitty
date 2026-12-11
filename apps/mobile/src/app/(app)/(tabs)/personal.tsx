@@ -77,7 +77,9 @@ export default function PersonalScreen() {
           if (p.bills.length === 0 && p.later.length === 0) {
             return (
               <View style={styles.empty}>
-                <CatArt layer="asleep" width={200} />
+                <View testID="empty-cat" style={styles.cat}>
+                  <CatArt layer="asleep" width={140} crop />
+                </View>
                 <Text style={styles.title}>Add your first bill</Text>
                 <Text style={styles.lead}>Rent, electricity, subscriptions: what you pay each month, so Kitty can show what's left of your pay.</Text>
                 <AddBill online={online} />
@@ -149,6 +151,7 @@ function AddBill({ online }: { online: boolean }) {
 
 const useStyles = makeStyles((c) => ({
   empty: { alignItems: "stretch", gap: space.md },
+  cat: { alignItems: "center", marginVertical: space.md },
   title: { fontSize: font.xl, fontWeight: "700", color: c.text, textAlign: "center" },
   lead: { fontSize: font.base, color: c.muted, textAlign: "center", marginBottom: space.sm },
   period: { fontSize: font.sm, color: c.muted },
