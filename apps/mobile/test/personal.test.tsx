@@ -199,3 +199,31 @@ test("two quick taps on a bill send one request", async () => {
   await waitFor(() => expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1));
 });
 
+test("if a new bill's save landed but its reply was lost, saving again updates it rather than getting stuck", async () => {
+  let saved: { id: string } | null = null;
+  const server: Record<string, Handler> = {
+    "GET /groups": () => json(200, groups),
+    "GET /me/personal": () => json(200, personal([])),
+    "POST /me/bills": async (req) => {
+      saved = await req.json();
+      server[`PUT /me/bills/${saved!.id}`] = () => json(200, bill("Flat rent", 600000)); // the bill now exists
+      throw new TypeError("Network request failed"); // it reached the ledger; the reply didn't come back
+    },
+  };
+  const { client, calls } = fakeLedger(server);
+  const putPath = () => `PUT /me/bills/${saved!.id}`;
+  await renderApp(routes, client, "/bills/new");
+  await fireEvent.changeText(await screen.findByLabelText("Name"), "Rent");
+  await fireEvent.changeText(screen.getByLabelText("Amount"), "6000");
+  await fireEvent.changeText(screen.getByLabelText("Day of the month"), "1");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState?.disabled).toBeFalsy());
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(saved).not.toBeNull());
+
+  await fireEvent.changeText(screen.getByLabelText("Name"), "Flat rent");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.some((c) => `${c.method} ${c.path}` === putPath())).toBe(true));
+  expect(calls.find((c) => `${c.method} ${c.path}` === putPath())!.body).toMatchObject({ name: "Flat rent", expectedMinor: 600000 });
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+});
+

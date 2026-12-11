@@ -1,4 +1,5 @@
 import { randomUUID } from "expo-crypto";
+import type { LedgerResult } from "../../../hooks/useAction";
 import { Stack, useRouter } from "expo-router";
 import { useCallback, useRef } from "react";
 import { Screen } from "../../../components/Screen";
@@ -17,10 +18,20 @@ export default function NewBillScreen() {
   const { online } = useOffline();
   const id = useRef(randomUUID()).current;
   const fields = useRef<BillFields | null>(null);
+  const sent = useRef(false); // a create was sent: it may have landed even if its reply was lost
   const create = useAction(
     useCallback(
-      (key: string) =>
-        ledger.POST("/me/bills", { body: { id, ...fields.current!, currency: main, today: localToday() }, headers: { "Idempotency-Key": key } }),
+      async (key: string): Promise<LedgerResult<unknown>> => {
+        const body = { ...fields.current!, currency: main, today: localToday() };
+        if (sent.current) {
+          // Retrying after an earlier attempt: if that one reached the ledger, the bill exists, so update it to what the
+          // form says now. Only a 404 means it never landed. (A new key: an update is a different request.)
+          const put = await ledger.PUT("/me/bills/{billId}", { params: { path: { billId: id } }, body, headers: { "Idempotency-Key": randomUUID() } });
+          if (put.response.status !== 404) return put;
+        }
+        sent.current = true;
+        return ledger.POST("/me/bills", { body: { id, ...body }, headers: { "Idempotency-Key": key } });
+      },
       [ledger, id, main],
     ),
   );
