@@ -190,3 +190,14 @@ def test_dependabot_leaves_uv_in_dockerfiles_to_people():
     updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
     docker = next(u for u in updates if u["package-ecosystem"] == "docker")
     assert any(i["dependency-name"] == "astral-sh/uv" and "update-types" not in i for i in docker.get("ignore", []))
+
+
+def test_dependabot_leaves_expo_pinned_mobile_packages_to_expo_upgrades():
+    # Expo SDK 58 is built against exact versions of its native modules; a bump outside `npx expo install --fix` (as in
+    # #93, async-storage 2 → 3) breaks the app at runtime. Every scope the mobile app takes native modules from is covered.
+    updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]
+    npm = next(u for u in updates if u["package-ecosystem"] == "npm")
+    ignored = {i["dependency-name"] for i in npm.get("ignore", []) if "update-types" not in i}
+    for name in ["expo", "expo-*", "react-native", "react-native-*", "@react-native/*", "@react-native-community/*",
+                 "@react-native-async-storage/*"]:
+        assert name in ignored, name
