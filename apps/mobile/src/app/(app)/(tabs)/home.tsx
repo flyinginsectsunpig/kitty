@@ -37,13 +37,16 @@ export default function HomeScreen() {
   const pull = usePullToRefresh(() => syncNow().finally(() => Promise.all([groups.reload(), personal.reload()])));
   useReloadOnReturn(groups.reload); // back from a group, a new group or the limit setting
   useReloadOnReturn(personal.reload); // back from the Personal tab
+  // Either copy may be the offline one: say so, from the older of the two, so a stale "Left of your pay" never looks current.
+  const stale = [groups.offlineSince, personal.offlineSince].filter((t): t is number => t !== null);
+  const offlineSince = stale.length ? Math.min(...stale) : null;
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <View style={{ paddingTop: insets.top }}>
         <Text style={styles.greeting}>{me.data ? greeting(new Date(), me.data.displayName) : " "}</Text>
       </View>
-      {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
+      {offlineSince !== null && <OfflineNote since={offlineSince} />}
       <WaitingToSync items={queue} showGroup />
       <LoadState state={groups}>
         {(list) => {

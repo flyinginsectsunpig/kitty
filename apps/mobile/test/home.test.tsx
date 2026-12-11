@@ -140,5 +140,12 @@ describe("with bills and pay", () => {
     await waitFor(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
     await waitFor(() => expect(calls.filter((c) => c.path === "/me/personal").length).toBeGreaterThan(before));
   });
+
+  test("bills from the offline copy are flagged even when the groups loaded fine", async () => {
+    await writeCache("test-user", "personal", { pay: null, period: { start: "2026-12-01", end: "2026-12-31" }, bills: [rent], later: [] });
+    await renderApp(routes, ledger([summary("a", "Flat", -36700)], false, () => Promise.reject(new TypeError("Network request failed"))), "/home");
+    expect(await screen.findByText(fmt(636700, "ZAR"))).toBeTruthy();
+    expect(screen.getByText(/^Offline · last updated \d{2}:\d{2}$/)).toBeTruthy();
+  });
 });
 
