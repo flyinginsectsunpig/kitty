@@ -114,12 +114,16 @@ export function fontFamily(weight?: TextStyle["fontWeight"]): string {
   return fonts.regular;
 }
 
-/** Every text style (one with a fontSize or a fontWeight) gets the family for its weight, unless it names its own. */
+/**
+ * Every text style (one with a fontSize or a fontWeight) gets the family for its weight, unless it names its own. The
+ * family carries the weight, so the style's own fontWeight becomes "normal": on Android a custom font plus a weight falls
+ * back to the system font.
+ */
 function withFonts<S extends Styles>(styles: S): S {
   const out: Record<string, unknown> = {};
   for (const [name, style] of Object.entries(styles)) {
     const s = style as TextStyle;
-    out[name] = s && (s.fontSize !== undefined || s.fontWeight !== undefined) && s.fontFamily === undefined ? { ...s, fontFamily: fontFamily(s.fontWeight) } : s;
+    out[name] = s && (s.fontSize !== undefined || s.fontWeight !== undefined) && s.fontFamily === undefined ? { ...s, fontFamily: fontFamily(s.fontWeight), fontWeight: "normal" } : s;
   }
   return out as S;
 }

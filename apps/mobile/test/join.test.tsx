@@ -27,6 +27,7 @@ test("screen headers outside the tabs use Kitty's font", async () => {
   // A native header: its title and font are props of the header element, not text on screen.
   const header = findHost(screen.root, (n) => n.props?.title === "Join a group" && "titleFontFamily" in n.props);
   expect(header?.props?.titleFontFamily).toBe("PlusJakartaSans-Bold");
+  expect(["normal", "400", undefined]).toContain(header?.props?.titleFontWeight); // a weight on top of a custom font falls back to the system font
 });
 
 type Host = { props?: Record<string, unknown>; children?: (Host | string)[] };

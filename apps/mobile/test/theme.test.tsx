@@ -110,3 +110,16 @@ test("a style that only sets a weight gets that weight's font too", async () => 
   expect(s.strong.fontFamily).toBe("PlusJakartaSans-SemiBold");
   expect(s.plain.fontFamily).toBeUndefined();
 });
+
+test("a mapped style drops its fontWeight: on Android a custom font plus a weight falls back to the system font", async () => {
+  const useS = makeStyles(() => ({ title: { fontSize: 22, fontWeight: "700" }, strong: { fontWeight: "600" } }));
+  let s: any;
+  function Probe() {
+    s = useS();
+    return null;
+  }
+  await render(<Probe />);
+  expect(s.title.fontWeight).toBe("normal");
+  expect(s.strong.fontWeight).toBe("normal");
+  expect(s.title.fontFamily).toBe("PlusJakartaSans-Bold");
+});
