@@ -34,7 +34,7 @@ export default function HomeScreen() {
   const { limit, countBills } = useOwingLimit();
   // Bills and pay (piece 2). If they can't load, the coin still shows what you owe friends, as before.
   const personal = useCachedLoad("personal", () => ledger.GET("/me/personal", { params: { query: { today: localToday() } } }), [ledger]);
-  const pull = usePullToRefresh(() => syncNow().finally(() => groups.reload()));
+  const pull = usePullToRefresh(() => syncNow().finally(() => Promise.all([groups.reload(), personal.reload()])));
   useReloadOnReturn(groups.reload); // back from a group, a new group or the limit setting
   useReloadOnReturn(personal.reload); // back from the Personal tab
 

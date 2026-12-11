@@ -8,7 +8,8 @@ import { font, makeStyles, space } from "../theme";
 
 /**
  * One bill: a circle to tick it paid, its name and due date, and its amount ("~" while a varying bill's amount is still
- * an estimate). The row opens the bill to edit it. `counted` is false for a bill not in the main currency.
+ * an estimate). The row opens the bill to edit it. `counted` is false for a bill not in the main currency. A bill
+ * deleted after it was paid this period is shown read-only: it still counts, but there's nothing left to change.
  */
 export function BillRow({ bill: b, onToggle, disabled, counted = true, later = false }: {
   bill: BillLineDto;
@@ -18,11 +19,12 @@ export function BillRow({ bill: b, onToggle, disabled, counted = true, later = f
   later?: boolean;
 }) {
   const styles = useStyles();
+  const readOnly = later || b.removed;
   const amount = b.paid ? formatMoney(b.actualMinor ?? b.expectedMinor, b.currency) : `${b.varies ? "~" : ""}${formatMoney(b.expectedMinor, b.currency)}`;
   return (
     <Card>
       <View style={styles.row}>
-        {!later && (
+        {!readOnly && (
           <Pressable
             accessibilityRole="checkbox"
             accessibilityLabel={`${b.name}, ${b.paid ? "paid" : "unpaid"}`}
@@ -33,14 +35,23 @@ export function BillRow({ bill: b, onToggle, disabled, counted = true, later = f
             style={[styles.circle, b.paid && styles.circlePaid]}
           />
         )}
-        <Link href={{ pathname: "/bills/[id]", params: { id: b.id } }} asChild>
-          <Pressable accessibilityRole="link" accessibilityLabel={`Edit ${b.name}`} style={styles.grow}>
+        {b.removed ? (
+          <View style={styles.grow}>
             <Text style={styles.name} numberOfLines={1}>
               {b.name}
             </Text>
-            <Text style={styles.muted}>{counted ? (b.paid ? "Paid" : `due ${dayMonth(b.dueOn)}`) : `Not counted: ${b.currency}`}</Text>
-          </Pressable>
-        </Link>
+            <Text style={styles.muted}>Removed</Text>
+          </View>
+        ) : (
+          <Link href={{ pathname: "/bills/[id]", params: { id: b.id } }} asChild>
+            <Pressable accessibilityRole="link" accessibilityLabel={`Edit ${b.name}`} style={styles.grow}>
+              <Text style={styles.name} numberOfLines={1}>
+                {b.name}
+              </Text>
+              <Text style={styles.muted}>{counted ? (b.paid ? "Paid" : `due ${dayMonth(b.dueOn)}`) : `Not counted: ${b.currency}`}</Text>
+            </Pressable>
+          </Link>
+        )}
         <Text style={[styles.amount, b.paid && styles.muted]}>{amount}</Text>
       </View>
     </Card>

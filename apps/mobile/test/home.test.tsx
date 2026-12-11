@@ -105,7 +105,7 @@ test("Set a limit opens the limit setting", async () => {
 });
 
 describe("with bills and pay", () => {
-  const rent = { id: "r1", name: "Rent", expectedMinor: 600000, currency: "ZAR", varies: false, repeat: "monthly", dayOfMonth: 1, onDate: null, dueOn: "2026-12-01", paid: false, actualMinor: null };
+  const rent = { id: "r1", name: "Rent", expectedMinor: 600000, currency: "ZAR", varies: false, repeat: "monthly", dayOfMonth: 1, onDate: null, dueOn: "2026-12-01", paid: false, actualMinor: null, paidDueOn: null, removed: false };
   const personal = (pay: unknown = null) => () => json(200, { pay, period: { start: "2026-12-01", end: "2026-12-31" }, bills: [rent], later: [] });
 
   test("You owe adds this period's unpaid bills to what you owe friends", async () => {
@@ -130,6 +130,15 @@ describe("with bills and pay", () => {
     await renderApp(routes, ledger([], false, personal()), "/home");
     expect(await screen.findByText("Start your first group")).toBeTruthy();
     expect(await screen.findByText(`${fmt(600000, "ZAR")} in bills`)).toBeTruthy();
+  });
+
+  test("pulling down refreshes bills and pay too", async () => {
+    const { client, calls } = fakeLedger({ "GET /groups": () => json(200, [summary("a", "Flat", -36700)]), "GET /me": () => json(200, ME), "GET /me/personal": personal() });
+    await renderApp(routes, client, "/home");
+    await screen.findByText(fmt(636700, "ZAR"));
+    const before = calls.filter((c) => c.path === "/me/personal").length;
+    await waitFor(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    await waitFor(() => expect(calls.filter((c) => c.path === "/me/personal").length).toBeGreaterThan(before));
   });
 });
 

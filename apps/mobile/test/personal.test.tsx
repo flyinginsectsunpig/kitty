@@ -1,9 +1,11 @@
 import type { BillLineDto, PersonalDto } from "@kitty/api-client";
 import { formatMoney as fmt } from "@kitty/money";
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { Text } from "react-native";
+import { Alert, Text } from "react-native";
 import Personal from "../src/app/(app)/(tabs)/personal";
 import NewBill from "../src/app/(app)/bills/new";
+import EditBill from "../src/app/(app)/bills/[id]";
+import Pay from "../src/app/(app)/pay";
 import PaidBill from "../src/app/(app)/bills/paid";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { pickDate } from "./support/pick-date";
@@ -15,12 +17,14 @@ const routes = {
   "(app)/bills/paid": PaidBill,
   "(app)/pay": () => <Text>Pay page</Text>,
 };
+const fullRoutes = { ...routes, "(app)/bills/[id]": EditBill, "(app)/pay": Pay };
+const offline = () => (jest.requireMock("expo-network") as { getNetworkStateAsync: jest.Mock }).getNetworkStateAsync.mockResolvedValue({ isConnected: false, isInternetReachable: false });
 const groups = [{ id: "g1", name: "Flat", baseCurrency: "ZAR", memberCount: 2, myNet: [] }];
 
 let n = 0;
 function bill(name: string, expectedMinor: number, opts: Partial<BillLineDto> = {}): BillLineDto {
   n += 1;
-  return { id: `bill-${n}`, name, expectedMinor, currency: "ZAR", varies: false, repeat: "monthly", dayOfMonth: 1, onDate: null, dueOn: "2026-12-01", paid: false, actualMinor: null, ...opts };
+  return { id: `bill-${n}`, name, expectedMinor, currency: "ZAR", varies: false, repeat: "monthly", dayOfMonth: 1, onDate: null, dueOn: "2026-12-01", paid: false, actualMinor: null, paidDueOn: null, removed: false, ...opts };
 }
 const personal = (bills: BillLineDto[], pay: PersonalDto["pay"] = null, later: BillLineDto[] = []): PersonalDto => ({
   pay,
@@ -124,3 +128,74 @@ test("offline, adding a bill needs a connection", async () => {
 afterEach(() => {
   (jest.requireMock("expo-network") as { getNetworkStateAsync: jest.Mock }).getNetworkStateAsync.mockResolvedValue({ isConnected: true, isInternetReachable: true });
 });
+
+test("unticking uses the date the tick was stored under", async () => {
+  const rent = bill("Rent", 600000, { dayOfMonth: 2, dueOn: "2026-12-02", paid: true, actualMinor: 600000, paidDueOn: "2026-12-01" });
+  const { client, calls } = ledger(personal([rent]), { [`DELETE /me/bills/${rent.id}/payments/2026-12-01`]: () => json(204) });
+  await renderApp(routes, client, "/personal");
+  await fireEvent.press(await screen.findByRole("checkbox", { name: "Rent, paid" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "DELETE")?.path).toBe(`/me/bills/${rent.id}/payments/2026-12-01`));
+});
+
+test("a bill deleted after it was paid still counts, and can't be changed", async () => {
+  const netflix = bill("Netflix", 19900, { paid: true, actualMinor: 19900, paidDueOn: "2026-12-12", removed: true });
+  await renderApp(routes, ledger(personal([bill("Rent", 600000), netflix])).client, "/personal");
+  expect(await screen.findByText("Removed")).toBeTruthy();
+  expect(screen.queryByRole("checkbox", { name: "Netflix, paid" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Edit Netflix" })).toBeNull();
+  expect(screen.getByText(`Bills this period ${fmt(619900, "ZAR")} · still to pay ${fmt(600000, "ZAR")}`)).toBeTruthy();
+});
+
+test("editing a bill keeps its own currency, even when the main one has changed", async () => {
+  const lisbon = bill("Lisbon flat", 90000, { currency: "EUR" });
+  const { client, calls } = ledger(personal([lisbon]), { [`PUT /me/bills/${lisbon.id}`]: () => json(200, lisbon) });
+  await renderApp(fullRoutes, client, `/bills/${lisbon.id}`);
+  await fireEvent.changeText(await screen.findByLabelText("Name"), "Lisbon flat rent");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState?.disabled).toBeFalsy());
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toMatchObject({ currency: "EUR", expectedMinor: 90000 }));
+});
+
+test("deleting a bill asks first", async () => {
+  const gym = bill("Gym", 50000);
+  const { client, calls } = ledger(personal([gym]), { [`DELETE /me/bills/${gym.id}`]: () => json(204) });
+  const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+  await renderApp(fullRoutes, client, `/bills/${gym.id}`);
+  await fireEvent.press(await screen.findByRole("button", { name: "Delete bill" }));
+  expect(calls.find((c) => c.method === "DELETE")).toBeUndefined();
+  const buttons = alert.mock.calls[0]![2] as { text: string; onPress?: () => void }[];
+  buttons.find((b) => b.text === "Delete")!.onPress!();
+  await waitFor(() => expect(calls.find((c) => c.method === "DELETE")).toBeTruthy());
+  alert.mockRestore();
+});
+
+test("pulling down on the tab refreshes the groups as well as the bills", async () => {
+  const { client, calls } = ledger(personal([bill("Rent", 600000)]));
+  await renderApp(routes, client, "/personal");
+  await screen.findByText("Rent");
+  const before = calls.filter((c) => c.path === "/groups").length;
+  await waitFor(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+  await waitFor(() => expect(calls.filter((c) => c.path === "/groups").length).toBeGreaterThan(before));
+});
+
+test("offline, pay can't be saved", async () => {
+  offline();
+  await renderApp(fullRoutes, ledger(personal([])).client, "/pay");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true })));
+  expect(screen.getAllByText("Needs a connection").length).toBeGreaterThan(0);
+});
+
+test("two quick taps on a bill send one request", async () => {
+  const rent = bill("Rent", 600000);
+  let release = () => {};
+  const { client, calls } = ledger(personal([rent]), {
+    [`PUT /me/bills/${rent.id}/payments/2026-12-01`]: () => new Promise((r) => (release = () => r(json(204)))),
+  });
+  await renderApp(routes, client, "/personal");
+  const circle = await screen.findByRole("checkbox", { name: "Rent, unpaid" });
+  await fireEvent.press(circle);
+  await fireEvent.press(circle);
+  release();
+  await waitFor(() => expect(calls.filter((c) => c.method === "PUT")).toHaveLength(1));
+});
+

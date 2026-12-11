@@ -3,7 +3,7 @@ import type { BillLineDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { Link, useRouter } from "expo-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Button } from "../../../components/Button";
 import { ErrorBanner } from "../../../components/ErrorBanner";
@@ -32,11 +32,13 @@ export default function PersonalScreen() {
   const router = useRouter();
   const ledger = useLedger();
   const { online, userKey, syncNow } = useOffline();
-  const { personal, main } = usePersonal();
-  const pull = usePullToRefresh(() => syncNow().finally(() => personal.reload()));
+  const { personal, groups, main } = usePersonal();
+  const pull = usePullToRefresh(() => syncNow().finally(() => Promise.all([personal.reload(), groups.reload()])));
   useReloadOnReturn(personal.reload); // back from adding, editing or paying a bill, or setting pay
   const [promptOff, setPromptOff] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const saving = useRef(new Set<string>()); // bills with a tick on its way: a second tap waits for the first
+  const [, setSavingVersion] = useState(0);
 
   useEffect(() => {
     if (userKey) void AsyncStorage.getItem(promptKey(userKey)).then((v) => setPromptOff(v === "true"));
@@ -47,7 +49,11 @@ export default function PersonalScreen() {
       router.push({ pathname: "/bills/paid", params: { id: b.id, dueOn: b.dueOn, name: b.name, expected: String(b.expectedMinor), currency: b.currency } });
       return;
     }
-    const path = { params: { path: { billId: b.id, dueOn: b.dueOn } }, headers: { "Idempotency-Key": randomUUID() } };
+    if (saving.current.has(b.id)) return;
+    saving.current.add(b.id);
+    setSavingVersion((v) => v + 1);
+    // Untick under the date the tick is stored at: it differs from dueOn after the bill's day was changed.
+    const path = { params: { path: { billId: b.id, dueOn: b.paid ? (b.paidDueOn ?? b.dueOn) : b.dueOn } }, headers: { "Idempotency-Key": randomUUID() } };
     setError(null);
     try {
       const r = b.paid
@@ -58,6 +64,8 @@ export default function PersonalScreen() {
       setError("Couldn't reach Kitty. Check your connection and try again.");
     }
     await personal.reload();
+    saving.current.delete(b.id);
+    setSavingVersion((v) => v + 1);
   }
 
   return (
@@ -107,7 +115,7 @@ export default function PersonalScreen() {
                 </Pressable>
               </Link>
               {p.bills.map((b) => (
-                <BillRow key={b.id} bill={b} counted={b.currency === main} disabled={!online} onToggle={() => void toggle(b)} />
+                <BillRow key={b.id} bill={b} counted={b.currency === main} disabled={!online || saving.current.has(b.id)} onToggle={() => void toggle(b)} />
               ))}
               <Text style={styles.totals}>{`Bills this period ${formatMoney(t.committed, main)} · still to pay ${formatMoney(t.unpaid, main)}`}</Text>
               {p.later.length > 0 && (

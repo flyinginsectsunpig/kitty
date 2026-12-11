@@ -16,6 +16,8 @@ function bill(name: string, expectedMinor: number, opts: Partial<BillLineDto> = 
     dueOn: "2026-12-01",
     paid: false,
     actualMinor: null,
+    paidDueOn: null,
+    removed: false,
     ...opts,
   };
 }
