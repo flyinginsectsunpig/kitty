@@ -17,8 +17,9 @@ const REPEATS = ["monthly", "once"] as const;
  * Adding or editing a bill: name, amount, whether it changes each month, and monthly on a day or just once on a date.
  * Save stays off until the form makes a bill (and until `ready`: the main currency is known).
  */
-export function BillForm({ currency, initial, ready, busy, error, onSave, onDelete }: {
+export function BillForm({ currency, initial, ready, offline = false, busy, error, onSave, onDelete }: {
   currency: string;
+  offline?: boolean;
   initial?: BillFields;
   ready: boolean;
   busy: boolean;
@@ -56,8 +57,9 @@ export function BillForm({ currency, initial, ready, busy, error, onSave, onDele
         <DateField label="Date" value={date} onChange={setDate} />
       )}
       <ErrorBanner message={error} />
-      <Button title="Save" disabled={!fields || !ready} busy={busy} onPress={() => fields && onSave(fields)} />
-      {onDelete && <Button title="Delete bill" variant="danger" disabled={busy} onPress={onDelete} />}
+      <Button title="Save" disabled={!fields || !ready || offline} busy={busy} onPress={() => fields && onSave(fields)} />
+      {onDelete && <Button title="Delete bill" variant="danger" disabled={busy || offline} onPress={onDelete} />}
+      {offline && <Text style={styles.note}>Needs a connection</Text>}
     </View>
   );
 }
@@ -66,4 +68,5 @@ const useStyles = makeStyles((c) => ({
   form: { gap: space.md },
   row: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   label: { fontSize: font.base, color: c.text, flex: 1 },
+  note: { fontSize: font.sm, color: c.muted, textAlign: "center" },
 }));

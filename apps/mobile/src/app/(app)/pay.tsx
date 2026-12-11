@@ -8,6 +8,7 @@ import { Screen } from "../../components/Screen";
 import { TextField } from "../../components/TextField";
 import { useAction } from "../../hooks/useAction";
 import { useLedger } from "../../ledger";
+import { useOffline } from "../../offline/OfflineProvider";
 import { usePersonal } from "../../personal/usePersonal";
 import { font, makeStyles } from "../../theme";
 
@@ -17,6 +18,7 @@ export default function PayScreen() {
   const router = useRouter();
   const ledger = useLedger();
   const { personal, main, ready } = usePersonal();
+  const { online } = useOffline();
   const current = personal.data?.pay ?? null;
   const [amount, setAmount] = useState("");
   const [day, setDay] = useState("1");
@@ -53,7 +55,7 @@ export default function PayScreen() {
       <ErrorBanner message={invalid ?? save.error ?? clear.error} />
       <Button
         title="Save"
-        disabled={!ready}
+        disabled={!ready || !online}
         busy={save.busy}
         onPress={() => {
           if (!payMinor) return setInvalid("Enter your pay, above zero.");
@@ -61,7 +63,8 @@ export default function PayScreen() {
           void save.run().then((r) => r.ok && done());
         }}
       />
-      {current && <Button title="Remove pay" variant="secondary" busy={clear.busy} onPress={() => void clear.run().then((r) => r.ok && done())} />}
+      {current && <Button title="Remove pay" variant="secondary" disabled={!online} busy={clear.busy} onPress={() => void clear.run().then((r) => r.ok && done())} />}
+      {!online && <Text style={styles.body}>Needs a connection</Text>}
     </Screen>
   );
 }
