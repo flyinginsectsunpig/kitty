@@ -1,13 +1,13 @@
 import { screen, waitFor } from "expo-router/testing-library";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Overview from "../src/app/(app)/groups/[id]/index";
-import Groups from "../src/app/(app)/groups/index";
+import Groups from "../src/app/(app)/(tabs)/groups";
 import { readCache, writeCache } from "../src/offline/cache";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { G, group, groupRoutes, ME, SAM } from "./support/group";
 import { renderApp } from "./support/render-app";
 
-const routes = { "(app)/groups/index": Groups, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview };
+const routes = { "(app)/(tabs)/groups": Groups, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview };
 const USER = "test-user"; // render-app's signed-in user
 
 const summaries = [{ id: G, name: "Flat 4B", baseCurrency: "ZAR", memberCount: 2, myNet: [{ currency: "ZAR", netMinor: -5000 }] }];

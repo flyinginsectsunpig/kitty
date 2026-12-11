@@ -3,13 +3,13 @@ import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-lib
 import { Alert } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Overview from "../src/app/(app)/groups/[id]/index";
-import Groups from "../src/app/(app)/groups/index";
+import Groups from "../src/app/(app)/(tabs)/home";
 import { enqueue, listQueue, markFailed } from "../src/offline/queue";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
 import { renderApp } from "./support/render-app";
 
-const routes = { "(app)/groups/index": Groups, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview };
+const routes = { "(app)/(tabs)/home": Groups, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview };
 const OTHER = "55555555-5555-4555-8555-555555555555";
 
 const body = (id: string, description: string): ExpenseWriteDto => ({
@@ -65,7 +65,7 @@ test("a failed expense shows why, and Discard removes it after asking", async ()
 test("the groups list shows every queued expense with its group, even one you can't open", async () => {
   await queue("e1", "Petrol");
   await queue("e2", "Braai meat", OTHER, "Old trip");
-  await renderApp(routes, ledger().client, "/groups");
+  await renderApp(routes, ledger().client, "/home");
   const section = await screen.findByTestId("waiting-to-sync");
   expect(within(section).getByText("2 expenses waiting to sync")).toBeTruthy();
   expect(within(section).getByText("Braai meat")).toBeTruthy();
