@@ -1,7 +1,8 @@
 import { act, fireEvent, screen, testRouter, waitFor } from "expo-router/testing-library";
-import { Text } from "react-native";
+import { StyleSheet, Text } from "react-native";
 import GroupsIndex from "../src/app/(app)/(tabs)/groups";
 import NewGroup from "../src/app/(app)/groups/new";
+import { groupColour } from "../src/groups/colour";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
@@ -36,6 +37,13 @@ test("each group row reads as one sentence to a screen reader", async () => {
   await renderApp(routes, client, "/groups");
   const row = await screen.findByRole("link", { name: /^Flat 4B, 3 people, You're owed R\s123,45$/ });
   expect(row).toBeTruthy();
+});
+
+test("a group's tile wears the group's colour", async () => {
+  const { client } = fakeLedger({ "GET /groups": () => json(200, [{ id: "g1", name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [] }]) });
+  await renderApp(routes, client, "/groups");
+  const tile = await screen.findByTestId("group-tile", { includeHiddenElements: true });
+  expect(StyleSheet.flatten(tile.props.style).backgroundColor).toBe(groupColour("g1").light.band);
 });
 
 test("empty list shows No groups yet", async () => {

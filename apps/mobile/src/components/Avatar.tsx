@@ -1,4 +1,5 @@
 import { Text, useColorScheme, View } from "react-native";
+import { hashOf } from "../lib/hash";
 import { makeStyles, useColors } from "../theme";
 
 // Warm tints that sit with the orange brand; a name always gets the same one. Dark mode: the letter keeps its colour
@@ -13,9 +14,7 @@ const TINTS = [
 ] as const;
 
 function tintFor(name: string) {
-  let h = 0;
-  for (const ch of name) h = (h * 31 + ch.codePointAt(0)!) >>> 0;
-  return TINTS[h % TINTS.length]!;
+  return TINTS[hashOf(name) % TINTS.length]!;
 }
 
 /** A name's first letter in a coloured circle. Decorative: the name is always written next to it. */
