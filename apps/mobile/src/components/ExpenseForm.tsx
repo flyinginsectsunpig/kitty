@@ -254,10 +254,12 @@ export function ExpenseForm({ groupId, title, onClose, note, after, members, ini
             const share = preview && !("error" in preview) ? preview.find((s) => s.memberId === p.memberId) : undefined;
             const shown = share ? formatMoney(share.minor, state.currency) : "";
             const typed = state.method !== "equal" && p.included;
+            const under = typed && state.method !== "exact" && shown !== "";
             const flip = () => setParticipant(p.memberId, { included: !p.included });
             return (
               <View key={p.memberId} style={[styles.person, i > 0 && styles.line]}>
-                <Pressable accessibilityRole="checkbox" accessibilityLabel={name} accessibilityState={{ checked: p.included }} onPress={flip} style={styles.who}>
+                <Pressable accessibilityRole="checkbox" accessibilityLabel={name} accessibilityState={{ checked: p.included }}
+                  accessibilityValue={under ? { text: shown } : undefined} onPress={flip} style={styles.who}>
                   <View style={!p.included && styles.out}>
                     <Avatar name={person?.face ?? name} size={34} />
                   </View>
@@ -265,7 +267,7 @@ export function ExpenseForm({ groupId, title, onClose, note, after, members, ini
                     <Text style={[styles.name, !p.included && styles.nameOut]} numberOfLines={1}>
                       {name}
                     </Text>
-                    {typed && state.method !== "exact" && shown !== "" && <Text style={styles.under}>{shown}</Text>}
+                    {under && <Text style={styles.under}>{shown}</Text>}
                   </View>
                 </Pressable>
                 {typed ? (
@@ -419,7 +421,7 @@ const useStyles = makeStyles((c) => ({
   nameOut: { fontWeight: "600", color: c.muted },
   under: { fontSize: 13, color: c.muted },
   share: { fontSize: font.sm + 1, color: c.text, fontVariant: ["tabular-nums"] },
-  value: { width: 104, minHeight: 42, borderWidth: 1, borderColor: c.fieldBorder, borderRadius: radius.field, paddingHorizontal: space.sm, textAlign: "right", fontSize: font.base, color: c.text, backgroundColor: c.card },
+  value: { minWidth: 104, maxWidth: "60%", minHeight: 42, borderWidth: 1, borderColor: c.fieldBorder, borderRadius: radius.field, paddingHorizontal: space.sm, textAlign: "right", fontSize: font.base, color: c.text, backgroundColor: c.card },
   box: { width: 24, height: 24, borderRadius: 8, borderWidth: 1.5, borderColor: c.fieldBorder, alignItems: "center", justifyContent: "center", backgroundColor: c.card },
   boxOn: { backgroundColor: c.brand600, borderColor: c.brand600 },
   rate: { gap: space.xs },

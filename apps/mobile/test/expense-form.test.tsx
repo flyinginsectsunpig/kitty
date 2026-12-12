@@ -329,6 +329,26 @@ test("who paid is picked by face", async () => {
   expect(calls.find((c) => c.method === "POST")!.body.payers).toEqual([{ memberId: SAM, amountMinor: 10000 }]);
 });
 
+test("by percent, a screen reader hears what each person owes", async () => {
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await fireEvent.press(screen.getByText("Percent"));
+  await fireEvent.changeText(screen.getByLabelText("You %"), "30");
+  await fireEvent.changeText(screen.getByLabelText("Sam %"), "70");
+  expect(screen.getByRole("checkbox", { name: "Sam" }).props.accessibilityValue.text).toMatch(/^R\s70,00$/);
+});
+
+test("a typed amount's box grows with it", async () => {
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await fireEvent.press(screen.getByText("Amounts"));
+  const box = StyleSheet.flatten(screen.getByLabelText("Sam amount").props.style);
+  expect(box.width).toBeUndefined();
+  expect(box.minWidth).toBeGreaterThanOrEqual(96);
+});
+
 test("leaving someone out of the split moves the shares", async () => {
   const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
   await renderApp(routes, client, `/groups/${G}/expenses/new`);

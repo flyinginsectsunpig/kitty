@@ -5,6 +5,8 @@ import { Button } from "../src/components/Button";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
+import { DebtCard } from "../src/groups/DebtCard";
+import type { Standing } from "../src/groups/standing";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes } from "./support/group";
 import { renderApp } from "./support/render-app";
@@ -42,4 +44,10 @@ test("the tabs and the round buttons stop growing before their words are cut off
 test("so do the ways to split", async () => {
   await renderApp(routes, client(), `/groups/${G}/expenses/new`);
   expect((await screen.findByText("Amounts")).props.maxFontSizeMultiplier).toBe(MOST);
+});
+
+test("who owes whom takes another line rather than lose a name", async () => {
+  const rows = [{ key: "1", name: "Sam", text: "Sam owes Nomfundo", amount: "R 98 765 432,10" }];
+  await render(<DebtCard standing={{ kind: "square" } as Standing} rows={rows} groupId={G} online />);
+  expect(screen.getByText("Sam owes Nomfundo").props.numberOfLines).toBeUndefined();
 });

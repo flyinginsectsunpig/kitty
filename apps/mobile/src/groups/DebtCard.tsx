@@ -38,9 +38,7 @@ export function DebtCard({ standing, rows, groupId, online }: { standing: Standi
       {shown.map((r) => (
         <View key={r.key} style={styles.row} accessible accessibilityLabel={`${r.text} ${r.amount}`}>
           <Avatar name={r.name} size={30} />
-          <Text style={styles.who} numberOfLines={1}>
-            {r.text}
-          </Text>
+          <Text style={styles.who}>{r.text}</Text>
           <Text style={styles.amount}>{r.amount}</Text>
         </View>
       ))}
