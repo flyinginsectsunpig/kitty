@@ -49,17 +49,21 @@ const PAGES = 5;
 
 /**
  * The newest activity, reading further back while there are few lines to show: a long bill at the table leaves a hundred
- * steps that aren't. `get` asks for a full page (limit 100) older than `before`.
+ * steps that aren't. `get` asks for a full page (limit 100) strictly older than `before`. Entries made at the same moment
+ * may be split over two pages, so the next page starts from the time before the last one, and what's already there is
+ * left out.
  */
-export async function loadActivity<A extends ActivityEntry & { at: string }, R extends { data?: A[] }>(get: (before?: string) => Promise<R>, people: ActivityPeople): Promise<R> {
+export async function loadActivity<A extends ActivityEntry & { id: string; at: string }, R extends { data?: A[] }>(get: (before?: string) => Promise<R>, people: ActivityPeople): Promise<R> {
   const first = await get();
   if (!first.data) return first;
   let all = first.data;
   let full = all.length === PAGE;
   for (let page = 2; full && page <= PAGES && all.filter((a) => activityLine(a, people)).length < ENOUGH; page++) {
-    const { data } = await get(all.at(-1)!.at);
+    const last = all.at(-1)!.at;
+    const { data } = await get(all.findLast((a) => a.at !== last)?.at ?? last);
     if (!data) break; // what there is will do
-    all = [...all, ...data];
+    const known = new Set(all.map((a) => a.id));
+    all = [...all, ...data.filter((a) => !known.has(a.id))];
     full = data.length === PAGE;
   }
   return { ...first, data: all };

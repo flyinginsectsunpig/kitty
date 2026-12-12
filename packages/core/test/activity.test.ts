@@ -160,8 +160,8 @@ test("anything Kitty doesn't know yet still gets a sentence", () => {
 });
 
 // A bill's steps in between aren't shown, so one long dinner must not push everything else off the page.
-const step = (i: number) => ({ ...entry("table_session", "updated", { after: { status: "open" } }), at: `t${i}` });
-const added = (i: number) => ({ ...entry("expense", "created", { after: petrol }), at: `t${i}` });
+const step = (i: number) => ({ ...entry("table_session", "updated", { after: { status: "open" } }), id: `id${i}`, at: `t${i}` });
+const added = (i: number) => ({ ...entry("expense", "created", { after: petrol }), id: `id${i}`, at: `t${i}` });
 
 test("activity reads further back when most of it isn't shown", async () => {
   const feed = [...Array.from({ length: 150 }, (_, i) => step(i)), added(150)];
@@ -173,7 +173,15 @@ test("activity reads further back when most of it isn't shown", async () => {
   };
   const result = await loadActivity(get, NOBODY);
   expect(result.data).toHaveLength(151);
-  expect(asked).toEqual([undefined, "t99"]); // the second page wasn't full: that was the last
+  expect(asked).toEqual([undefined, "t98"]); // from just before the last time seen; the second page wasn't full: that was the last
+});
+
+test("activity at the very same moment isn't skipped where one page ends and the next starts", async () => {
+  // 98 to 102 happened at once; the ledger only gives what's strictly older than `before`.
+  const feed = Array.from({ length: 120 }, (_, i) => ({ ...(i < 98 ? step(i) : added(i)), at: String(1000 - (i >= 98 && i <= 102 ? 98 : i)) }));
+  const get = async (before?: string) => ({ data: feed.filter((e) => before === undefined || Number(e.at) < Number(before)).slice(0, 100) });
+  const { data } = await loadActivity(get, NOBODY);
+  expect(data!.map((e) => e.id)).toEqual(feed.map((e) => e.id)); // all of them, once, in order
 });
 
 test("activity stops at one page when that's plenty, and after five in any case", async () => {
