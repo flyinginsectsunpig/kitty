@@ -43,6 +43,28 @@ type Snapshot = {
   userId?: string | null;
 };
 
+const ENOUGH = 50; // lines to show
+const PAGE = 100; // the most the ledger sends at once
+const PAGES = 5;
+
+/**
+ * The newest activity, reading further back while there are few lines to show: a long bill at the table leaves a hundred
+ * steps that aren't. `get` asks for a full page (limit 100) older than `before`.
+ */
+export async function loadActivity<A extends ActivityEntry & { at: string }, R extends { data?: A[] }>(get: (before?: string) => Promise<R>, people: ActivityPeople): Promise<R> {
+  const first = await get();
+  if (!first.data) return first;
+  let all = first.data;
+  let full = all.length === PAGE;
+  for (let page = 2; full && page <= PAGES && all.filter((a) => activityLine(a, people)).length < ENOUGH; page++) {
+    const { data } = await get(all.at(-1)!.at);
+    if (!data) break; // what there is will do
+    all = [...all, ...data];
+    full = data.length === PAGE;
+  }
+  return { ...first, data: all };
+}
+
 export const activityText = (line: ActivityLine) => line.parts.map((p) => p.text).join("");
 
 /** One line of the activity feed in everyday English: "You added Petrol, R 600,00". Null: not worth showing. */

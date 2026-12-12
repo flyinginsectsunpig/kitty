@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { activityLine, activityText, type ActivityEntry, type ActivityPeople } from "../src/activity";
+import { activityLine, activityText, loadActivity, type ActivityEntry, type ActivityPeople } from "../src/activity";
 
 const members = [
   { id: "m-zee", displayName: "Zee", userId: "user-zee" },
@@ -157,4 +157,38 @@ test("anything Kitty doesn't know yet still gets a sentence", () => {
   expect(text(entry("photo_album", "created", { after: { title: "Beach" } }))).toBe("Zee created photo album");
   expect(text(entry("member", "deleted", { before: { displayName: "Gran" } }))).toBe("Zee deleted Gran");
   expect(text(entry("spin", "created"))).toBe("Zee created spin");
+});
+
+// A bill's steps in between aren't shown, so one long dinner must not push everything else off the page.
+const step = (i: number) => ({ ...entry("table_session", "updated", { after: { status: "open" } }), at: `t${i}` });
+const added = (i: number) => ({ ...entry("expense", "created", { after: petrol }), at: `t${i}` });
+
+test("activity reads further back when most of it isn't shown", async () => {
+  const feed = [...Array.from({ length: 150 }, (_, i) => step(i)), added(150)];
+  const asked: (string | undefined)[] = [];
+  const get = async (before?: string) => {
+    asked.push(before);
+    const from = before ? feed.findIndex((e) => e.at === before) + 1 : 0;
+    return { data: feed.slice(from, from + 100), response: "first" };
+  };
+  const result = await loadActivity(get, NOBODY);
+  expect(result.data).toHaveLength(151);
+  expect(asked).toEqual([undefined, "t99"]); // the second page wasn't full: that was the last
+});
+
+test("activity stops at one page when that's plenty, and after five in any case", async () => {
+  let asked = 0;
+  await loadActivity(async () => (asked++, { data: Array.from({ length: 100 }, (_, i) => added(i)) }), NOBODY);
+  expect(asked).toBe(1);
+  asked = 0;
+  await loadActivity(async () => (asked++, { data: Array.from({ length: 100 }, (_, i) => step(i)) }), NOBODY);
+  expect(asked).toBe(5);
+});
+
+test("a failed first page is the failure; a failed later one leaves what there is", async () => {
+  expect(await loadActivity(async () => ({ error: "gone" }) as { data?: ReturnType<typeof step>[]; error?: string }, NOBODY)).toEqual({ error: "gone" });
+  const pages: { data?: ReturnType<typeof step>[]; error?: string }[] = [{ data: Array.from({ length: 100 }, (_, i) => step(i)) }, { error: "down" }];
+  const result = await loadActivity(async () => pages.shift()!, NOBODY);
+  expect(result.error).toBeUndefined();
+  expect(result.data).toHaveLength(100);
 });

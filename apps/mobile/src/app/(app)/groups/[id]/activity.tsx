@@ -1,4 +1,4 @@
-import { activityLine, type ActivityIcon, type ActivityLine } from "@kitty/core";
+import { activityLine, loadActivity, type ActivityIcon, type ActivityLine } from "@kitty/core";
 import { Text, View } from "react-native";
 import { Avatar } from "../../../../components/Avatar";
 import { Icon, type IconName } from "../../../../components/Icon";
@@ -30,9 +30,12 @@ export default function ActivityScreen() {
   const styles = useStyles();
   const ledger = useLedger();
   const { group, me } = useGroup();
-  const feed = useLoad(() => ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: group.id }, query: { limit: 100 } } }), [ledger, group.id]);
-  const pull = usePullToRefresh(feed.reload);
   const people = { meUserId: me.userId, members: group.members };
+  const feed = useLoad(
+    () => loadActivity((before) => ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: group.id }, query: { limit: 100, before } } }), people),
+    [ledger, group.id],
+  );
+  const pull = usePullToRefresh(feed.reload);
   const lines = (feed.data ?? []).flatMap((a) => {
     const line = activityLine(a, people);
     return line ? [{ id: a.id, at: new Date(a.at), line }] : [];

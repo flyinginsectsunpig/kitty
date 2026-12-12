@@ -1,4 +1,4 @@
-import { activityLine, activityText } from "@kitty/core";
+import { activityLine, activityText, loadActivity } from "@kitty/core";
 import { GroupNav } from "@/components/GroupNav";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
@@ -6,14 +6,17 @@ import { unwrap } from "@/lib/ledger";
 export default async function ActivityPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const { ledger, group, me } = await loadGroup(id);
-  const feed = unwrap(await ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: id }, query: { limit: 100 } } }));
+  const people = { meUserId: me.userId, members: group.members };
+  const feed = unwrap(
+    await loadActivity((before) => ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: id }, query: { limit: 100, before } } }), people),
+  );
 
   return (
     <section className="space-y-6">
       <GroupNav groupId={id} groupName={group.name} active="/activity" />
       <ol className="card divide-y divide-stone-100 p-0 dark:divide-stone-800">
         {feed.map((a) => {
-          const line = activityLine(a, { meUserId: me.userId, members: group.members });
+          const line = activityLine(a, people);
           if (!line) return null;
           return (
             <li key={a.id} className="px-4 py-3 text-sm">
