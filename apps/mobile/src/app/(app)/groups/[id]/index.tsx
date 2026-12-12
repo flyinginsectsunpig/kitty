@@ -22,6 +22,7 @@ import { useTellKitty } from "../../../../groups/TellKitty";
 import { EXPENSE_PAGE, useExpensePages } from "../../../../groups/useExpensePages";
 import { useSavedMoment } from "../../../../groups/useSavedMoment";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
+import { usePullToRefresh } from "../../../../hooks/usePullToRefresh";
 import { useReduceMotion } from "../../../../hooks/useReduceMotion";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
@@ -61,6 +62,7 @@ export default function GroupOverview() {
   );
 
   const reload = () => void state.reload();
+  const pull = usePullToRefresh(() => syncNow().finally(() => state.reload()));
   const tellKitty = useTellKitty({
     onChanged: reload,
     onSaved: () => {
@@ -83,8 +85,7 @@ export default function GroupOverview() {
   return (
     <GroupPage
       tab=""
-      onRefresh={() => void syncNow().finally(() => void state.reload())}
-      refreshing={state.loading && data !== null && !moment.coin}
+      {...pull}
       coin={moment.coin}
       onLanded={moment.landed}
       footer={(folded) => <BottomBar groupId={groupId} online={online} onTell={tellKitty} folded={folded} />}

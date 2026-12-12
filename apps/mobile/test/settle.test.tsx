@@ -48,8 +48,8 @@ test("marking paid records a settlement and refreshes balances", async () => {
   );
   await renderApp(routes, client, `/groups/${G}/settle`);
   await fireEvent.press(await screen.findByText("Mark as paid"));
-  expect(await screen.findByText("Payment recorded.")).toBeTruthy();
-  expect(await screen.findByText("Nobody owes anybody anything.")).toBeTruthy();
+  expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
+  expect(await screen.findByText("Nobody owes anybody anything.", {}, { timeout: 4000 })).toBeTruthy();
   const post = calls.find((c) => c.method === "POST")!;
   expect(post.body).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), fromMemberId: ME, toMemberId: SAM, currency: "ZAR", amountMinor: 5000, paidInGroupCurrency: false });
   expect(post.headers.get("Idempotency-Key")).toBeTruthy();
@@ -135,7 +135,7 @@ describe("a debt in another currency", () => {
     expect(await screen.findByText(/^Pay R\s390,00$/)).toBeTruthy();
     await fireEvent.press(screen.getByText("Mark as paid"));
 
-    expect(await screen.findByText("Payment recorded.")).toBeTruthy();
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.body).toMatchObject({ currency: "EUR", amountMinor: 2000, fxRate: "19.5", paidInGroupCurrency: true });
   });
@@ -154,7 +154,7 @@ describe("a debt in another currency", () => {
     expect(await screen.findByText(/^Pay R\s383,97$/)).toBeTruthy();
     await fireEvent.press(screen.getByText("Mark as paid"));
 
-    expect(await screen.findByText("Payment recorded.")).toBeTruthy();
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
     expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ fxRate: "19.1987", paidInGroupCurrency: true });
   });
 
@@ -191,7 +191,7 @@ describe("a debt in another currency", () => {
     await fireEvent.press(screen.getByText("Pay in ZAR instead")); // changed their mind: paying in euros
     await fireEvent.press(screen.getByText("Mark as paid"));
 
-    expect(await screen.findByText("Payment recorded.")).toBeTruthy();
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
     const body = calls.find((c) => c.method === "POST")!.body;
     expect(body).not.toHaveProperty("fxRate");
     expect(body.paidInGroupCurrency).toBe(false);
@@ -252,7 +252,7 @@ describe("what a payment covers", () => {
     await fireEvent.press(screen.getByRole("checkbox", { name: /^Uber · 10 Nov · R\s25,00 open$/ }));
     await fireEvent.press(screen.getByText("Mark as paid"));
 
-    expect(await screen.findByText("Payment recorded.")).toBeTruthy();
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
     expect(calls.find((c) => c.method === "GET" && c.path === `/groups/${G}/open-items`)!.search).toBe(`?from=${ME}&to=${SAM}`);
     expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ amountMinor: 5000, covers: [{ expenseId: UBER, amountMinor: 2500 }] });
   });
@@ -308,7 +308,7 @@ describe("what a payment covers", () => {
 
     await fireEvent.press(screen.getAllByText("Mark as paid")[0]!);
 
-    await waitFor(() => expect(screen.queryByText("You pay Sam")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("You pay Sam")).toBeNull(), { timeout: 4000 });
     expect(screen.getByRole("checkbox", { name: /^Uber/ }).props.accessibilityState).toMatchObject({ checked: true });
     expect(screen.getByLabelText(/^Rate/).props.value).toBe("19.5");
   });

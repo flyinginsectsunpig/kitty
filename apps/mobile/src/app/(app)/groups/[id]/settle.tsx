@@ -1,13 +1,18 @@
+import type { BalancesDto } from "@kitty/api-client";
 import { useState } from "react";
-import { Text } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Text } from "react-native";
+import { Button } from "../../../../components/Button";
 import { Card, LoadState } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
 import { ConvertedTotal } from "../../../../groups/ConvertedTotal";
 import { GroupPage } from "../../../../groups/GroupPage";
 import { PaidList } from "../../../../groups/PaidList";
+import { AllSquare } from "../../../../groups/Stamp";
 import { TransferCard } from "../../../../groups/TransferCard";
-import { sortedTransfers, transferKey } from "../../../../groups/transfers";
+import { finish, payCards, type Paid, type PayCard } from "../../../../groups/transfers";
 import { useLoad } from "../../../../hooks/useLoad";
+import { usePullToRefresh } from "../../../../hooks/usePullToRefresh";
+import { useReduceMotion } from "../../../../hooks/useReduceMotion";
 import { useLedger } from "../../../../ledger";
 import { font, makeStyles, radius, space } from "../../../../theme";
 
@@ -23,45 +28,59 @@ export default function SettleScreen() {
   );
   const [notice, setNotice] = useState<string | null>(null);
   const [reloads, setReloads] = useState(0);
-  const [paidBefore, setPaidBefore] = useState<Record<string, number>>({});
+  const [justPaid, setJustPaid] = useState<Paid[]>([]);
+  const reduceMotion = useReduceMotion();
   const refresh = () => Promise.all([balances.reload(), payments.reload()]).then(() => setReloads((r) => r + 1));
-  const changed = (message: string) => {
-    setNotice(message);
-    return refresh();
+  const pull = usePullToRefresh(refresh);
+  const paid = (card: PayCard, at: number, seen: BalancesDto, settlementId: string) => {
+    setJustPaid((all) => [...all, { transfer: card.transfer, key: card.key, settlementId, at, seen, done: false }]);
+    setNotice(null); // the stamp says it
+    AccessibilityInfo.announceForAccessibility("Payment recorded.");
+    void refresh();
+  };
+  const deleted = () => {
+    setNotice("Payment deleted.");
+    void refresh();
   };
 
   return (
-    <GroupPage tab="/settle" onRefresh={() => void refresh()} refreshing={balances.loading && balances.data !== null}>
+    <GroupPage tab="/settle" {...pull}>
       {notice && <Text style={styles.success}>{notice}</Text>}
       <LoadState state={balances}>
         {(b) => {
-          const transfers = sortedTransfers(b, me.id);
-          const paid = payments.data ?? [];
+          const cards = payCards(b, me.id, justPaid);
+          const stamping = justPaid.filter((p) => !p.done).map((p) => p.settlementId);
+          const lines = (payments.data ?? []).filter((l) => !stamping.includes(l.payment.id)); // in Paid once its card has gone
+          const behind = justPaid.some((p) => p.seen === b); // these balances are from before the last payment
           return (
             <>
-              {transfers.length > 0 ? (
+              {cards.length > 0 ? (
                 <>
                   <Text style={styles.muted}>The fewest payments that settle everyone. Pay outside Kitty, then mark it as paid.</Text>
-                  {transfers.map((t, i) => {
-                    const first = transferKey(t, {});
-                    return (
-                      <TransferCard
-                        key={transferKey(t, paidBefore)}
-                        transfer={t}
-                        reloads={reloads}
-                        remind={t.toMemberId === me.id && transfers.findIndex((x) => x.toMemberId === me.id && x.fromMemberId === t.fromMemberId) === i}
-                        onPaid={() => void changed("Payment recorded.").then(() => setPaidBefore((p) => ({ ...p, [first]: (p[first] ?? 0) + 1 })))}
-                      />
-                    );
-                  })}
+                  {cards.map((card, i) => (
+                    <TransferCard
+                      key={card.key}
+                      transfer={card.transfer}
+                      reloads={reloads}
+                      remind={card.transfer.toMemberId === me.id && cards.findIndex(({ transfer: t }) => t.toMemberId === me.id && t.fromMemberId === card.transfer.fromMemberId) === i}
+                      onPaid={(settlementId) => paid(card, i, b, settlementId)}
+                      stamped={card.stamped}
+                      onGone={() => setJustPaid((all) => finish(all, card.key))}
+                      reduceMotion={reduceMotion}
+                    />
+                  ))}
                 </>
-              ) : (
+              ) : behind ? (
+                balances.loading ? <ActivityIndicator accessibilityLabel="Loading" /> : <Button title="Try again" variant="secondary" onPress={() => void refresh()} />
+              ) : b.currencies.length === 0 && lines.length === 0 ? (
                 <Card>
-                  <Text style={styles.center}>{b.currencies.length === 0 && paid.length === 0 ? "Nothing to settle yet." : "Nobody owes anybody anything."}</Text>
+                  <Text style={styles.center}>Nothing to settle yet.</Text>
                 </Card>
+              ) : (
+                <AllSquare land={justPaid.length > 0 && !reduceMotion} />
               )}
               {b.converted && <ConvertedTotal converted={b.converted} />}
-              {paid.length > 0 && <PaidList lines={paid} onDeleted={() => void changed("Payment deleted.")} />}
+              {lines.length > 0 && <PaidList lines={lines} onDeleted={deleted} />}
             </>
           );
         }}

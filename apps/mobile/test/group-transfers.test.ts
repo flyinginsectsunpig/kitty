@@ -16,11 +16,10 @@ test("my payments come first, then ones owed to me, then everyone else's", () =>
 
 test("a card is a new one when the amount changes, or when the same payment comes round again", () => {
   const owing: Transfer = { ...t("me", "sam", 300), currency: "ZAR" };
-  const key = transferKey(owing, {});
-  expect(transferKey({ ...owing }, {})).toBe(key);
-  expect(transferKey({ ...owing, amountMinor: 301 }, {})).not.toBe(key);
-  expect(transferKey({ ...owing, currency: "EUR" }, {})).not.toBe(key);
-  expect(transferKey({ ...owing, fromMemberId: "sam", toMemberId: "me" }, {})).not.toBe(key);
-  expect(transferKey(owing, { [key]: 1 })).not.toBe(key);
-  expect(transferKey(owing, { "another one": 1 })).toBe(key);
+  const key = transferKey(owing, 0);
+  expect(transferKey({ ...owing }, 0)).toBe(key);
+  expect(transferKey({ ...owing, amountMinor: 301 }, 0)).not.toBe(key);
+  expect(transferKey({ ...owing, currency: "EUR" }, 0)).not.toBe(key);
+  expect(transferKey({ ...owing, fromMemberId: "sam", toMemberId: "me" }, 0)).not.toBe(key);
+  expect(transferKey(owing, 1)).not.toBe(key);
 });

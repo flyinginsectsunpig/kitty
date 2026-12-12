@@ -16,6 +16,7 @@ import { useFetchRate } from "../hooks/useFetchRate";
 import { useLedger } from "../ledger";
 import { dayMonth } from "../lib/day-month";
 import { font, makeStyles, space, useColors } from "../theme";
+import { Folding, PaidStamp } from "./Stamp";
 import type { Transfer } from "./transfers";
 
 const FACE = 40;
@@ -26,11 +27,16 @@ type Props = {
   reloads: number;
   /** Someone who owes me: their first card has Remind. */
   remind: boolean;
+  /** It's been saved. */
   onPaid: (settlementId: string) => void;
+  /** It's been paid, and is being stamped: nothing on it can be pressed. Then it folds away. */
+  stamped: boolean;
+  onGone: () => void;
+  reduceMotion: boolean;
 };
 
 /** One payment that would settle a debt: who pays whom, how, what it covers, and "Mark as paid". */
-export function TransferCard({ transfer: t, reloads, remind, onPaid }: Props) {
+export function TransferCard({ transfer: t, reloads, remind, onPaid, stamped, onGone, reduceMotion }: Props) {
   const styles = useStyles();
   const c = useColors();
   const ledger = useLedger();
@@ -49,7 +55,7 @@ export function TransferCard({ transfer: t, reloads, remind, onPaid }: Props) {
   // Something typed that isn't a rate is sent as typed, so the ledger rejects it: never swapped for the ECB rate.
   const typed = showRateBox ? typedRate.trim() : "";
   const fxRate = typed ? (parseRate(typed) ?? typed) : foreign && inGroupCurrency ? ecb?.rate : undefined;
-  const { items, ticked, setTicked } = useOpenItems(t, reloads);
+  const { items, ticked, setTicked } = useOpenItems(t, reloads, stamped);
   const covers = useMemo(() => allocateCovers(items, ticked, t.amountMinor).covers, [items, ticked, t.amountMinor]);
   const pay = useAction(
     useCallback(
@@ -76,38 +82,49 @@ export function TransferCard({ transfer: t, reloads, remind, onPaid }: Props) {
   const money = formatMoney(t.amountMinor, t.currency);
   const details = group.members.find((m) => m.id === t.toMemberId)?.paymentDetails ?? null;
 
+  const [folding, setFolding] = useState(false);
+  const told = useRef(onPaid); // the page may have changed by the time the payment is saved
+  told.current = onPaid;
+
   return (
-    <View style={styles.card}>
-      <View style={styles.head} accessible accessibilityLabel={`${words} ${money}`}>
-        <Avatar name={nameOf(t.fromMemberId)} size={FACE} />
-        <Icon name="arrow" color={c.muted} size={20} />
-        <Avatar name={nameOf(t.toMemberId)} size={FACE} />
-        <View style={styles.words}>
-          <Text style={styles.who}>{words}</Text>
-          <Text style={styles.amount}>{money}</Text>
+    <Folding folding={folding} onFolded={onGone}>
+      <View style={styles.card}>
+        <View style={styles.head} accessible accessibilityLabel={`${words} ${money}`}>
+          <Avatar name={nameOf(t.fromMemberId)} size={FACE} />
+          <Icon name="arrow" color={c.muted} size={20} />
+          <Avatar name={nameOf(t.toMemberId)} size={FACE} />
+          <View style={styles.words}>
+            <Text style={styles.who}>{words}</Text>
+            <Text style={styles.amount}>{money}</Text>
+          </View>
+        </View>
+        <View>
+          <View style={styles.body} pointerEvents={stamped ? "none" : "auto"} importantForAccessibility={stamped ? "no-hide-descendants" : "auto"} accessibilityElementsHidden={stamped}>
+            {t.toMemberId !== me.id &&
+              (details ? (
+                <View style={styles.details}>
+                  <Text style={styles.detailsText} selectable>
+                    {details}
+                  </Text>
+                  <CopyButton text={details} label="Copy payment details" icon />
+                </View>
+              ) : (
+                <Text style={styles.muted}>{nameOf(t.toMemberId)} hasn't added payment details yet.</Text>
+              ))}
+            {foreign && (
+              <ForeignFields transfer={t} groupCurrency={group.baseCurrency} quote={quote} inGroupCurrency={inGroupCurrency}
+                onInGroupCurrency={setInGroupCurrency} typedRate={typedRate} onTypedRate={setTypedRate} showRateBox={showRateBox}
+              />
+            )}
+            {items.length > 0 && <CoversPicker items={items} ticked={ticked} onTicked={setTicked} covers={covers} currency={t.currency} />}
+            <ErrorBanner message={pay.error} />
+            <Button title="Mark as paid" variant={mine ? "primary" : "secondary"} busy={pay.busy} onPress={() => void pay.run().then((r) => r.ok && told.current(id))} />
+            {remind && <Remind memberId={t.fromMemberId} />}
+          </View>
+          {stamped && <PaidStamp reduceMotion={reduceMotion} onDone={() => (reduceMotion ? onGone() : setFolding(true))} />}
         </View>
       </View>
-      {t.toMemberId !== me.id &&
-        (details ? (
-          <View style={styles.details}>
-            <Text style={styles.detailsText} selectable>
-              {details}
-            </Text>
-            <CopyButton text={details} label="Copy payment details" icon />
-          </View>
-        ) : (
-          <Text style={styles.muted}>{nameOf(t.toMemberId)} hasn't added payment details yet.</Text>
-        ))}
-      {foreign && (
-        <ForeignFields transfer={t} groupCurrency={group.baseCurrency} quote={quote} inGroupCurrency={inGroupCurrency}
-          onInGroupCurrency={setInGroupCurrency} typedRate={typedRate} onTypedRate={setTypedRate} showRateBox={showRateBox}
-        />
-      )}
-      {items.length > 0 && <CoversPicker items={items} ticked={ticked} onTicked={setTicked} covers={covers} currency={t.currency} />}
-      <ErrorBanner message={pay.error} />
-      <Button title="Mark as paid" variant={mine ? "primary" : "secondary"} busy={pay.busy} onPress={() => void pay.run().then((r) => r.ok && onPaid(id))} />
-      {remind && <Remind memberId={t.fromMemberId} />}
-    </View>
+    </Folding>
   );
 }
 
@@ -150,13 +167,14 @@ function Remind({ memberId }: { memberId: string }) {
  * while loading and when the ledger can't list them: the ticks are optional, and the transfer is marked as paid without.
  * The ticks are kept as ticked, not read back from the covers: an item the amount doesn't reach stays ticked.
  */
-function useOpenItems(t: Transfer, reloads: number) {
+function useOpenItems(t: Transfer, reloads: number, paid: boolean) {
   const ledger = useLedger();
   const { group } = useGroup();
   const [items, setItems] = useState<OpenItem[]>([]);
   const [ticked, setTicked] = useState<string[]>([]);
   const { fromMemberId: from, toMemberId: to, currency } = t;
   useEffect(() => {
+    if (paid) return; // its card is going: leave it as it was
     let live = true;
     ledger
       .GET("/groups/{groupId}/open-items", { params: { path: { groupId: group.id }, query: { from, to } } })
@@ -170,7 +188,7 @@ function useOpenItems(t: Transfer, reloads: number) {
     return () => {
       live = false;
     };
-  }, [ledger, group.id, from, to, currency, reloads]);
+  }, [ledger, group.id, from, to, currency, reloads, paid]);
   return { items, ticked, setTicked };
 }
 
@@ -283,6 +301,7 @@ const useStyles = makeStyles((c) => ({
   words: { flex: 1, alignItems: "flex-end" },
   who: { fontSize: font.sm, color: c.muted, textAlign: "right" },
   amount: { fontSize: font.xl, fontWeight: "700", color: c.text, textAlign: "right", fontVariant: ["tabular-nums"] },
+  body: { gap: space.md },
   details: { flexDirection: "row", alignItems: "center", gap: space.sm, backgroundColor: c.subtle, borderRadius: 12, paddingLeft: 14, minHeight: 48 },
   detailsText: { flex: 1, fontSize: font.sm + 1, color: c.text, paddingVertical: space.md },
   part: { gap: space.xs },
