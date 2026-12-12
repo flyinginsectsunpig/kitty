@@ -10,7 +10,6 @@ import { WaitingToSync } from "../../../../components/WaitingToSync";
 import { useGroup } from "../../../../group/GroupContext";
 import { BottomBar } from "../../../../groups/BottomBar";
 import { useBand } from "../../../../groups/colour";
-import { ConvertedTotal } from "../../../../groups/ConvertedTotal";
 import { byDay } from "../../../../groups/days";
 import { DebtCard } from "../../../../groups/DebtCard";
 import { ExpenseRow } from "../../../../groups/ExpenseRow";
@@ -117,9 +116,8 @@ export default function GroupOverview() {
       <WaitingToSync items={waiting} litId={moment.litId} />
       <RoundActions groupId={groupId} online={online} />
       <LoadState state={{ ...state, data }}>
-        {({ balances, tables, recurring }) => (
+        {({ tables, recurring }) => (
           <>
-            {balances.converted && <ConvertedTotal converted={balances.converted} />}
             {tables.length > 0 && (
               <View style={styles.section}>
                 <SectionTitle>Bills being split</SectionTitle>

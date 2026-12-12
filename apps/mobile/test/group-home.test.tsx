@@ -248,7 +248,7 @@ test("an edited expense shows its new details after a reload", async () => {
   expect(await screen.findByText("Groceries and wine")).toBeTruthy();
 });
 
-test("group home shows the converted total card and hides it when null", async () => {
+test("the rough total in one currency is on Settle up, not here", async () => {
   const mixed = {
     currencies: [
       { currency: "EUR", members: [{ memberId: ME, netMinor: -2000 }, { memberId: SAM, netMinor: 2000 }], transfers: [{ fromMemberId: ME, toMemberId: SAM, amountMinor: 2000 }] },
@@ -266,9 +266,8 @@ test("group home shows the converted total card and hides it when null", async (
   );
   await renderApp(routes, client, `/groups/${G}`);
 
-  expect(await screen.findByText("About ZAR in total")).toBeTruthy();
-  expect(screen.getByText(/^owes about R\s433,97$/)).toBeTruthy();
-  expect(screen.getByText(/1 older expense has no rate yet\.$/)).toBeTruthy();
+  expect(await screen.findByLabelText(/^Your balance/)).toBeTruthy();
+  expect(screen.queryByText("About ZAR in total")).toBeNull();
 });
 
 test("an expense you paid says You, not your own name", async () => {
@@ -321,6 +320,5 @@ test("a foreign expense lists both amounts", async () => {
   await renderApp(routes, client, `/groups/${G}`);
 
   expect(await screen.findByText("Gelato")).toBeTruthy();
-  expect(screen.queryByText("About ZAR in total")).toBeNull(); // no converted total in this response
   expect(screen.getByText(/€\s?40,00 · R\s767,95/)).toBeTruthy();
 });

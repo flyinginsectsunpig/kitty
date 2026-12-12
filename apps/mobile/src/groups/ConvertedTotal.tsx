@@ -23,7 +23,7 @@ export function ConvertedTotal({ converted }: { converted: NonNullable<BalancesD
           </View>
         ))}
       <Text style={styles.muted}>
-        {`Uses each expense's saved exchange rate. Settle up in each currency below.${
+        {`Uses each expense's saved exchange rate. Settle up in each currency above.${
           converted.excludedCount > 0 ? ` ${converted.excludedCount} older ${converted.excludedCount === 1 ? "expense has" : "expenses have"} no rate yet.` : ""
         }`}
       </Text>
