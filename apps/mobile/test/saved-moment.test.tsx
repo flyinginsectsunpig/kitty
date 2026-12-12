@@ -24,7 +24,7 @@ beforeEach(() => {
   announced = [];
   jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation((m) => void announced.push(m));
   jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
-  takeSaved(""); // nothing left over from another test
+  takeSaved(G); // nothing left over from another test
 });
 afterEach(() => {
   jest.restoreAllMocks();
@@ -36,8 +36,8 @@ test("what was saved is handed over once, and only to its own group", () => {
   expect(takeSaved(G)).toEqual(lunch);
   expect(takeSaved(G)).toBeNull();
   noteSaved(lunch);
-  expect(takeSaved("another")).toBeNull();
-  expect(takeSaved(G)).toBeNull();
+  expect(takeSaved("another")).toBeNull(); // the page being left may still look; it must not take it
+  expect(takeSaved(G)).toEqual(lunch);
 });
 
 describe("the moment", () => {

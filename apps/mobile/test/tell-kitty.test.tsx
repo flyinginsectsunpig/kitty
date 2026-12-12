@@ -1,10 +1,11 @@
 import type { PlainDraft } from "@kitty/core";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { BackHandler, StyleSheet, Text } from "react-native";
+import { AccessibilityInfo, BackHandler, StyleSheet } from "react-native";
 import type { AiClient } from "../src/ai";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Overview from "../src/app/(app)/groups/[id]/index";
+import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
 import Members from "../src/app/(app)/groups/[id]/members";
 import { NOTICE } from "../src/components/PlainEntry";
 import { fakeLedger, json } from "./support/fake-ledger";
@@ -15,11 +16,12 @@ import { renderApp } from "./support/render-app";
 import { openTellKitty, SENTENCE } from "./support/tell-kitty";
 
 const OTHER = "44444444-4444-4444-8444-444444444444";
+const DOWN = "55555555-5555-4555-8555-555555555555"; // a group the ledger fails to load
 const routes = {
   "(app)/groups/[id]/_layout": GroupLayout,
   "(app)/groups/[id]/index": Overview,
   "(app)/groups/[id]/members": Members,
-  "(app)/groups/[id]/expenses/new": () => <Text>The form</Text>,
+  "(app)/groups/[id]/expenses/new": NewExpense,
 };
 
 const lunch = (groupId: string): PlainDraft => ({
@@ -46,7 +48,7 @@ const pageOf = (id: string) => ({
 
 async function start(draft = lunch(G)) {
   const ai: AiClient = { ...noDrafts, parse: async () => ({ draft }), resolve: async () => ({ draft }), ask: async () => ({ error: "unexpected" }) };
-  const { client, calls } = fakeLedger(groupRoutes({ ...pageOf(G), ...pageOf(OTHER) }));
+  const { client, calls } = fakeLedger(groupRoutes({ ...pageOf(G), ...pageOf(OTHER), [`GET /groups/${DOWN}`]: () => json(503, { code: "unexpected" }) }));
   const { app } = await renderApp(routes, client, `/groups/${G}`, ai);
   return { app, calls, posts: () => calls.filter((c) => c.method === "POST") };
 }
@@ -83,7 +85,7 @@ test("the box raises Tell Kitty, with the notice about the AI", async () => {
 test("+ opens the form", async () => {
   await start();
   await fireEvent.press(await screen.findByRole("button", { name: "Add an expense" }));
-  expect(await screen.findByText("The form")).toBeTruthy();
+  expect(await screen.findByRole("header", { name: "Add an expense" })).toBeTruthy();
 });
 
 test.each([
@@ -159,13 +161,44 @@ test("a link to another group starts its page at the top, with its own figures o
   expect(screen.getByRole("button", { name: "Tell Kitty" })).toBeTruthy();
 });
 
-test("Edit opens the form, with the panel out of the way", async () => {
-  await start();
+test.each([
+  ["this group", G],
+  ["another group", OTHER],
+])("Edit opens the form for %s with the card's details, and Kitty never offers that card again", async (_which, to) => {
+  const { app, posts } = await start(lunch(to));
   await openTellKitty();
   await say("lunch R300 with Sam");
   await fireEvent.press(await screen.findByText("Edit"));
-  expect(await screen.findByText("The form")).toBeTruthy();
+  expect(await screen.findByRole("header", { name: "Add an expense" })).toBeTruthy();
+  expect(app.getPathname()).toBe(`/groups/${to}/expenses/new`);
   expect(screen.queryByLabelText(SENTENCE)).toBeNull();
+  expect(screen.getByLabelText("Amount").props.value).toBe("300,00");
+  expect(screen.getByLabelText("What was it for?").props.value).toBe("Lunch");
+
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  await openTellKitty();
+  expect(posts()).toHaveLength(1);
+  expect(screen.queryByText(/Lunch · R\s300,00/)).toBeNull(); // a Save here would record it twice
+});
+
+test("a save for another group says so there", async () => {
+  const said: string[] = [];
+  jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation((m) => void said.push(m));
+  await start(lunch(OTHER));
+  await openTellKitty();
+  await say("lunch R300 on the trip");
+  await fireEvent.press(await screen.findByText("Save"));
+  expect(await screen.findByRole("header", { name: "Trip" })).toBeTruthy();
+  await waitFor(() => expect(said).toEqual(["Saved."]));
+});
+
+test("a group that can't be loaded never shows the one before it under its address", async () => {
+  await start();
+  await screen.findByRole("button", { name: "Tell Kitty" });
+  await act(async () => router.setParams({ id: DOWN }));
+  expect(await screen.findByText("Try again")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Add an expense" })).toBeNull();
+  expect(screen.queryByRole("header", { name: "Flat 4B" })).toBeNull();
 });
 
 test("the sheet's contents stay above the keyboard", async () => {
@@ -187,5 +220,5 @@ test("offline the box is off and says why, and + still works", async () => {
   const box = await screen.findByRole("button", { name: "Tell Kitty, needs a connection" });
   expect(box.props.accessibilityState).toMatchObject({ disabled: true });
   await fireEvent.press(screen.getByRole("button", { name: "Add an expense" }));
-  expect(await screen.findByText("The form")).toBeTruthy();
+  expect(await screen.findByRole("header", { name: "Add an expense" })).toBeTruthy();
 });

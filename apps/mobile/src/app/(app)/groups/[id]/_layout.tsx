@@ -31,6 +31,8 @@ function LoadedGroup({ id }: { id: string }) {
       {({ group, userId }) => {
         const value = groupContext(group, userId, state.reload);
         if (!value) return <NotFound />;
+        // Until the next group has loaded, `group` is still the one before it: none of its screens may run under this address.
+        const here = group.id.toLowerCase() === id.toLowerCase();
         return (
           <GroupProvider value={value}>
             <TellKittyProvider groupId={group.id}>
@@ -38,7 +40,9 @@ function LoadedGroup({ id }: { id: string }) {
                   position or half-filled form of the first group shows under the second one's name. */}
               <Stack
                 screenOptions={({ route }) => groupScreenOptions(route.name, group.name)}
-                screenLayout={({ children }) => <Fragment key={group.id}>{children}</Fragment>}
+                screenLayout={({ children }) =>
+                  here ? <Fragment key={group.id}>{children}</Fragment> : <LoadState state={{ ...state, data: null }}>{() => null}</LoadState>
+                }
               />
             </TellKittyProvider>
           </GroupProvider>

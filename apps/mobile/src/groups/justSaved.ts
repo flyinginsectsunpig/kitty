@@ -8,9 +8,10 @@ export function noteSaved(e: SavedExpense): void {
   pending = e;
 }
 
-/** What was just saved in this group, once. Another group's is dropped. */
+/** What was just saved in this group, once. Another group's is left for it: the page being left may still look. */
 export function takeSaved(groupId: string): SavedExpense | null {
-  const saved = pending?.groupId === groupId ? pending : null;
+  if (pending?.groupId !== groupId) return null;
+  const saved = pending;
   pending = null;
   return saved;
 }

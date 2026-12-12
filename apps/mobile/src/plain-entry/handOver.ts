@@ -8,9 +8,10 @@ export function handOverDraft(draft: PlainDraft): void {
   pending = draft;
 }
 
-/** The handed-over draft for this group, once. */
+/** The handed-over draft for this group, once. Another group's is left for it. */
 export function takeDraft(groupId: string): PlainDraft | null {
-  const draft = pending?.groupId === groupId ? pending : null;
+  if (pending?.groupId !== groupId) return null;
+  const draft = pending;
   pending = null;
   return draft;
 }
