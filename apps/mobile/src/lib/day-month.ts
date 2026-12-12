@@ -13,6 +13,9 @@ export function localToday(now = new Date()): string {
   return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
 
+/** This phone's clock: "09:05". */
+export const clockTime = (at: Date) => `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+
 /** "Today", "Yesterday", "18 Nov" this year, "18 Nov 2025" otherwise. Anything else shows as given. */
 export function friendlyDay(iso: string, today: string): string {
   const m = /^(\d{4})-\d{2}-\d{2}$/.exec(iso);

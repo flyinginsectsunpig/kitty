@@ -223,19 +223,39 @@ test("a malformed group id shows not found without asking the ledger", async () 
   expect(calls).toHaveLength(0);
 });
 
-test("activity lists entries newest first as returned", async () => {
-  const { client } = fakeLedger(
-    groupRoutes({
-      [`GET /groups/${G}/activity`]: () =>
-        json(200, [
-          { id: "a2", at: "2026-11-21T09:00:00Z", actorDisplayName: "Sam", actorUserId: "user-sam", entityType: "expense", entityId: "e1", action: "updated", before: null, after: { description: "Petrol", amountMinor: 60000, currency: "ZAR" } },
-          { id: "a1", at: "2026-11-20T09:00:00Z", actorDisplayName: "Zee", actorUserId: "user-me", entityType: "member", entityId: SAM, action: "added", before: null, after: { displayName: "Sam" } },
-        ]),
-    }),
-  );
-  await renderApp(routes, client, `/groups/${G}/activity`);
-  const lines = await screen.findAllByTestId("activity-line");
-  expect(lines.map((l) => l.props.children)).toEqual([expect.stringMatching(/^Sam updated expense "Petrol" \(R\s600,00\)$/), "You added Sam"]); // your own entries say You
+describe("Activity", () => {
+  const at = (daysAgo: number, hour: number, minute: number) => {
+    const d = new Date();
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate() - daysAgo, hour, minute).toISOString(); // this phone's clock
+  };
+  const line = (id: string, when: string, entityType: string, action: string, after: object) => ({
+    id, at: when, actorDisplayName: "Sam", actorUserId: "user-sam", entityType, entityId: id, action, before: null, after,
+  });
+  const open = async (feed: object[]) => {
+    const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/activity`]: () => json(200, feed) }));
+    await renderApp(routes, client, `/groups/${G}/activity`);
+  };
+
+  test("lines go under this phone's days, newest first, each with its time", async () => {
+    await open([
+      line("a3", at(0, 0, 5), "expense", "updated", { description: "Petrol", amountMinor: 60000, currency: "ZAR" }),
+      line("a2", at(1, 23, 50), "settlement", "created", { fromMemberId: SAM, toMemberId: ME, amountMinor: 5000, currency: "ZAR" }),
+      { ...line("a1", at(1, 9, 0), "member", "created", { displayName: "Gran", userId: null }), actorDisplayName: "Zee", actorUserId: "user-me" },
+    ]);
+    const lines = await screen.findAllByTestId("activity-line");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toHaveTextContent(/^Sam changed Petrol, R\s600,00$/);
+    expect(lines[1]).toHaveTextContent(/^Sam paid you R\s50,00$/);
+    expect(lines[2]).toHaveTextContent("You added Gran"); // your own entries say You
+    expect(screen.getAllByRole("header").map((h) => h.props.children)).toEqual(["Flat 4B", "Today", "Yesterday"]);
+    for (const time of ["00:05", "23:50", "09:00"]) expect(screen.getByText(time)).toBeTruthy();
+  });
+
+  test("a bill's steps in between aren't shown", async () => {
+    await open([line("a1", at(0, 9, 0), "table_session", "updated", { status: "locked" })]);
+    expect(await screen.findByText("Nothing has happened in this group yet.")).toBeTruthy();
+    expect(screen.queryByText("Today")).toBeNull();
+  });
 });
 
 test("an edited expense shows its new details after a reload", async () => {

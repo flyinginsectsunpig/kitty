@@ -179,9 +179,9 @@ test("a spin in the activity names who pays, who spun, and the chances", async (
     id: "s1", mode: "weighted", entries: entries(10, 1), winnerMemberId: SAM, winnerDisplayName: "Sam",
     spunByMemberId: ME, spunByDisplayName: "Zee", createdAt: "2026-11-30T18:00:00Z",
   };
-  const feed = [{ id: "a1", at: "2026-11-30T18:00:00Z", actorDisplayName: "Zee", entityType: "spin", entityId: "s1", action: "created", before: null, after: spin }];
+  const feed = [{ id: "a1", at: "2026-11-30T18:00:00Z", actorDisplayName: "Zee", actorUserId: "user-me", entityType: "spin", entityId: "s1", action: "created", before: null, after: spin }];
   const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/activity`]: () => json(200, feed) }));
   await renderApp(routes, client, `/groups/${G}/activity`);
-  expect(await screen.findByText("Roulette (weighted): Sam pays. Spun by Zee")).toBeTruthy();
+  expect(await screen.findByText("Who pays? Sam pays. Spun by Zee")).toBeTruthy();
   expect(screen.getByText("Sam 10 tickets (91%) · Zee 1 ticket (9%)")).toBeTruthy();
 });

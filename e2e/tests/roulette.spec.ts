@@ -25,7 +25,7 @@ test("a weighted spin favours who owes, shows in both people's activity, and sta
 
   // Everyone in the group sees the same spin.
   await sipho.page.goto(`/groups/${groupId}/activity`);
-  await expect(sipho.page.getByText(new RegExp(`^Roulette \\(weighted\\): .+ pays\\. Spun by ${escape(t)}$`))).toBeVisible();
+  await expect(sipho.page.getByText(new RegExp(`^Who pays\\? .+ pays\\. Spun by ${escape(t)}$`))).toBeVisible();
 
   // The bill starts with the winner as the payer.
   await page.getByRole("link", { name: /^Add the bill, paid by / }).click();

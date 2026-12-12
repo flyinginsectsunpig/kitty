@@ -1,7 +1,7 @@
 import type { SpinDto } from "@kitty/api-client";
 import { expect, test } from "vitest";
 import { errorMessage } from "../src/errors";
-import { highlightSteps, keepSpinKey, percentages, spinActivity, ticketsLabel } from "../src/roulette";
+import { highlightSteps, keepSpinKey, percentages, spinDetail, ticketsLabel } from "../src/roulette";
 
 const entry = (memberId: string, displayName: string, tickets: number) => ({ memberId, displayName, tickets, chance: 0 });
 
@@ -28,16 +28,14 @@ test("a ticket label says how many and what share", () => {
   expect(ticketsLabel(entry("m1", "You", 1), 9)).toBe("You 1 ticket (9%)");
 });
 
-test("a weighted spin names who pays, who spun, and everyone's tickets", () => {
-  const line = spinActivity(spin("weighted", [entry("m1", "Sipho", 7), entry("m2", "Thandi", 4), entry("m3", "Lerato", 4)]));
-  expect(line.text).toBe("Roulette (weighted): Sipho pays. Spun by Thandi");
-  expect(line.detail).toBe("Sipho 7 tickets (47%) · Thandi 4 tickets (27%) · Lerato 4 tickets (26%)");
+test("a weighted spin's detail is everyone's tickets", () => {
+  expect(spinDetail(spin("weighted", [entry("m1", "Sipho", 7), entry("m2", "Thandi", 4), entry("m3", "Lerato", 4)]))).toBe(
+    "Sipho 7 tickets (47%) · Thandi 4 tickets (27%) · Lerato 4 tickets (26%)",
+  );
 });
 
-test("an equal spin lists who was in it", () => {
-  const line = spinActivity(spin("equal", [entry("m1", "Sipho", 1), entry("m2", "Thandi", 1), entry("m3", "Lerato", 1)]));
-  expect(line.text).toBe("Roulette (equal): Sipho pays. Spun by Thandi");
-  expect(line.detail).toBe("In it: Sipho, Thandi, Lerato");
+test("an equal spin's detail is who was in it", () => {
+  expect(spinDetail(spin("equal", [entry("m1", "Sipho", 1), entry("m2", "Thandi", 1), entry("m3", "Lerato", 1)]))).toBe("In it: Sipho, Thandi, Lerato");
 });
 
 test("changed chances have their own message", () =>
@@ -61,11 +59,6 @@ test("a spin's key is kept only when the ledger may still record the first try",
   expect(keepSpinKey(201)).toBe(false);
   expect(keepSpinKey(409, "chances_changed")).toBe(false);
   expect(keepSpinKey(400, "member_not_in_group")).toBe(false);
-});
-
-test("the spinner is named as they are in the group, not by their account name", () => {
-  const snapshot = { ...spin("equal", [entry("m1", "Sipho", 1), entry("m2", "Gran", 1)]), spunByDisplayName: "Gran" };
-  expect(spinActivity(snapshot).text).toBe("Roulette (equal): Sipho pays. Spun by Gran");
 });
 
 test("the not-in-this-group message fits a spin as well as an expense", () =>
