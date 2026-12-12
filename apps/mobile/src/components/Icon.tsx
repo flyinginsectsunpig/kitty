@@ -22,7 +22,6 @@ const ICONS = {
   copy: "M9 9h10v11H9zM15 9V4H5v11h4",
   pen: "M4 20l1-4L16 5l3 3L8 19zM14 7l3 3",
   plus: "M12 5v14M5 12h14",
-  minus: "M5 12h14",
   back: "M19 12H5M11 6l-6 6 6 6",
   close: "M6 6l12 12M18 6 6 18",
   chevron: "M9 6l6 6-6 6",
