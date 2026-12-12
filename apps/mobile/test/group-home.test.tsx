@@ -268,6 +268,43 @@ test("an edited expense shows its new details after a reload", async () => {
   expect(await screen.findByText("Groceries and wine")).toBeTruthy();
 });
 
+describe("older expenses already on show", () => {
+  const refresh = () => act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+  const openBoth = async () => {
+    const pages: Record<string, unknown> = {
+      "": { items: [expense("e1", "Groceries")], nextCursor: "c2" },
+      c2: { items: [expense("e2", "Petrol"), expense("e3", "Taxi")], nextCursor: "c3" },
+      c3: { items: [expense("e4", "Rent")], nextCursor: null },
+    };
+    const { client } = fakeLedger(overviewRoutes(pages));
+    await renderApp(routes, client, `/groups/${G}`);
+    await fireEvent.press(await screen.findByText("Older expenses"));
+    await screen.findByText("Petrol");
+    await fireEvent.press(screen.getByText("Older expenses"));
+    await screen.findByText("Rent");
+    return pages;
+  };
+
+  test("a change to one shows after a reload, and a deleted one goes", async () => {
+    const pages = await openBoth();
+    pages.c2 = { items: [{ ...expense("e2", "Petrol and tolls"), version: 2 }], nextCursor: "c3" };
+    await refresh();
+    expect(await screen.findByText("Petrol and tolls")).toBeTruthy();
+    expect(screen.queryByText("Petrol")).toBeNull();
+    expect(screen.queryByText("Taxi")).toBeNull();
+    expect(screen.getByText("Rent")).toBeTruthy(); // as far down as before
+  });
+
+  test("if they can't be loaded again they stay, with the reason", async () => {
+    const pages = await openBoth();
+    pages.c2 = undefined;
+    await refresh();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.getByText("Petrol")).toBeTruthy();
+    expect(screen.getByText("Rent")).toBeTruthy();
+  });
+});
+
 test("the rough total in one currency is on Settle up, not here", async () => {
   const mixed = {
     currencies: [
