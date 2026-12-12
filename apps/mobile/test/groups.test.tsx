@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, testRouter, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, testRouter, waitFor, within } from "expo-router/testing-library";
 import { StyleSheet, Text } from "react-native";
 import GroupsIndex from "../src/app/(app)/(tabs)/groups";
 import NewGroup from "../src/app/(app)/groups/new";
@@ -77,6 +77,26 @@ test("creating a group posts name+currency and opens it", async () => {
   expect(post.body).toEqual({ id: app.getPathname().split("/")[2], name: "Cape Town trip", baseCurrency: "ZAR" });
   expect(post.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
   expect(await screen.findByText("Group home")).toBeTruthy();
+});
+
+test("a new group already wears its colour", async () => {
+  const { client, calls } = fakeLedger({ "POST /groups": () => json(201, {}) });
+  await renderApp(routes, client, "/groups/new");
+  expect(await screen.findByText("New group")).toBeTruthy();
+  const { backgroundColor } = StyleSheet.flatten(screen.getByTestId("form-band").props.style);
+  expect(within(screen.getByTestId("form-fields")).queryByText("Create group")).toBeNull(); // fixed at the bottom
+  await fireEvent.changeText(screen.getByLabelText("Name"), "Book club");
+  await fireEvent.press(screen.getByText("Create group"));
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(backgroundColor).toBe(groupColour(calls[0]!.body.id).light.band);
+});
+
+test("× leaves New group for the groups, even when a link opened it", async () => {
+  const { client, calls } = fakeLedger({ "GET /groups": () => json(200, []) });
+  const { app } = await renderApp(routes, client, "/groups/new");
+  await fireEvent.press(await screen.findByRole("button", { name: "Close" }));
+  expect(app.getPathname()).toBe("/groups");
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
 });
 
 test("a group needs a name", async () => {
