@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Animated, Easing, StyleSheet, Text, useWindowDimensions, View } from "react-native";
-import Svg, { Ellipse, Path } from "react-native-svg";
+import Svg, { Path } from "react-native-svg";
 import { Icon } from "../components/Icon";
+import { art } from "../mascot/art.generated";
+import { ArtPaths } from "../mascot/CatArt";
 import { font, makeStyles, space, useColors } from "../theme";
 
 // The paw comes in, presses, goes, and the stamp is left on its own for a moment. Milliseconds from the start.
@@ -12,7 +14,9 @@ const END = 1170;
 const STILL = 600; // with animations removed: how long the stamp just sits there
 const FOLD = 300;
 
-const PAW = { height: 110, scale: 0.85 };
+// The drawn paw, in its own units: the middle of its pad, and where its arm ends (it goes on to the edge of the card).
+const PAW = { px: 55, left: 0.15, top: 0.2, height: 1.9, middle: { x: 1.14, y: 1.207 }, arm: { x: 5.69, y: 0.793, width: 0.991, outline: 1.121 } };
+const MIDDLE = { x: (PAW.middle.x - PAW.left) * PAW.px, y: (PAW.middle.y - PAW.top) * PAW.px };
 const STAMP = { left: space.xl, width: 124 };
 
 /**
@@ -67,16 +71,15 @@ export function PaidStamp({ onDone, reduceMotion }: { onDone: () => void; reduce
   );
 }
 
-/** A cat's arm from the right-hand edge, its paw over the stamp. */
+/** The stamping paw, its arm carried on past the right-hand edge. */
 function ReachingPaw({ width }: { width: number }) {
-  const w = width / PAW.scale;
-  const arm = `M${w + 40} 46 C${w * 0.7} 36 ${w * 0.45} 54 84 64`;
+  const { arm } = PAW;
+  const rest = `M${arm.x} ${arm.y}H${PAW.left + width / PAW.px + 1}`;
   return (
-    <Svg width={width} height={PAW.height} viewBox={`0 0 ${w} ${PAW.height / PAW.scale}`} accessible={false}>
-      <Path d={arm} stroke="#c2410c" strokeWidth={68} strokeLinecap="round" fill="none" />
-      <Ellipse cx={66} cy={66} rx={50} ry={45} transform="rotate(-8 66 66)" fill="#f97316" stroke="#c2410c" strokeWidth={5.5} />
-      <Path d={arm} stroke="#f97316" strokeWidth={57.5} strokeLinecap="round" fill="none" />
-      <Path d="M20 56h22M22 78h22" stroke="#c2410c" strokeWidth={5.5} strokeLinecap="round" />
+    <Svg width={width} height={PAW.height * PAW.px} viewBox={`${PAW.left} ${PAW.top} ${width / PAW.px} ${PAW.height}`} accessible={false}>
+      <Path d={rest} stroke="#c2410c" strokeWidth={arm.outline} />
+      <ArtPaths layer={art.stampPaw} />
+      <Path d={rest} stroke="#f97316" strokeWidth={arm.width} />
     </Svg>
   );
 }
@@ -144,7 +147,7 @@ const useStyles = makeStyles((c) => ({
   ink: { flexDirection: "row", alignItems: "center", gap: space.sm, borderWidth: 3, borderColor: c.owed, borderRadius: 11, paddingVertical: 5, paddingLeft: 10, paddingRight: 14, backgroundColor: c.card, transform: [{ rotate: "-6deg" }] },
   paid: { fontSize: font.xl, fontWeight: "700", color: c.owed },
   // Its pad is over the middle of the stamp.
-  paw: { position: "absolute", left: STAMP.left + STAMP.width / 2 - 66 * PAW.scale, top: "50%", marginTop: -66 * PAW.scale },
+  paw: { position: "absolute", left: STAMP.left + STAMP.width / 2 - MIDDLE.x, top: "50%", marginTop: -MIDDLE.y },
   square: { alignItems: "center", gap: space.lg, paddingVertical: space.xl },
   big: { borderWidth: 4, borderRadius: 14, paddingVertical: space.sm, paddingLeft: 14, paddingRight: 18, backgroundColor: "transparent" },
   bigText: { fontSize: font.title, fontWeight: "700" },
