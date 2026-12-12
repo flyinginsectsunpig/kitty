@@ -1,9 +1,9 @@
 import type { SpinDto } from "@kitty/api-client";
 import { activitySentence, spinActivity } from "@kitty/core";
 import { StyleSheet, Text, View } from "react-native";
-import { GroupNav } from "../../../../components/GroupNav";
-import { Card, LoadState, Screen } from "../../../../components/Screen";
+import { Card, LoadState } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
+import { GroupPage } from "../../../../groups/GroupPage";
 import { useLoad } from "../../../../hooks/useLoad";
 import { useLedger } from "../../../../ledger";
 import { font, makeStyles, space } from "../../../../theme";
@@ -17,8 +17,7 @@ export default function ActivityScreen() {
   const feed = useLoad(() => ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: group.id }, query: { limit: 100 } } }), [ledger, group.id]);
 
   return (
-    <Screen onRefresh={() => void feed.reload()} refreshing={feed.loading && feed.data !== null}>
-      <GroupNav groupId={group.id} active="/activity" />
+    <GroupPage tab="/activity" onRefresh={() => void feed.reload()} refreshing={feed.loading && feed.data !== null}>
       <LoadState state={feed}>
         {(entries) => (
           <Card>
@@ -38,7 +37,7 @@ export default function ActivityScreen() {
           </Card>
         )}
       </LoadState>
-    </Screen>
+    </GroupPage>
   );
 }
 

@@ -8,10 +8,10 @@ import { ActionTile } from "../../../../components/ActionTile";
 import { BalanceSummary } from "../../../../components/BalanceSummary";
 import { Button } from "../../../../components/Button";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
-import { GroupNav } from "../../../../components/GroupNav";
 import { PlainEntry } from "../../../../components/PlainEntry";
-import { Card, LoadState, Screen } from "../../../../components/Screen";
+import { Card, LoadState } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
+import { GroupPage } from "../../../../groups/GroupPage";
 import { problemMessage } from "../../../../hooks/useAction";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
 import { OfflineNote } from "../../../../components/OfflineNote";
@@ -48,8 +48,7 @@ export default function GroupOverview() {
   useReloadOnReturn(state.reload); // back from adding or editing an expense: show the change
 
   return (
-    <Screen onRefresh={() => void syncNow().finally(() => void state.reload())} refreshing={state.loading && state.data !== null}>
-      <GroupNav groupId={groupId} active="" />
+    <GroupPage tab="" onRefresh={() => void syncNow().finally(() => void state.reload())} refreshing={state.loading && state.data !== null}>
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
       {state.data && <BalanceSummary balances={state.data.balances} meId={me.id} />}
       <View style={styles.actions}>
@@ -112,7 +111,7 @@ export default function GroupOverview() {
           </>
         )}
       </LoadState>
-    </Screen>
+    </GroupPage>
   );
 }
 

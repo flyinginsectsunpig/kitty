@@ -3,9 +3,10 @@ import { Stack, useLocalSearchParams } from "expo-router";
 import { Text, View } from "react-native";
 import { LoadState } from "../../../../components/Screen";
 import { groupContext, GroupProvider } from "../../../../group/GroupContext";
+import { groupScreenOptions } from "../../../../groups/screenOptions";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
 import { useLedger } from "../../../../ledger";
-import { font, fonts, makeStyles, space } from "../../../../theme";
+import { font, makeStyles, space } from "../../../../theme";
 
 /** Every screen inside a group shares one load of the group and the signed-in user's place in it. */
 export default function GroupLayout() {
@@ -30,7 +31,7 @@ function LoadedGroup({ id }: { id: string }) {
         if (!value) return <NotFound />;
         return (
           <GroupProvider value={value}>
-            <Stack screenOptions={{ title: group.name, headerTitleStyle: { fontFamily: fonts.bold } }} />
+            <Stack screenOptions={({ route }) => groupScreenOptions(route.name, group.name)} />
           </GroupProvider>
         );
       }}

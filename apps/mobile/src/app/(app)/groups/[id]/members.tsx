@@ -3,11 +3,11 @@ import { Share, Text, View } from "react-native";
 import { Button } from "../../../../components/Button";
 import { CopyButton } from "../../../../components/CopyButton";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
-import { GroupNav } from "../../../../components/GroupNav";
-import { Card, Screen } from "../../../../components/Screen";
+import { Card } from "../../../../components/Screen";
 import { TextField } from "../../../../components/TextField";
 import { config } from "../../../../config";
 import { useGroup } from "../../../../group/GroupContext";
+import { GroupPage } from "../../../../groups/GroupPage";
 import { useAction } from "../../../../hooks/useAction";
 import { useLedger } from "../../../../ledger";
 import { font, makeStyles, radius, space } from "../../../../theme";
@@ -18,8 +18,7 @@ export default function MembersScreen() {
   const [invite, setInvite] = useState<string | null>(null);
 
   return (
-    <Screen onRefresh={() => void reload()}>
-      <GroupNav groupId={group.id} active="/members" />
+    <GroupPage tab="/members" onRefresh={() => void reload()}>
       {invite && <InviteReady url={invite} />}
 
       <Card>
@@ -47,7 +46,7 @@ export default function MembersScreen() {
       </Card>
 
       <MyDetails />
-    </Screen>
+    </GroupPage>
   );
 }
 

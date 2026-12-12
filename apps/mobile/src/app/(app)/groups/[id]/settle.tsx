@@ -9,9 +9,9 @@ import { Checkbox } from "../../../../components/Checkbox";
 import { TextField } from "../../../../components/TextField";
 import { CopyButton } from "../../../../components/CopyButton";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
-import { GroupNav } from "../../../../components/GroupNav";
-import { Card, LoadState, Screen } from "../../../../components/Screen";
+import { Card, LoadState } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
+import { GroupPage } from "../../../../groups/GroupPage";
 import { useAction } from "../../../../hooks/useAction";
 import { useFetchRate } from "../../../../hooks/useFetchRate";
 import { useLoad } from "../../../../hooks/useLoad";
@@ -44,8 +44,7 @@ export default function SettleScreen() {
   const rank = (t: Transfer) => (t.fromMemberId === me.id ? 0 : t.toMemberId === me.id ? 1 : 2);
 
   return (
-    <Screen onRefresh={refresh} refreshing={balances.loading && balances.data !== null}>
-      <GroupNav groupId={group.id} active="/settle" />
+    <GroupPage tab="/settle" onRefresh={refresh} refreshing={balances.loading && balances.data !== null}>
       {notice && <Text style={styles.success}>{notice}</Text>}
       <LoadState state={balances}>
         {(b) => {
@@ -82,7 +81,7 @@ export default function SettleScreen() {
           );
         }}
       </LoadState>
-    </Screen>
+    </GroupPage>
   );
 }
 
