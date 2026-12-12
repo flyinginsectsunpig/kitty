@@ -22,6 +22,8 @@ var keycloak = builder.AddKeycloak("keycloak", port: 8180)
     .WithoutHttpsCertificate()
 #pragma warning restore ASPIRECERTIFICATES001
     .WithRealmImport("../../infra/keycloak")
+    .WithBindMount("../../infra/keycloak-theme/kitty", "/opt/keycloak/themes/kitty", isReadOnly: true)
+    .WithEnvironment("KC_SPI_THEME__DEFAULT", "kitty")
     .WaitFor(mailpit);
 
 var realmUrl = ReferenceExpression.Create($"{keycloak.GetEndpoint("http")}/realms/kitty");

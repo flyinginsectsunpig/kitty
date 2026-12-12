@@ -39,6 +39,7 @@ services:
       KC_HOSTNAME_ADMIN: http://localhost:8180/auth
       KC_PROXY_HEADERS: xforwarded
       KC_HEALTH_ENABLED: "true"
+      KC_SPI_THEME__DEFAULT: kitty # the sign-in pages' look; works on a realm that already exists
       KC_BOOTSTRAP_ADMIN_USERNAME: admin
       KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?set KEYCLOAK_ADMIN_PASSWORD}
       # Placeholders substituted into kitty-realm.json on first import:
@@ -62,6 +63,7 @@ services:
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-unset}
     volumes:
       - ../../infra/keycloak/kitty-realm.json:/opt/keycloak/data/import/kitty-realm.json:ro
+      - ../../infra/keycloak-theme/kitty:/opt/keycloak/themes/kitty:ro
     ports:
       - "127.0.0.1:8180:8080" # admin access via SSH tunnel only
     depends_on:

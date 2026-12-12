@@ -1,3 +1,12 @@
+{{- define "keycloak.theme.items" -}}
+{{- $root := "files/theme/kitty/" }}
+{{- range $path, $_ := .files.Glob (print $root "**") }}
+{{- if eq $.fonts (regexMatch "\\.(woff2|ico)$" $path) }}
+- key: {{ trimPrefix $root $path | replace "/" "__" }}
+  path: {{ trimPrefix $root $path }}
+{{- end }}
+{{- end }}
+{{- end -}}
 {{- define "keycloak.secret" -}}
 valueFrom:
   secretKeyRef:
@@ -21,6 +30,9 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: keycloak
+      annotations:
+        # Keycloak reads its theme when it starts, so a changed theme needs a new pod.
+        checksum/theme: {{ include (print $.Template.BasePath "/theme-configmap.yaml") . | sha256sum }}
     spec:
       initContainers:
         - name: wait-for-postgres
@@ -52,6 +64,10 @@ spec:
               value: xforwarded
             - name: KC_HEALTH_ENABLED
               value: "true"
+            # Every realm uses the Kitty theme unless it names another. A setting in kitty-realm.json would only reach new
+            # databases (see the ConfigMap).
+            - name: KC_SPI_THEME__DEFAULT
+              value: kitty
             - name: KC_BOOTSTRAP_ADMIN_USERNAME
               value: admin
             - name: KC_BOOTSTRAP_ADMIN_PASSWORD
@@ -123,7 +139,21 @@ spec:
               mountPath: /opt/keycloak/data/import/kitty-realm.json
               subPath: kitty-realm.json
               readOnly: true
+            - name: theme
+              mountPath: /opt/keycloak/themes/kitty
+              readOnly: true
       volumes:
         - name: realm
           configMap:
             name: keycloak-realm
+        - name: theme
+          projected:
+            sources:
+              - configMap:
+                  name: keycloak-theme
+                  items:
+                    {{- include "keycloak.theme.items" (dict "files" .Files "fonts" false) | nindent 20 }}
+              - configMap:
+                  name: keycloak-theme-fonts
+                  items:
+                    {{- include "keycloak.theme.items" (dict "files" .Files "fonts" true) | nindent 20 }}
