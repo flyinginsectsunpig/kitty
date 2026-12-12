@@ -75,6 +75,7 @@ export function TellKittyProvider({ groupId, children }: { groupId: string; chil
               </View>
               <ScrollView keyboardShouldPersistTaps="handled" style={styles.scroll} contentContainerStyle={styles.content}>
                 <PlainEntry
+                  key={groupId} // what was typed for one group never shows in another
                   groupId={groupId}
                   offline={!online}
                   active={open}

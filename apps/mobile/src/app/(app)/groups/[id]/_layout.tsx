@@ -1,5 +1,6 @@
 import { errorMessage, isUuid } from "@kitty/core";
 import { Stack, useLocalSearchParams } from "expo-router";
+import { Fragment } from "react";
 import { Text, View } from "react-native";
 import { LoadState } from "../../../../components/Screen";
 import { groupContext, GroupProvider } from "../../../../group/GroupContext";
@@ -33,7 +34,12 @@ function LoadedGroup({ id }: { id: string }) {
         return (
           <GroupProvider value={value}>
             <TellKittyProvider groupId={group.id}>
-              <Stack screenOptions={({ route }) => groupScreenOptions(route.name, group.name)} />
+              {/* A link to another group reuses this navigator. The key starts its screens afresh, so no figure, scroll
+                  position or half-filled form of the first group shows under the second one's name. */}
+              <Stack
+                screenOptions={({ route }) => groupScreenOptions(route.name, group.name)}
+                screenLayout={({ children }) => <Fragment key={group.id}>{children}</Fragment>}
+              />
             </TellKittyProvider>
           </GroupProvider>
         );

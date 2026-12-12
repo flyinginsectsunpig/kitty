@@ -1,4 +1,5 @@
 import type { PlainDraft } from "@kitty/core";
+import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { BackHandler, Keyboard, StyleSheet, Text } from "react-native";
 import type { AiClient } from "../src/ai";
@@ -133,6 +134,28 @@ test("an expense for another group opens that group, with the panel out of the w
   await fireEvent.press(await screen.findByText("Save"));
   await waitFor(() => expect(app.getPathname()).toBe(`/groups/${OTHER}`));
   expect(screen.queryByLabelText(SENTENCE)).toBeNull();
+});
+
+test("a link to another group, opened over this one, starts fresh: nothing typed here goes along", async () => {
+  const { app } = await start();
+  await openTellKitty();
+  await fireEvent.changeText(screen.getByLabelText(SENTENCE), "only for the flat");
+  await act(async () => router.setParams({ id: OTHER })); // what a kitty:// link does while a group is open
+  expect(await screen.findByRole("header", { name: "Trip" })).toBeTruthy();
+  expect(app.getPathname()).toBe(`/groups/${OTHER}`);
+  expect(screen.queryByLabelText(SENTENCE)).toBeNull();
+  await openTellKitty();
+  expect(screen.getByLabelText(SENTENCE).props.value).toBe("");
+});
+
+test("a link to another group starts its page at the top, with its own figures only", async () => {
+  await start();
+  await screen.findByRole("button", { name: "Tell Kitty" });
+  await fireEvent.scroll(screen.getByTestId("screen"), { nativeEvent: { contentOffset: { x: 0, y: 300 }, contentSize: { width: 360, height: 3000 }, layoutMeasurement: { width: 360, height: 800 } } });
+  expect(screen.queryByRole("button", { name: "Tell Kitty" })).toBeNull(); // folded
+  await act(async () => router.setParams({ id: OTHER }));
+  expect(await screen.findByRole("header", { name: "Trip" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Tell Kitty" })).toBeTruthy();
 });
 
 test("Edit opens the form, with the panel out of the way", async () => {

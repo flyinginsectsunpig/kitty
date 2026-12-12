@@ -61,8 +61,9 @@ export default function GroupOverview() {
       tab=""
       onRefresh={() => void syncNow().finally(() => void state.reload())}
       refreshing={state.loading && data !== null}
-      footer={<BottomBar groupId={groupId} online={online} onTell={tellKitty} />}
-      hero={mine && <Hero standing={mine} band={band} />}
+      footer={(folded) => <BottomBar groupId={groupId} online={online} onTell={tellKitty} folded={folded} />}
+      hero={mine && ((scroll) => <Hero standing={mine} band={band} {...scroll} />)}
+      small={mine?.small}
       days={byDay(pages.items, (e) => e.occurredOn, localToday()).map((d) => ({
         key: d.day,
         title: d.title,

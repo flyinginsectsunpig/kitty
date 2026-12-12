@@ -1,4 +1,4 @@
-import { View } from "react-native";
+import { Animated, View } from "react-native";
 import { artHeight, CatArt, type CatLayer } from "../mascot/CatArt";
 import { art } from "../mascot/art.generated";
 import type { StandingKind } from "./standing";
@@ -16,6 +16,8 @@ const POSES: Record<CatKind, { layers: CatLayer[]; scale: number; hidden: number
   asleep: { layers: ["asleepBack", "asleepEar", "asleepFront"], scale: 33, hidden: 6, right: 24 },
 };
 
+const DUCK = 110; // px of scrolling until it's gone
+
 const unitsWide = (layer: CatLayer) => Number(art[layer].viewBox.split(" ")[2]);
 
 /** How much of the band's width the cat takes, so the words can keep clear of it. */
@@ -26,19 +28,21 @@ export function catRoom(kind: CatKind): number {
 
 /**
  * The cat for a situation, standing behind the card at the band's lower edge. Decoration: the words say it all.
- * `lift` is how far the card reaches up over the band.
+ * `lift` is how far the card reaches up over the band. `scrollY`: it ducks behind the card as the page moves; null when
+ * animations are off, and it just scrolls away.
  */
-export function GroupCat({ kind, lift }: { kind: CatKind; lift: number }) {
+export function GroupCat({ kind, lift, scrollY }: { kind: CatKind; lift: number; scrollY: Animated.Value | null }) {
   const p = POSES[kind];
   const width = unitsWide(p.layers[0]!) * p.scale;
   const height = artHeight(art[p.layers[0]!], width);
+  const duck = scrollY && { transform: [{ translateY: scrollY.interpolate({ inputRange: [0, DUCK], outputRange: [0, height], extrapolate: "clamp" }) }] };
   return (
-    <View testID={`cat-${kind}`} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={{ position: "absolute", right: p.right, bottom: lift - p.hidden, width, height }}>
+    <Animated.View testID={`cat-${kind}`} pointerEvents="none" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[{ position: "absolute", right: p.right, bottom: lift - p.hidden, width, height }, duck]}>
       {p.layers.map((layer) => (
         <View key={layer} style={{ position: "absolute" }}>
           <CatArt layer={layer} width={width} />
         </View>
       ))}
-    </View>
+    </Animated.View>
   );
 }

@@ -1,16 +1,19 @@
 import { useRouter } from "expo-router";
-import type { ReactNode } from "react";
-import { Pressable, RefreshControl, ScrollView, Text, useColorScheme, View } from "react-native";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { Animated, Pressable, RefreshControl, Text, useColorScheme, View, type NativeScrollEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { useGroup } from "../group/GroupContext";
+import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, space } from "../theme";
 import { BAR_HEIGHT } from "./BottomBar";
 import { useBand } from "./colour";
-import { CARD_LIFT } from "./Hero";
+import { CARD_LIFT, type Hero } from "./Hero";
 import { SectionTitle } from "./ListCard";
+import { nextFold, OPEN } from "./scroll";
+import type { Standing } from "./standing";
 
 const TABS = [
   { path: "", label: "Overview" },
@@ -23,6 +26,7 @@ export type GroupTab = (typeof TABS)[number]["path"];
 
 const FACES = 4;
 const FACE = 28;
+const HANDOVER = 40; // px of scrolling while the title bar takes the amount over
 
 type Props = {
   tab: GroupTab;
@@ -30,30 +34,51 @@ type Props = {
   onRefresh?: () => void;
   refreshing?: boolean;
   /** The Overview's big answer. With it, the tabs and the answer scroll away under the title; without it, the tabs stay. */
-  hero?: ReactNode;
+  hero?: ((scroll: Pick<Parameters<typeof Hero>[0], "scrollY" | "onAmount">) => ReactNode) | null;
+  /** What the title bar shows once the hero's answer has scrolled under it. */
+  small?: Standing["small"];
   /** A list by day, after the children: each day's title sticks under the top while its day is on screen. */
   days?: { key: string; title: string; node: ReactNode }[];
   after?: ReactNode;
-  /** The bar over the bottom of the page. */
-  footer?: ReactNode;
+  /** The bar over the bottom of the page, folded while the page is being scrolled down. */
+  footer?: (folded: boolean) => ReactNode;
 };
 
 /** One of a group's four tabs: the top in the group's colour, pinned, over a scrolling page. */
-export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, days = [], after, footer }: Props) {
+export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, small, days = [], after, footer }: Props) {
   const styles = useStyles();
   const band = useBand(useGroup().group.id);
   const insets = useSafeAreaInsets();
+  const reduce = useReduceMotion();
+  const scrollY = useRef(new Animated.Value(0)).current;
+  const fold = useRef(OPEN);
+  const [folded, setFolded] = useState(false);
+  const onScroll = useMemo(
+    () =>
+      Animated.event<NativeScrollEvent>([{ nativeEvent: { contentOffset: { y: scrollY } } }], {
+        useNativeDriver: true,
+        listener: ({ nativeEvent: e }) => {
+          fold.current = nextFold(fold.current, e.contentOffset.y, e.contentSize.height, e.layoutMeasurement.height);
+          setFolded(fold.current.folded);
+        },
+      }),
+    [scrollY],
+  );
+  // How far down the big answer starts. A guess until it's been laid out, so nothing jumps.
+  const [place, setPlace] = useState({ hero: 64, amount: 34 });
   const scrollingTop = tab === "";
   // Only the scroll view's own children can stick, so the page is a flat list: the top, the content, then title, day, title, day…
   const before = scrollingTop ? 2 : 1;
   return (
     <View style={styles.page}>
       <View testID="group-band" style={{ backgroundColor: band.band }}>
-        <TitleBar />
+        <TitleBar small={small && { ...small, color: small.tone === "square" ? band.text : band[small.tone], scrollY, at: place.hero + place.amount, slides: !reduce }} />
         {!scrollingTop && <Tabs active={tab} />}
       </View>
-      <ScrollView
+      <Animated.ScrollView
         testID="screen"
+        onScroll={onScroll}
+        scrollEventThrottle={16}
         contentContainerStyle={{ paddingBottom: space.lg + insets.bottom + (footer ? BAR_HEIGHT : 0) }}
         keyboardShouldPersistTaps="handled"
         stickyHeaderIndices={days.map((_, i) => before + i * 2)}
@@ -62,7 +87,11 @@ export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, 
         {scrollingTop && (
           <View key="top" style={{ backgroundColor: band.band }}>
             <Tabs active={tab} />
-            {hero}
+            {hero && (
+              <View onLayout={({ nativeEvent: { layout } }) => setPlace((p) => ({ ...p, hero: layout.y }))}>
+                {hero({ scrollY: reduce ? null : scrollY, onAmount: (amount) => setPlace((p) => ({ ...p, amount })) })}
+              </View>
+            )}
           </View>
         )}
         <View key="content" style={[styles.content, hero != null && styles.lifted]}>
@@ -81,13 +110,15 @@ export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, 
             {after}
           </View>
         )}
-      </ScrollView>
-      {footer}
+      </Animated.ScrollView>
+      {footer?.(folded && !reduce)}
     </View>
   );
 }
 
-function TitleBar() {
+type Small = { text: string; color: string; scrollY: Animated.Value; at: number; slides: boolean };
+
+function TitleBar({ small }: { small?: Small | null }) {
   const styles = useStyles();
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -103,10 +134,31 @@ function TitleBar() {
       <Text accessibilityRole="header" style={styles.name} numberOfLines={1}>
         {group.name}
       </Text>
-      <Faces names={group.members.map((m) => m.displayName)} edge={band.band} />
+      <View>
+        <Animated.View style={small && { opacity: handOver(small, 1, 0) }}>
+          <Faces names={group.members.map((m) => m.displayName)} edge={band.band} />
+        </Animated.View>
+        {small && (
+          // The hero's answer again, for the eyes: a screen reader has already heard it.
+          <Animated.View
+            testID="small-amount"
+            importantForAccessibility="no-hide-descendants"
+            accessibilityElementsHidden
+            style={[styles.small, { opacity: handOver(small, 0, 1) }, small.slides && { transform: [{ translateY: handOver(small, 10, 0) }] }]}
+          >
+            <Text style={[styles.smallText, { color: small.color }]} numberOfLines={1}>
+              {small.text}
+            </Text>
+          </Animated.View>
+        )}
+      </View>
     </View>
   );
 }
+
+/** From one value to the other as the big answer goes under the bar; all at once when animations are off. */
+const handOver = ({ scrollY, at, slides }: Small, before: number, after: number) =>
+  scrollY.interpolate({ inputRange: slides ? [at, at + HANDOVER] : [at + HANDOVER / 2, at + HANDOVER / 2 + 1], outputRange: [before, after], extrapolate: "clamp" });
 
 /** The members' faces, small and overlapping. Decoration: People has the list, so a screen reader skips them. */
 function Faces({ names, edge }: { names: string[]; edge: string }) {
@@ -164,7 +216,9 @@ const useStyles = makeStyles((c) => ({
   title: { flexDirection: "row", alignItems: "center", gap: space.xs, paddingLeft: space.xs, paddingRight: space.lg, paddingBottom: space.xs },
   back: { width: 48, height: 48, alignItems: "center", justifyContent: "center" },
   name: { flex: 1, fontSize: font.lg + 1, fontWeight: "700", color: c.text },
-  faces: { flexDirection: "row", alignItems: "center" },
+  faces: { flexDirection: "row", alignItems: "center", justifyContent: "flex-end", height: FACE + 4 },
+  small: { height: FACE + 4, marginTop: -(FACE + 4), alignItems: "flex-end", justifyContent: "center" }, // over the faces; the wider one sets the width
+  smallText: { fontSize: font.base, fontWeight: "700" },
   face: { borderWidth: 2, borderRadius: FACE },
   overlap: { marginLeft: -10 },
   more: { marginLeft: space.xs, fontSize: font.sm, fontWeight: "600", color: c.muted },
