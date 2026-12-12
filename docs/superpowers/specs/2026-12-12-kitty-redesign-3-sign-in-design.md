@@ -45,7 +45,7 @@ Look and approach agreed with the owner on 2026-12-12. Follows pieces 1 and 2 (H
 ## Approaches
 
 1. **Theme files on the stock image (chosen).** A folder in the repo, loaded the way the realm file is. No new image or
-   dependency. The cost: a copied template must be checked again when Keycloak is upgraded.
+   dependency. The cost: copied templates must be checked again when Keycloak is upgraded.
 2. **Our own Keycloak image.** The theme and Keycloak ship together, but it is another image to build, scan and patch, and
    a flaw in its base image could block deploys.
 3. **Keycloakify (React).** Nicest for many custom pages, but adds a large dependency and a Java build for a few simple ones.
@@ -55,8 +55,10 @@ Look and approach agreed with the owner on 2026-12-12. Follows pieces 1 and 2 (H
 ### 1. The theme
 
 - It lives in `infra/keycloak-theme/kitty/`, and builds on Keycloak's `keycloak.v2` theme.
-- **One template is copied: `template.ftl`**, the layout every page goes through. The individual pages stay Keycloak's own,
-  so passkeys, password managers and error handling keep working. A comment records the version it was copied from.
+- **Three templates are copied.** `template.ftl` is the layout every page goes through. `login-reset-password.ftl` and
+  `login-update-password.ftl` (about 30 lines each) are copied only for their buttons: Keycloak gives both the same
+  "Submit" label, so "Email me a link" and "Save password" need their own. Every other page stays Keycloak's own, so
+  passkeys, password managers and error handling keep working. A comment in each records the version it was copied from.
 - The layout adds the "Kitty" name, the cat, and a short line under the title. The rest is one stylesheet, one script and a
   messages file.
 - **Colours, corners and font** come from `apps/mobile/src/theme.ts`: the peach page is `#fed7aa` with `#fdba74` paw
@@ -90,7 +92,7 @@ Playful in the frame, plain where it matters. Keycloak's other messages stay.
 | Page | Title | Line under it | Button |
 |---|---|---|---|
 | Sign in | Welcome back | Who owes what? Let's see. | Sign in |
-| Create account | Join Kitty | Then invite your people. | Create account |
+| Create account | Join Kitty | Then invite your people. | Create an account |
 | Forgot password | Forgot it? | We'll email you a link. | Email me a link |
 | Verify email | Check your email | (none) | (Keycloak's link to send it again) |
 | New password | New password | Pick one you'll remember. | Save password |
@@ -148,4 +150,4 @@ These keep Keycloak's own page templates, so there is less to maintain:
 - How the CSS overrides are organised, and the exact eye and paw distances (the mockup is the guide).
 - How the art is split into layers, and how the fonts are cut down (a one-off command, recorded in the theme's README).
 - `deploy.yml` and `e2e.yml` must also run when `infra/keycloak-theme/**` changes.
-- The runbook gets a short note: after a Keycloak upgrade, compare `template.ftl` with the new stock version.
+- The runbook gets a short note: after a Keycloak upgrade, compare the copied templates with the new stock versions.
