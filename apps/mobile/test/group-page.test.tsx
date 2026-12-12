@@ -42,6 +42,10 @@ test("the top shows the group's name on its colour", async () => {
 
 test("the four tabs draw their own top and don't slide; the other screens keep the plain header", () => {
   for (const tab of ["index", "settle", "members", "activity"]) expect(groupScreenOptions(tab, "Flat 4B")).toMatchObject({ headerShown: false, animation: "none" });
+  for (const form of ["expenses/new", "expenses/[expenseId]", "recurring/[scheduleId]"]) {
+    expect(groupScreenOptions(form, "Flat 4B").headerShown).toBe(false);
+    expect(groupScreenOptions(form, "Flat 4B").animation).toBeUndefined(); // a form slides in like any page
+  }
   for (const other of ["roulette", "wrapped", "table/new"]) expect(groupScreenOptions(other, "Flat 4B")).toMatchObject({ title: "Flat 4B" });
   expect(groupScreenOptions("roulette", "Flat 4B").headerShown).toBeUndefined();
 });

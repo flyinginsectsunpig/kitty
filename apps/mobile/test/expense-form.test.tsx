@@ -1,8 +1,11 @@
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
-import { Alert, Text } from "react-native";
+import { router } from "expo-router";
+import { Alert, ScrollView, Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import EditExpense from "../src/app/(app)/groups/[id]/expenses/[expenseId]";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
+import { sizeToFit } from "../src/components/FormPage";
+import { groupColour } from "../src/groups/colour";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
 import { pickDate } from "./support/pick-date";
@@ -87,7 +90,7 @@ test("editing sends the version and shows version_conflict text on 409", async (
   );
   await renderApp(routes, client, `/groups/${G}/expenses/${E}`);
   expect(await screen.findByDisplayValue("Dinner")).toBeTruthy();
-  expect(screen.getByDisplayValue("300.00")).toBeTruthy();
+  expect(screen.getByDisplayValue("300,00")).toBeTruthy();
   await fireEvent.changeText(screen.getByLabelText("What was it for?"), "Dinner out");
   await fireEvent.press(screen.getByText(/^Save changes/));
   expect(await screen.findByText("Someone else changed this expense. Reload to see their version.")).toBeTruthy();
@@ -115,6 +118,16 @@ test("delete asks for confirmation and returns to the group", async () => {
   alert.mockRestore();
 });
 
+test("editing keeps Save below the scrolling part, and Delete at the end of it", async () => {
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/expenses/${E}`]: () => json(200, saved) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/${E}`);
+  expect(await screen.findByText("Edit expense")).toBeTruthy();
+  const form = within(screen.getByTestId("form-fields"));
+  expect(form.queryByText(/^Save changes/)).toBeNull();
+  expect(screen.getByText(/^Save changes/)).toBeTruthy();
+  expect(form.getByText("Delete expense")).toBeTruthy();
+});
+
 test("an itemized expense is shown read-only with delete", async () => {
   const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/expenses/${E}`]: () => json(200, { ...saved, split: { method: "itemized", participants: [] } }) }));
   await renderApp(routes, client, `/groups/${G}/expenses/${E}`);
@@ -128,7 +141,7 @@ describe("foreign currency", () => {
 
   async function fillForeign() {
     await fillNew();
-    await fireEvent.press(screen.getByText("Change currency"));
+    await fireEvent.press(screen.getByLabelText("Currency: ZAR"));
     await fireEvent.press(screen.getByText("EUR"));
     await fireEvent.changeText(screen.getByLabelText("Amount"), "40");
   }
@@ -192,29 +205,162 @@ test("roulette's winner starts as the payer", async () => {
   expect(calls.find((c) => c.method === "POST")!.body.payers).toEqual([{ memberId: SAM, amountMinor: 10000 }]);
 });
 
-test("a new expense keeps Repeat and Category under More options", async () => {
+test("Date, Category and Repeat say what's chosen, and open in place", async () => {
   const { client } = fakeLedger(groupRoutes());
   await renderApp(routes, client, `/groups/${G}/expenses/new`);
-  expect(await screen.findByLabelText("What was it for?")).toBeTruthy();
-  expect(screen.queryByText("Every month")).toBeNull();
+  expect((await screen.findByLabelText("Date")).props.accessibilityValue.text).toMatch(/^Today, /);
+  expect(screen.getByLabelText("Repeat: Doesn't repeat")).toBeTruthy();
   expect(screen.queryByText("Groceries")).toBeNull();
 
-  await fireEvent.press(screen.getByRole("button", { name: /^More options/ }));
-  expect(screen.getByText("Every month")).toBeTruthy();
-  expect(screen.getByText("Groceries")).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText("Category: Other"));
+  expect(screen.getByLabelText("Category: Other").props.accessibilityState).toMatchObject({ expanded: true });
+  await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
+  expect(screen.getByLabelText("Category: Groceries").props.accessibilityState).toMatchObject({ expanded: false });
+  expect(screen.queryByRole("radio", { name: "Transport" })).toBeNull();
+
+  await fireEvent.press(screen.getByLabelText("Category: Groceries"));
+  await fireEvent.press(screen.getByLabelText("Repeat: Doesn't repeat"));
+  expect(screen.getByRole("radio", { name: "Every month" })).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "Transport" })).toBeNull(); // one open at a time
 });
 
-test("editing an expense with a category shows it without opening anything", async () => {
+test("opening the choices at the end scrolls them into view, once", async () => {
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  const form = await screen.findByTestId("form-fields");
+  const toEnd = jest.spyOn(ScrollView.prototype as unknown as { scrollToEnd: () => void }, "scrollToEnd").mockImplementation(() => {});
+  await fireEvent(form, "contentSizeChange", 400, 900);
+  expect(toEnd).not.toHaveBeenCalled();
+  await fireEvent.press(screen.getByLabelText("Repeat: Doesn't repeat"));
+  await fireEvent(screen.getByTestId("form-fields"), "contentSizeChange", 400, 1000);
+  expect(toEnd).toHaveBeenCalledTimes(1);
+  await fireEvent(screen.getByTestId("form-fields"), "contentSizeChange", 400, 1050); // a problem, a rate…: leave the page alone
+  expect(toEnd).toHaveBeenCalledTimes(1);
+  toEnd.mockRestore();
+});
+
+test("the icon follows the category", async () => {
   const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/expenses/${E}`]: () => json(200, saved) }));
   await renderApp(routes, client, `/groups/${G}/expenses/${E}`);
-  expect(await screen.findByText("Food")).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /^More options/ })).toBeNull();
+  expect(await screen.findByTestId("what-icon-food")).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText("Category: Food"));
+  await fireEvent.press(screen.getByRole("radio", { name: "Transport" }));
+  expect(screen.getByTestId("what-icon-transport")).toBeTruthy();
+  expect(screen.queryByTestId("what-icon-food")).toBeNull();
+});
+
+test("currency is a pill that opens the list", async () => {
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/fx-rate`]: () => json(503, { code: "fx_rate_unavailable" }) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fireEvent.press(await screen.findByLabelText("Currency: ZAR"));
+  await fireEvent.press(screen.getByRole("radio", { name: "EUR" }));
+  expect(screen.getByLabelText("Currency: EUR")).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: "GBP" })).toBeNull(); // folded away again
+});
+
+test("a saved amount opens with a comma, and saving it unchanged sends the same cents", async () => {
+  const exact = { method: "exact", participants: [{ memberId: ME, value: 12050 }, { memberId: SAM, value: 17950 }] };
+  const { client, calls } = fakeLedger(
+    groupRoutes({
+      [`GET /groups/${G}/expenses/${E}`]: () => json(200, { ...saved, split: exact }),
+      [`PUT /groups/${G}/expenses/${E}`]: () => json(200, saved),
+    }),
+  );
+  await renderApp(routes, client, `/groups/${G}/expenses/${E}`);
+  expect((await screen.findByLabelText("Amount")).props.value).toBe("300,00");
+  expect(screen.getByLabelText("You amount").props.value).toBe("120,50");
+  expect(screen.getByLabelText("Sam amount").props.value).toBe("179,50");
+  await fireEvent.press(screen.getByText(/^Save changes/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(calls.find((c) => c.method === "PUT")!.body).toMatchObject({ amountMinor: 30000, split: exact });
+});
+
+test("the keyboard opens on the amount of a new expense, and not of a saved one", async () => {
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/expenses/${E}`]: () => json(200, saved) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  expect((await screen.findByLabelText("Amount")).props.autoFocus).toBe(true);
+  await act(async () => router.replace(`/groups/${G}/expenses/${E}`));
+  expect(await screen.findByDisplayValue("Dinner")).toBeTruthy();
+  expect(screen.getByLabelText("Amount").props.autoFocus).toBe(false);
+});
+
+test("a long amount shrinks to fit, and never below a readable size", () => {
+  expect(sizeToFit("R640,00", 300)).toBe(50);
+  const long = sizeToFit("R1234567,89", 200);
+  expect(long).toBeLessThan(50);
+  expect(long).toBeGreaterThanOrEqual(22);
+  expect(sizeToFit("R".padEnd(60, "9"), 200)).toBe(22);
+});
+
+test("a repeat can have an end date, and lose it", async () => {
+  const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/recurring`]: () => json(201, {}) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  expect(screen.queryByLabelText("Ends (optional)")).toBeNull();
+  await fireEvent.press(screen.getByLabelText("Repeat: Doesn't repeat"));
+  await fireEvent.press(screen.getByRole("radio", { name: "Every month" }));
+  expect(screen.getByLabelText("Repeat: Every month").props.accessibilityState).toMatchObject({ expanded: false });
+  await pickDate("Ends (optional)", "2027-06-01");
+  expect(screen.getByText("1 Jun 2027")).toBeTruthy();
+  await fireEvent.press(screen.getByText("Clear"));
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ frequency: "monthly", endsOn: null });
+});
+
+test("a problem shows above Save, in today's words", async () => {
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fireEvent.changeText(await screen.findByLabelText("Amount"), "100");
+  expect(screen.getByText("Say what it was for.")).toBeTruthy();
+  expect(within(screen.getByTestId("form-fields")).queryByText("Say what it was for.")).toBeNull();
+});
+
+test("who paid is picked by face", async () => {
+  const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  const paidBy = within(screen.getByLabelText("Paid by"));
+  expect(paidBy.getByRole("radio", { name: "You" }).props.accessibilityState).toMatchObject({ selected: true });
+  await fireEvent.press(paidBy.getByRole("radio", { name: "Sam" }));
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(calls.find((c) => c.method === "POST")!.body.payers).toEqual([{ memberId: SAM, amountMinor: 10000 }]);
+});
+
+test("leaving someone out of the split moves the shares", async () => {
+  const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  expect(screen.getAllByText(/^R\s50,00$/)).toHaveLength(2);
+  await fireEvent.press(screen.getByRole("checkbox", { name: "Sam" }));
+  expect(screen.queryByText(/^R\s50,00$/)).toBeNull();
+  expect(screen.getByText(/^R\s100,00$/)).toBeTruthy();
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(calls.find((c) => c.method === "POST")!.body.split.participants).toEqual([{ memberId: ME, value: null }]);
+});
+
+test("the × closes the form without saving", async () => {
+  const { client, calls } = fakeLedger(groupRoutes());
+  const { app } = await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(app.getPathname()).toBe(`/groups/${G}`); // opened from a link, there's nothing behind it: the group
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(0);
+});
+
+test("the top wears the group's colour", async () => {
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  expect(await screen.findByTestId("form-band")).toHaveStyle({ backgroundColor: groupColour(G).light.band });
 });
 
 test("on a new expense, Save stays on screen below the scrolling form", async () => {
   const { client } = fakeLedger(groupRoutes());
   await renderApp(routes, client, `/groups/${G}/expenses/new`);
-  const form = await screen.findByTestId("expense-fields");
+  const form = await screen.findByTestId("form-fields");
   expect(within(form).queryByText(/^Save expense/)).toBeNull();
   expect(screen.getByText(/^Save expense/)).toBeTruthy();
 });

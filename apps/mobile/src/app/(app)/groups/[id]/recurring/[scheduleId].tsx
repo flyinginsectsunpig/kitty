@@ -1,18 +1,23 @@
 import type { RecurringDto, RecurringWriteDto } from "@kitty/api-client";
 import { errorMessage, isUuid, recurringForm } from "@kitty/core";
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback } from "react";
-import { Alert, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useCallback, type ReactNode } from "react";
+import { Alert, Text } from "react-native";
 import { Button } from "../../../../../components/Button";
 import { ErrorBanner } from "../../../../../components/ErrorBanner";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
-import { LoadState, Screen } from "../../../../../components/Screen";
+import { FormPage } from "../../../../../components/FormPage";
+import { LoadState } from "../../../../../components/Screen";
 import { useGroup } from "../../../../../group/GroupContext";
+import { formPeople } from "../../../../../group/people";
+import { useCloseForm } from "../../../../../group/useCloseForm";
 import { useAction } from "../../../../../hooks/useAction";
 import { useFetchRate } from "../../../../../hooks/useFetchRate";
 import { useLoad } from "../../../../../hooks/useLoad";
 import { useLedger } from "../../../../../ledger";
-import { font, makeStyles, space } from "../../../../../theme";
+import { font, makeStyles } from "../../../../../theme";
+
+const TITLE = "Repeating expense";
 
 /** A repeating expense: edit it (as the expense form), pause or resume it, or stop it. */
 export default function RecurringScreen() {
@@ -20,11 +25,21 @@ export default function RecurringScreen() {
   const { scheduleId } = useLocalSearchParams<{ scheduleId: string }>();
   if (!isUuid(scheduleId))
     return (
-      <Screen>
+      <Plain>
         <Text style={styles.muted}>{errorMessage("not_found")}</Text>
-      </Screen>
+      </Plain>
     );
   return <Loaded scheduleId={scheduleId} />;
+}
+
+/** The top on its own, for everything that isn't the form. */
+function Plain({ children }: { children: ReactNode }) {
+  const { group } = useGroup();
+  return (
+    <FormPage groupId={group.id} title={TITLE} onClose={useCloseForm()}>
+      {children}
+    </FormPage>
+  );
 }
 
 function Loaded({ scheduleId }: { scheduleId: string }) {
@@ -34,23 +49,22 @@ function Loaded({ scheduleId }: { scheduleId: string }) {
     () => ledger.GET("/groups/{groupId}/recurring/{scheduleId}", { params: { path: { groupId: group.id, scheduleId } } }),
     [ledger, group.id, scheduleId],
   );
+  const s = schedule.data;
+  if (s !== null && !schedule.notFound) return <Editor key={`${s.id}:${s.version}`} schedule={s} reload={schedule.reload} reloadError={schedule.error} />;
   return (
-    <Screen>
-      <Stack.Screen options={{ title: "Repeating expense" }} />
-      <LoadState state={schedule}>{(s) => <Editor key={`${s.id}:${s.version}`} schedule={s} reload={schedule.reload} />}</LoadState>
-    </Screen>
+    <Plain>
+      <LoadState state={schedule}>{() => null}</LoadState>
+    </Plain>
   );
 }
 
-function Editor({ schedule: s, reload }: { schedule: RecurringDto; reload: () => Promise<void> | void }) {
-  const styles = useStyles();
+function Editor({ schedule: s, reload, reloadError }: { schedule: RecurringDto; reload: () => Promise<void> | void; reloadError: string | null }) {
   const ledger = useLedger();
   const router = useRouter();
   const { group, me } = useGroup();
   const fetchRate = useFetchRate(group.id);
   const path = { params: { path: { groupId: group.id, scheduleId: s.id } } };
   const { form, frequency, endsOn } = recurringForm(s, group.members.map((m) => m.id), me.id);
-  const members = group.members.map((m) => ({ id: m.id, displayName: m.id === me.id ? "You" : m.displayName }));
 
   const saveRecurring = useCallback(
     (body: RecurringWriteDto, key: string) => ledger.PUT("/groups/{groupId}/recurring/{scheduleId}", { ...path, body, headers: { "Idempotency-Key": key } }),
@@ -74,6 +88,7 @@ function Editor({ schedule: s, reload }: { schedule: RecurringDto; reload: () =>
       [ledger, group.id, s.id],
     ),
   );
+  const close = useCloseForm();
   const back = () => router.dismissTo(`/groups/${group.id}`);
 
   const confirmStop = () =>
@@ -83,33 +98,35 @@ function Editor({ schedule: s, reload }: { schedule: RecurringDto; reload: () =>
     ]);
 
   return (
-    <View style={styles.wrap}>
-      <Text style={styles.muted}>
-        {s.paused ? "Paused: nothing is added until you resume it." : "Changes apply to the next ones; expenses already added stay as they are."}
-      </Text>
-      <ExpenseForm
-        members={members}
-        initial={form}
-        submitLabel="Save changes"
-        saveRecurring={saveRecurring}
-        onSaved={back}
-        groupCurrency={group.baseCurrency}
-        fetchRate={fetchRate}
-        repeat={{ initial: frequency, endsOn, dateLocked: s.lastAddedOn !== null, required: true }}
-      />
-      <ErrorBanner message={toggle.error ?? stop.error} />
-      <Button
-        title={s.paused ? "Resume" : "Pause"}
-        variant="secondary"
-        busy={toggle.busy}
-        onPress={() => void toggle.run().then((r) => r.ok && reload())}
-      />
-      <Button title="Stop repeating" variant="danger" busy={stop.busy} onPress={confirmStop} />
-    </View>
+    <ExpenseForm
+      groupId={group.id}
+      title={TITLE}
+      onClose={close}
+      note={s.paused ? "Paused: nothing is added until you resume it." : "Changes apply to the next ones; expenses already added stay as they are."}
+      members={formPeople(group, me.id)}
+      initial={form}
+      submitLabel="Save changes"
+      saveRecurring={saveRecurring}
+      onSaved={back}
+      groupCurrency={group.baseCurrency}
+      fetchRate={fetchRate}
+      repeat={{ initial: frequency, endsOn, dateLocked: s.lastAddedOn !== null, required: true }}
+      after={
+        <>
+          <ErrorBanner message={toggle.error ?? stop.error ?? reloadError} />
+          <Button
+            title={s.paused ? "Resume" : "Pause"}
+            variant="secondary"
+            busy={toggle.busy}
+            onPress={() => void toggle.run().then((r) => r.ok && reload())}
+          />
+          <Button title="Stop repeating" variant="danger" busy={stop.busy} onPress={confirmStop} />
+        </>
+      }
+    />
   );
 }
 
 const useStyles = makeStyles((c) => ({
-  wrap: { gap: space.md },
   muted: { fontSize: font.sm, color: c.muted },
 }));

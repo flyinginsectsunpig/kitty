@@ -1,6 +1,6 @@
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
-import { Animated, Pressable, RefreshControl, Text, useColorScheme, useWindowDimensions, View, type ScrollView, type NativeScrollEvent } from "react-native";
+import { Animated, Pressable, RefreshControl, Text, useWindowDimensions, View, type ScrollView, type NativeScrollEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
@@ -209,9 +209,8 @@ function Tabs({ active }: { active: GroupTab }) {
   const router = useRouter();
   const { group } = useGroup();
   const { online } = useOffline(); // only the overview opens offline (from its saved copy)
-  const dark = useColorScheme() === "dark";
   return (
-    <View style={[styles.tabs, { backgroundColor: dark ? "rgba(0,0,0,0.28)" : "rgba(255,255,255,0.55)" }]} accessibilityRole="tablist">
+    <View style={styles.tabs} accessibilityRole="tablist">
       {TABS.map((t) => {
         const selected = t.path === active;
         const off = !online && !selected && t.path !== "";
@@ -249,7 +248,7 @@ const useStyles = makeStyles((c) => ({
   face: { borderWidth: 2, borderRadius: FACE },
   overlap: { marginLeft: -10 },
   more: { marginLeft: space.xs, fontSize: font.sm, fontWeight: "600", color: c.muted },
-  tabs: { flexDirection: "row", gap: space.xs, padding: space.xs, borderRadius: 12, marginHorizontal: space.lg, marginTop: space.xs, marginBottom: space.md },
+  tabs: { flexDirection: "row", gap: space.xs, padding: space.xs, borderRadius: 12, marginHorizontal: space.lg, marginTop: space.xs, marginBottom: space.md, backgroundColor: c.bandBox },
   tab: { flex: 1, minHeight: 40, borderRadius: 8, alignItems: "center", justifyContent: "center", paddingHorizontal: space.xs },
   selected: { backgroundColor: c.card },
   off: { opacity: 0.4 },

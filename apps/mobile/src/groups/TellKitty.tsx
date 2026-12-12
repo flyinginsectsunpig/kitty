@@ -1,9 +1,10 @@
 import { usePathname } from "expo-router";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { BackHandler, Keyboard, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../components/Icon";
 import { PlainEntry } from "../components/PlainEntry";
+import { useKeyboardTop } from "../hooks/useKeyboardTop";
 import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, space, useColors } from "../theme";
 
@@ -29,7 +30,7 @@ export function TellKittyProvider({ groupId, children }: { groupId: string; chil
   const [open, setOpen] = useState(false);
   const [used, setUsed] = useState(false); // drawn from the first time it's opened, then kept
   const [height, setHeight] = useState(0);
-  const keyboardTop = useKeyboardTop();
+  const keyboardTop = useKeyboardTop(); // the sheet runs on behind the keyboard
   const handlers = useRef<Handlers | null>(null);
   const value = useMemo(
     () => ({
@@ -92,20 +93,6 @@ export function TellKittyProvider({ groupId, children }: { groupId: string; chil
       )}
     </TellKittyContext.Provider>
   );
-}
-
-/** Where the keyboard starts, from the top of the window; Infinity when it's down. The sheet runs on behind it. */
-function useKeyboardTop(): number {
-  const [top, setTop] = useState(Infinity);
-  useEffect(() => {
-    const shown = Keyboard.addListener("keyboardDidShow", (e) => setTop(e.endCoordinates.screenY));
-    const hidden = Keyboard.addListener("keyboardDidHide", () => setTop(Infinity));
-    return () => {
-      shown.remove();
-      hidden.remove();
-    };
-  }, []);
-  return top;
 }
 
 /** For the page under the panel: hear about what's saved in it, and get the function that raises it. */

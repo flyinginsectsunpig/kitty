@@ -1,18 +1,19 @@
 import { Pressable, Text, View } from "react-native";
 import { font, makeStyles, space } from "../theme";
 
-/** Pick one of a few options (a native stand-in for a select). */
-export function Chips<T extends string>({ label, options, value, onChange, render = (o) => o }: {
+/** Pick one of a few options (a native stand-in for a select). `bare`: the label is already written next to it. */
+export function Chips<T extends string>({ label, options, value, onChange, render = (o) => o, bare = false }: {
   label: string;
   options: readonly T[];
   value: T;
   onChange: (value: T) => void;
   render?: (option: T) => string;
+  bare?: boolean;
 }) {
   const styles = useStyles();
   return (
     <View style={styles.wrap} accessibilityRole="radiogroup" accessibilityLabel={label}>
-      <Text style={styles.label}>{label}</Text>
+      {!bare && <Text style={styles.label}>{label}</Text>}
       <View style={styles.row}>
         {options.map((o) => {
           const selected = o === value;

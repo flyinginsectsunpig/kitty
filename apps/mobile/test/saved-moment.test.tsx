@@ -283,7 +283,7 @@ test("no coin for a repeating expense", async () => {
   await fireEvent.press(await screen.findByRole("button", { name: "Add an expense" }));
   await fireEvent.changeText(await screen.findByLabelText("What was it for?"), "Rent");
   await fireEvent.changeText(screen.getByLabelText("Amount"), "640");
-  await fireEvent.press(screen.getByRole("button", { name: /^More options/ }));
+  await fireEvent.press(screen.getByLabelText(/^Repeat: /));
   await fireEvent.press(screen.getByText("Every month"));
   await fireEvent.press(screen.getByText(/^Save/));
   await screen.findByLabelText(/^Your balance/);
