@@ -23,7 +23,7 @@ test("invite creates a link and opens the share sheet with it", async () => {
   const share = jest.spyOn(Share, "share").mockResolvedValue({ action: "sharedAction" } as never);
   const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/invites`]: () => json(201, { token: "tok 1", expiresAt: "2026-11-30T00:00:00Z" }) }));
   await renderApp(routes, client, `/groups/${G}/members`);
-  await fireEvent.press(await screen.findByText("Create invite link"));
+  await fireEvent.press(await screen.findByText("Invite someone"));
   const link = `${config.webUrl}/invite/tok%201`;
   expect(await screen.findByText(link)).toBeTruthy();
   expect(share).toHaveBeenCalledWith({ message: expect.stringContaining(link) });
@@ -55,19 +55,94 @@ test("adding a placeholder shows them in the list", async () => {
     }),
   );
   await renderApp(routes, client, `/groups/${G}/members`);
-  await fireEvent.changeText(await screen.findByLabelText("Add someone by name"), "Gran");
-  await fireEvent.press(screen.getByText("Add person"));
+  expect(await screen.findByText("Add by name")).toBeTruthy();
+  expect(screen.queryByLabelText("Their name")).toBeNull();
+  await fireEvent.press(screen.getByText("Add by name"));
+  await fireEvent.changeText(screen.getByLabelText("Their name"), "Gran");
+  await fireEvent.press(screen.getByText("Add"));
   expect(await screen.findByText("Gran")).toBeTruthy();
+  expect(screen.getByLabelText("Their name").props.value).toBe(""); // ready for the next person
+  await fireEvent.press(screen.getByText("Done"));
+  expect(screen.queryByLabelText("Their name")).toBeNull();
   expect(calls.find((c) => c.method === "POST")!.body).toEqual({ displayName: "Gran" });
 });
 
-test("saving my details updates my member row", async () => {
-  const { client, calls } = fakeLedger(groupRoutes({ [`PATCH /groups/${G}/members/${ME}`]: () => json(200, {}) }));
+test("each person says whether they're on Kitty", async () => {
+  const withGran = { ...group, members: [...group.members, { id: GRAN, displayName: "Gran", userId: null, isPlaceholder: true, paymentDetails: null }] };
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}`]: () => json(200, withGran) }));
   await renderApp(routes, client, `/groups/${G}/members`);
-  await fireEvent.changeText(await screen.findByLabelText("How people pay you back"), "PayShap 082");
-  await fireEvent.press(screen.getByText("Save"));
-  expect(await screen.findByText("Saved.")).toBeTruthy();
-  expect(calls.find((c) => c.method === "PATCH")!.body).toEqual({ displayName: "Zee", paymentDetails: "PayShap 082" });
+  expect(await screen.findByText("You")).toBeTruthy();
+  expect(screen.getByText("On Kitty")).toBeTruthy();
+  expect(screen.getByText("Not on Kitty yet")).toBeTruthy();
+  expect(screen.getAllByText("Invite")).toHaveLength(1);
+});
+
+describe("how people see me here", () => {
+  const patched = { [`PATCH /groups/${G}/members/${ME}`]: () => json(200, {}) };
+  const patches = (calls: { method: string; body: unknown }[]) => calls.filter((c) => c.method === "PATCH").map((c) => c.body);
+
+  test("changing how people pay me saves it, and says so", async () => {
+    const { client, calls } = fakeLedger(groupRoutes(patched));
+    await renderApp(routes, client, `/groups/${G}/members`);
+    expect(await screen.findByText("Not added yet")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Change how people pay you back"));
+    await fireEvent.changeText(screen.getByLabelText("How people pay you back"), "PayShap 082");
+    await fireEvent.press(screen.getByText("Save"));
+    expect(await screen.findByText("Saved.")).toBeTruthy();
+    expect(screen.getByText("PayShap 082")).toBeTruthy();
+    expect(screen.queryByText("Save")).toBeNull();
+    expect(patches(calls)).toEqual([{ displayName: "Zee", paymentDetails: "PayShap 082" }]);
+  });
+
+  test("changing one detail sends the other unchanged, even straight after changing that one", async () => {
+    // The group is slow to load again, so it still has the old name.
+    const { client, calls } = fakeLedger(groupRoutes(patched));
+    await renderApp(routes, client, `/groups/${G}/members`);
+    await fireEvent.press(await screen.findByLabelText("Change your name"));
+    await fireEvent.changeText(screen.getByLabelText("Your name"), " Zed ");
+    await fireEvent.press(screen.getByText("Save"));
+    expect(await screen.findByText("Zed")).toBeTruthy();
+    await fireEvent.press(screen.getByLabelText("Change how people pay you back"));
+    expect(screen.queryByText("Saved.")).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("How people pay you back"), "FNB 9");
+    await fireEvent.press(screen.getByText("Save"));
+    expect(await screen.findByText("FNB 9")).toBeTruthy();
+    expect(patches(calls)).toEqual([
+      { displayName: "Zed", paymentDetails: "" },
+      { displayName: "Zed", paymentDetails: "FNB 9" },
+    ]);
+  });
+
+  test("Cancel puts my details back", async () => {
+    const { client, calls } = fakeLedger(groupRoutes());
+    await renderApp(routes, client, `/groups/${G}/members`);
+    await fireEvent.press(await screen.findByLabelText("Change your name"));
+    await fireEvent.changeText(screen.getByLabelText("Your name"), "Zed");
+    await fireEvent.press(screen.getByText("Cancel"));
+    expect(screen.queryByText("Zed")).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Change your name"));
+    expect(screen.getByLabelText("Your name").props.value).toBe("Zee");
+    expect(patches(calls)).toEqual([]);
+  });
+
+  test("one is open at a time", async () => {
+    const { client } = fakeLedger(groupRoutes());
+    await renderApp(routes, client, `/groups/${G}/members`);
+    await fireEvent.press(await screen.findByLabelText("Change your name"));
+    await fireEvent.press(screen.getByLabelText("Change how people pay you back"));
+    expect(screen.queryByLabelText("Your name")).toBeNull();
+    expect(screen.getAllByText("Save")).toHaveLength(1);
+  });
+
+  test("an empty name is refused", async () => {
+    const { client, calls } = fakeLedger(groupRoutes());
+    await renderApp(routes, client, `/groups/${G}/members`);
+    await fireEvent.press(await screen.findByLabelText("Change your name"));
+    await fireEvent.changeText(screen.getByLabelText("Your name"), "  ");
+    await fireEvent.press(screen.getByText("Save"));
+    expect(await screen.findByText("Your name can't be empty.")).toBeTruthy();
+    expect(patches(calls)).toEqual([]);
+  });
 });
 
 test("invite preview names the group and the spot being taken over, and joining opens the group", async () => {
