@@ -1,5 +1,7 @@
 import { formatMoney } from "@kitty/money";
 import { Alert, Text, View } from "react-native";
+import { Lit } from "../groups/Lit";
+import { QUEUED_LINE } from "../groups/useSavedMoment";
 import { useOffline } from "../offline/OfflineProvider";
 import type { QueueItem } from "../offline/queue";
 import { font, makeStyles, space } from "../theme";
@@ -9,9 +11,9 @@ import { Card } from "./Screen";
 /**
  * Expenses saved on this phone that the ledger hasn't got yet (phase 6a). Never part of the balances: those only show
  * what the ledger accepted. `showGroup` on the groups list, where items for every group (even one you can no longer
- * open) appear.
+ * open) appear. `litId`: the one that was just saved lights up, and says what happens to it.
  */
-export function WaitingToSync({ items, showGroup = false }: { items: QueueItem[]; showGroup?: boolean }) {
+export function WaitingToSync({ items, showGroup = false, litId = null }: { items: QueueItem[]; showGroup?: boolean; litId?: string | null }) {
   const styles = useStyles();
   const { discard } = useOffline();
   if (items.length === 0) return null;
@@ -29,19 +31,21 @@ export function WaitingToSync({ items, showGroup = false }: { items: QueueItem[]
           {showGroup ? `${items.length} ${items.length === 1 ? "expense" : "expenses"} waiting to sync` : "Waiting to sync"}
         </Text>
         {items.map((item) => (
-          <View key={item.id} style={styles.row}>
-            <View style={styles.what}>
-              <Text style={styles.name}>{item.body.description}</Text>
-              <Text style={styles.small}>
-                {`${formatMoney(item.body.amountMinor, item.body.currency)} · ${item.body.occurredOn}`}
-              </Text>
-              {showGroup && <Text style={styles.small}>{item.groupName}</Text>}
-              <Text style={item.state === "failed" ? styles.failed : styles.small}>
-                {item.state === "failed" ? `Couldn't sync: ${item.lastError ?? "the ledger refused it."}` : "Waiting"}
-              </Text>
+          <Lit key={item.id} on={item.id === litId} groupId={item.groupId}>
+            <View style={styles.row}>
+              <View style={styles.what}>
+                <Text style={styles.name}>{item.body.description}</Text>
+                <Text style={styles.small}>
+                  {`${formatMoney(item.body.amountMinor, item.body.currency)} · ${item.body.occurredOn}`}
+                </Text>
+                {showGroup && <Text style={styles.small}>{item.groupName}</Text>}
+                <Text style={item.state === "failed" ? styles.failed : styles.small}>
+                  {item.state === "failed" ? `Couldn't sync: ${item.lastError ?? "the ledger refused it."}` : item.id === litId ? QUEUED_LINE : "Waiting"}
+                </Text>
+              </View>
+              <Button title="Discard" variant="secondary" accessibilityLabel={`Discard ${item.body.description}`} onPress={() => confirmDiscard(item)} />
             </View>
-            <Button title="Discard" variant="secondary" accessibilityLabel={`Discard ${item.body.description}`} onPress={() => confirmDiscard(item)} />
-          </View>
+          </Lit>
         ))}
       </Card>
     </View>

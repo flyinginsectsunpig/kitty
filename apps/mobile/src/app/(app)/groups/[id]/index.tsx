@@ -1,6 +1,7 @@
 import { describeSchedule } from "@kitty/core";
-import { Link } from "expo-router";
-import { Text, View } from "react-native";
+import { Link, useFocusEffect } from "expo-router";
+import { useCallback, useEffect } from "react";
+import { AccessibilityInfo, Text, View } from "react-native";
 import { Button } from "../../../../components/Button";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
 import { OfflineNote } from "../../../../components/OfflineNote";
@@ -20,7 +21,9 @@ import { RoundActions } from "../../../../groups/RoundActions";
 import { debtRows, standing } from "../../../../groups/standing";
 import { useTellKitty } from "../../../../groups/TellKitty";
 import { EXPENSE_PAGE, useExpensePages } from "../../../../groups/useExpensePages";
+import { useSavedMoment } from "../../../../groups/useSavedMoment";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
+import { useReduceMotion } from "../../../../hooks/useReduceMotion";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
 import { localToday } from "../../../../lib/day-month";
@@ -49,20 +52,44 @@ export default function GroupOverview() {
 
   useReloadOnReturn(state.reload); // back from adding or editing an expense: show the change
 
-  const reload = () => void state.reload();
-  const tellKitty = useTellKitty({ onChanged: reload, onSaved: reload });
+  const moment = useSavedMoment({ groupId, data: state.data, reduceMotion: useReduceMotion() });
+  const { check, cancel } = moment;
+  useFocusEffect(
+    useCallback(() => {
+      check();
+      return cancel;
+    }, [check, cancel]),
+  );
 
-  const data = state.data;
+  const reload = () => void state.reload();
+  const tellKitty = useTellKitty({
+    onChanged: reload,
+    onSaved: () => {
+      check();
+      reload();
+    },
+  });
+
+  const data = moment.shown;
   const pages = useExpensePages(groupId, data?.first ?? null);
   const mine = data && standing({ balances: data.balances, baseCurrency: group.baseCurrency, meId: me.id, nameOf, hasExpenses: data.first.items.length > 0 });
+
+  // After "Saved.": the balance it left. One that's waiting to sync hasn't changed it.
+  const waiting = pendingFor(groupId);
+  const spoken = moment.litId && !waiting.some((i) => i.id === moment.litId) ? mine?.spoken : undefined;
+  useEffect(() => {
+    if (spoken) AccessibilityInfo.announceForAccessibility(spoken);
+  }, [spoken]);
 
   return (
     <GroupPage
       tab=""
       onRefresh={() => void syncNow().finally(() => void state.reload())}
-      refreshing={state.loading && data !== null}
+      refreshing={state.loading && data !== null && !moment.coin}
+      coin={moment.coin}
+      onLanded={moment.landed}
       footer={(folded) => <BottomBar groupId={groupId} online={online} onTell={tellKitty} folded={folded} />}
-      hero={mine && ((scroll) => <Hero standing={mine} band={band} {...scroll} />)}
+      hero={mine && ((stage) => <Hero standing={mine} band={band} fade={moment.litId !== null && stage.scrollY !== null} {...stage} />)}
       small={mine?.small}
       days={byDay(pages.items, (e) => e.occurredOn, localToday()).map((d) => ({
         key: d.day,
@@ -70,7 +97,7 @@ export default function GroupOverview() {
         node: (
           <ListCard>
             {d.items.map((e) => (
-              <ExpenseRow key={e.id} expense={e} />
+              <ExpenseRow key={e.id} expense={e} lit={e.id === moment.litId} />
             ))}
           </ListCard>
         ),
@@ -87,9 +114,9 @@ export default function GroupOverview() {
     >
       {data && mine && <DebtCard standing={mine} rows={debtRows({ balances: data.balances, meId: me.id, nameOf, standing: mine })} groupId={groupId} online={online} />}
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
-      <WaitingToSync items={pendingFor(groupId)} />
+      <WaitingToSync items={waiting} litId={moment.litId} />
       <RoundActions groupId={groupId} online={online} />
-      <LoadState state={state}>
+      <LoadState state={{ ...state, data }}>
         {({ balances, tables, recurring }) => (
           <>
             {balances.converted && <ConvertedTotal converted={balances.converted} />}

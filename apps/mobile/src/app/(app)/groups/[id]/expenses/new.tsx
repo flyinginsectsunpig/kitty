@@ -3,9 +3,9 @@ import { draftToForm, newExpenseForm } from "@kitty/core";
 import { randomUUID } from "expo-crypto";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo } from "react";
-import { Alert } from "react-native";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
 import { useGroup } from "../../../../../group/GroupContext";
+import { noteSaved } from "../../../../../groups/justSaved";
 import { useFetchRate } from "../../../../../hooks/useFetchRate";
 import { useLedger } from "../../../../../ledger";
 import { useOffline } from "../../../../../offline/OfflineProvider";
@@ -40,14 +40,17 @@ export default function NewExpenseScreen() {
   // (phase 6a). A refusal from the ledger still shows in the form.
   const save = useCallback(
     async (body: ExpenseWriteDto, key: string) => {
+      const note = (queued: boolean) => noteSaved({ groupId: group.id, expenseId: body.id, amountMinor: body.amountMinor, currency: body.currency, queued });
       const queue = async () => {
         await enqueue({ id: body.id, groupId: group.id, groupName: group.name, idempotencyKey: key, body });
-        Alert.alert("Saved. It'll sync when you're back online.");
+        note(true);
         return { data: undefined, response: new Response(null, { status: 202 }) };
       };
       if (!online) return queue();
       try {
-        return await ledger.POST("/groups/{groupId}/expenses", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } });
+        const result = await ledger.POST("/groups/{groupId}/expenses", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } });
+        if (result.response.ok) note(false);
+        return result;
       } catch {
         return queue();
       }

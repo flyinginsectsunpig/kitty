@@ -27,6 +27,7 @@ import { useCallback, useEffect, useRef, useState, type ComponentRef } from "rea
 import { Text, TextInput, View } from "react-native";
 import { useAi } from "../ai";
 import { useAction } from "../hooks/useAction";
+import { noteSaved } from "../groups/justSaved";
 import { useLedger } from "../ledger";
 import { dayMonth } from "../lib/day-month";
 import { handOverDraft } from "../plain-entry/handOver";
@@ -148,15 +149,17 @@ export function PlainEntry({
 
   const save = useAction(
     useCallback(
-      (key: string) => {
+      async (key: string) => {
         // The expense id is the request's key: a retry sends the same id, so the ledger replays instead of refusing.
         const body = toExpenseWriteDto(draftToForm(draft!, { id: key }));
         if ("error" in body) throw new Error(body.error); // canSave already checked; a bug if reached
-        return ledger.POST("/groups/{groupId}/expenses", {
+        const result = await ledger.POST("/groups/{groupId}/expenses", {
           params: { path: { groupId: draft!.groupId! } },
           body,
           headers: { "Idempotency-Key": key },
         });
+        if (result.response.ok) noteSaved({ groupId: draft!.groupId!, expenseId: key, amountMinor: body.amountMinor, currency: body.currency, queued: false });
+        return result;
       },
       [ledger, draft],
     ),
