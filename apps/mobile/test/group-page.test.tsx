@@ -9,6 +9,7 @@ import { groupColour } from "../src/groups/colour";
 import { groupScreenOptions } from "../src/groups/screenOptions";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { G, group, groupRoutes } from "./support/group";
+import { fakeKeyboard } from "./support/keyboard";
 import { renderApp } from "./support/render-app";
 
 const routes = {
@@ -89,4 +90,25 @@ test("the tabs say which one is open, and swap the screen instead of stacking it
   await waitFor(() => expect(app.getPathname()).toBe(`/groups/${G}`));
   await fireEvent.press(await screen.findByRole("button", { name: "Back" }));
   await waitFor(() => expect(app.getPathname()).toBe("/groups")); // not back to People
+});
+
+test("a page you type on ends above the keyboard, so the box being typed in can be seen", async () => {
+  const keyboard = fakeKeyboard();
+  await open("/members");
+  const page = await screen.findByTestId("group-page");
+  await fireEvent(page, "layout", { nativeEvent: { layout: { height: 800 } } });
+  const cut = () => StyleSheet.flatten(screen.getByTestId("group-page").props.style).paddingBottom;
+  expect(cut()).toBe(0);
+  await keyboard.up(500);
+  expect(cut()).toBe(300);
+  await keyboard.down();
+  expect(cut()).toBe(0);
+});
+
+test("the Overview stays put under the Tell Kitty panel when the keyboard comes up", async () => {
+  const keyboard = fakeKeyboard();
+  await open("");
+  await fireEvent(await screen.findByTestId("group-page"), "layout", { nativeEvent: { layout: { height: 800 } } });
+  await keyboard.up(500);
+  expect(StyleSheet.flatten(screen.getByTestId("group-page").props.style).paddingBottom).toBe(0);
 });

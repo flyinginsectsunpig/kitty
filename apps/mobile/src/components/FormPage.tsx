@@ -1,8 +1,8 @@
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from "react";
+import { useEffect, useRef, type ComponentRef, type ReactNode } from "react";
 import { Pressable, ScrollView, Text, TextInput, useWindowDimensions, View, type TextInputProps } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useBand } from "../groups/colour";
-import { useKeyboardTop } from "../hooks/useKeyboardTop";
+import { useKeyboardCover } from "../hooks/useKeyboardCover";
 import { font, makeStyles, space, useColors } from "../theme";
 import { Icon } from "./Icon";
 
@@ -26,17 +26,15 @@ export function FormPage({ groupId, title, onClose, big, children, footer, opene
   const styles = useStyles();
   const band = useBand(groupId);
   const insets = useSafeAreaInsets();
-  const keyboardTop = useKeyboardTop();
-  const [height, setHeight] = useState(0);
+  const { covered, onLayout } = useKeyboardCover();
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
   const show = useRef(false);
   useEffect(() => {
     show.current = opened !== null; // scrolled to once it has its size, below
   }, [opened]);
-  // Whether or not Android shrinks the window for the keyboard, this is how much of the page it covers.
-  const bottom = Math.max(insets.bottom, height - keyboardTop);
+  const bottom = Math.max(insets.bottom, covered);
   return (
-    <View style={styles.page} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
+    <View testID="form-page" style={styles.page} onLayout={onLayout}>
       <View testID="form-band" style={[styles.title, { backgroundColor: band.band, paddingTop: insets.top + space.xs }]}>
         <Pressable accessibilityRole="button" accessibilityLabel="Close" onPress={onClose} style={styles.close}>
           <Icon name="close" color={band.text} size={24} />
@@ -59,7 +57,7 @@ export function FormPage({ groupId, title, onClose, big, children, footer, opene
         {big && <View style={[styles.big, { backgroundColor: band.band }]}>{big}</View>}
         <View style={[styles.content, big != null && styles.lifted]}>{children}</View>
       </ScrollView>
-      {footer && <View style={[styles.footer, { paddingBottom: space.md + bottom }]}>{footer}</View>}
+      {footer && <View testID="form-button" style={[styles.footer, { paddingBottom: space.md + bottom }]}>{footer}</View>}
     </View>
   );
 }

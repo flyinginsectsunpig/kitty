@@ -4,7 +4,7 @@ import { BackHandler, Pressable, ScrollView, StyleSheet, Text, View } from "reac
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Icon } from "../components/Icon";
 import { PlainEntry } from "../components/PlainEntry";
-import { useKeyboardTop } from "../hooks/useKeyboardTop";
+import { useKeyboardCover } from "../hooks/useKeyboardCover";
 import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, space, useColors } from "../theme";
 
@@ -29,8 +29,7 @@ export function TellKittyProvider({ groupId, children }: { groupId: string; chil
   const { online } = useOffline();
   const [open, setOpen] = useState(false);
   const [used, setUsed] = useState(false); // drawn from the first time it's opened, then kept
-  const [height, setHeight] = useState(0);
-  const keyboardTop = useKeyboardTop(); // the sheet runs on behind the keyboard
+  const { covered, onLayout } = useKeyboardCover(); // the sheet runs on behind the keyboard
   const handlers = useRef<Handlers | null>(null);
   const value = useMemo(
     () => ({
@@ -64,8 +63,8 @@ export function TellKittyProvider({ groupId, children }: { groupId: string; chil
         // Not a Modal: that would throw away what's inside each time it closed.
         <View style={[StyleSheet.absoluteFill, !open && styles.gone]} accessibilityViewIsModal={open}>
           <Pressable testID="tell-kitty-backdrop" importantForAccessibility="no" accessible={false} style={[StyleSheet.absoluteFill, styles.backdrop]} onPress={() => setOpen(false)} />
-          <View pointerEvents="box-none" testID="tell-kitty-panel" style={styles.bottom} onLayout={(e) => setHeight(e.nativeEvent.layout.height)}>
-            <View testID="tell-kitty-sheet" style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, height - keyboardTop) + space.md, marginTop: insets.top + space.xl }]}>
+          <View pointerEvents="box-none" testID="tell-kitty-panel" style={styles.bottom} onLayout={onLayout}>
+            <View testID="tell-kitty-sheet" style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, covered) + space.md, marginTop: insets.top + space.xl }]}>
               <View style={styles.top}>
                 <Text accessibilityRole="header" style={styles.title}>
                   Tell Kitty

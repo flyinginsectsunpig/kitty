@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { useGroup } from "../group/GroupContext";
+import { useKeyboardCover } from "../hooks/useKeyboardCover";
 import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, space } from "../theme";
@@ -55,6 +56,9 @@ export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, 
   const band = useBand(useGroup().group.id);
   const insets = useSafeAreaInsets();
   const reduce = useReduceMotion();
+  // Ending at the keyboard makes the page scroll to the box being typed in. The Overview has none of its own: there the
+  // keyboard is the Tell Kitty panel's, and the page behind it stays put.
+  const { covered, onLayout } = useKeyboardCover();
   const scrollY = useRef(new Animated.Value(0)).current;
   const fold = useRef(OPEN);
   const [folded, setFolded] = useState(false);
@@ -85,7 +89,7 @@ export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, 
   // Only the scroll view's own children can stick, so the page is a flat list: the top, the content, then title, day, title, day…
   const before = scrollingTop ? 2 : 1;
   return (
-    <View style={styles.page}>
+    <View testID="group-page" onLayout={onLayout} style={[styles.page, { paddingBottom: footer ? 0 : covered }]}>
       <View testID="group-band" style={{ backgroundColor: band.band }} onLayout={(e) => setBarHeight(e.nativeEvent.layout.height)}>
         <TitleBar small={small && { ...small, color: small.tone === "square" ? band.text : band[small.tone], scrollY, at: place.hero + place.amount, slides: !reduce }} />
         {!scrollingTop && <Tabs active={tab} />}

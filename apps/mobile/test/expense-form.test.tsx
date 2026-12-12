@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { router } from "expo-router";
-import { Alert, ScrollView, Text } from "react-native";
+import { Alert, ScrollView, StyleSheet, Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import EditExpense from "../src/app/(app)/groups/[id]/expenses/[expenseId]";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
@@ -8,6 +8,7 @@ import { sizeToFit } from "../src/components/FormPage";
 import { groupColour } from "../src/groups/colour";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
+import { fakeKeyboard } from "./support/keyboard";
 import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
 
@@ -363,6 +364,19 @@ test("on a new expense, Save stays on screen below the scrolling form", async ()
   const form = await screen.findByTestId("form-fields");
   expect(within(form).queryByText(/^Save expense/)).toBeNull();
   expect(screen.getByText(/^Save expense/)).toBeTruthy();
+});
+
+test("Save stays above the keyboard", async () => {
+  const keyboard = fakeKeyboard();
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fireEvent(await screen.findByTestId("form-page"), "layout", { nativeEvent: { layout: { height: 800 } } });
+  const room = () => StyleSheet.flatten(screen.getByTestId("form-button").props.style).paddingBottom as number;
+  const atRest = room();
+  await keyboard.up(500);
+  expect(room()).toBe(atRest + 300);
+  await keyboard.down();
+  expect(room()).toBe(atRest);
 });
 
 test("the date is chosen from a calendar", async () => {

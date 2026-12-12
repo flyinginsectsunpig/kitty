@@ -1,7 +1,7 @@
 import type { PlainDraft } from "@kitty/core";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { BackHandler, Keyboard, StyleSheet, Text } from "react-native";
+import { BackHandler, StyleSheet, Text } from "react-native";
 import type { AiClient } from "../src/ai";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Overview from "../src/app/(app)/groups/[id]/index";
@@ -9,6 +9,7 @@ import Members from "../src/app/(app)/groups/[id]/members";
 import { NOTICE } from "../src/components/PlainEntry";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, group, groupRoutes, ME, SAM } from "./support/group";
+import { fakeKeyboard } from "./support/keyboard";
 import { noDrafts } from "./support/no-drafts";
 import { renderApp } from "./support/render-app";
 import { openTellKitty, SENTENCE } from "./support/tell-kitty";
@@ -168,17 +169,15 @@ test("Edit opens the form, with the panel out of the way", async () => {
 });
 
 test("the sheet's contents stay above the keyboard", async () => {
-  const keyboard: Record<string, (e: unknown) => void> = {};
-  const add = Keyboard.addListener.bind(Keyboard);
-  jest.spyOn(Keyboard, "addListener").mockImplementation((event, listener) => ((keyboard[event] = listener as (e: unknown) => void), add(event, listener)));
+  const keyboard = fakeKeyboard();
   await start();
   await openTellKitty();
   await fireEvent(screen.getByTestId("tell-kitty-panel"), "layout", { nativeEvent: { layout: { height: 800 } } });
   const room = () => StyleSheet.flatten(screen.getByTestId("tell-kitty-sheet").props.style).paddingBottom as number;
   const atRest = room();
-  await act(async () => keyboard.keyboardDidShow!({ endCoordinates: { screenY: 500 } }));
+  await keyboard.up(500);
   expect(room()).toBeGreaterThanOrEqual(300);
-  await act(async () => keyboard.keyboardDidHide!({}));
+  await keyboard.down();
   expect(room()).toBe(atRest);
 });
 
