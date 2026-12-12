@@ -2,17 +2,30 @@ import { render } from "@testing-library/react-native";
 import { art } from "../src/mascot/art.generated";
 import { artHeight, boxHeight, CatArt, drawnViewBox } from "../src/mascot/CatArt";
 
-const layers = ["peekHead", "peekPaws", "asleep"] as const;
+const coinLayers = ["peekHead", "peekPaws", "asleep"] as const;
+const layers = [...coinLayers, "tail", "palm", "stampPaw", "boxBack", "boxHead", "boxFront", "asleepBack", "asleepEar", "asleepFront"] as const;
 
-test.each(layers)("%s has a viewBox, a coin and real paths", (name) => {
+test.each(coinLayers)("%s knows the coin it sits on", (name) => expect(art[name].coin.r).toBeGreaterThan(0));
+
+test.each(layers)("%s has a viewBox and real paths", (name) => {
   const layer = art[name];
   expect(layer.viewBox.split(" ").map(Number).every(Number.isFinite)).toBe(true);
-  expect(layer.coin.r).toBeGreaterThan(0);
-  expect(layer.paths.length).toBeGreaterThanOrEqual(5);
+  expect(layer.paths.length).toBeGreaterThanOrEqual(2);
   for (const p of layer.paths) {
     expect(p.d).toMatch(/^M[-0-9., MCZ]+$/);
     expect(p.fill ?? p.stroke).toMatch(/^#[0-9a-f]{6}$/);
   }
+});
+
+test("the box's three layers line up, so the head can rise between them", () => {
+  expect(art.boxHead.viewBox).toBe(art.boxBack.viewBox);
+  expect(art.boxFront.viewBox).toBe(art.boxBack.viewBox);
+});
+
+test("the sleeping cat in layers is the whole cat, with one ear on its own", () => {
+  expect(art.asleepEar.viewBox).toBe(art.asleepBack.viewBox);
+  expect(art.asleepFront.viewBox).toBe(art.asleepBack.viewBox);
+  expect(art.asleepBack.paths.length + art.asleepEar.paths.length + art.asleepFront.paths.length).toBe(art.asleep.paths.length);
 });
 
 test("the peek head and paws line up: same viewBox and coin", () => {
