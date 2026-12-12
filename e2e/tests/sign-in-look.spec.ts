@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
 import { type Page, expect, test } from "@playwright/test";
-import { createUser } from "../support/people";
+import { createUser, signIn } from "../support/people";
 
 // Keycloak's sign-in pages in Kitty's look (infra/keycloak-theme).
 // docs/superpowers/specs/2026-12-12-kitty-redesign-3-sign-in-design.md
 
 /** Opens Keycloak's sign-in page directly, the way the web app sends people there. */
-async function openSignIn(page: Page): Promise<void> {
+async function openSignIn(page: Page, more: Record<string, string> = {}): Promise<void> {
   const query = new URLSearchParams({
     client_id: "kitty-web",
     redirect_uri: `${process.env.E2E_BASE_URL}/api/auth/callback/keycloak`,
@@ -14,6 +14,7 @@ async function openSignIn(page: Page): Promise<void> {
     scope: "openid",
     code_challenge: createHash("sha256").update("e2e".repeat(20)).digest("base64url"), // the realm requires PKCE
     code_challenge_method: "S256",
+    ...more,
   });
   await page.goto(`/auth/realms/kitty/protocol/openid-connect/auth?${query}`);
   await expect(page.locator("#kc-login")).toBeVisible();
@@ -61,6 +62,30 @@ for (const [name, link, title, button] of [
     await expectTitleClearOfTheTail(page);
   });
 }
+
+test("signing in again, with your email shown, fits a 320px screen", async ({ page }) => {
+  await signIn(page, await createUser());
+  await page.setViewportSize({ width: 320, height: 640 });
+  await openSignIn(page, { prompt: "login" });
+  await expect(page.locator("#kc-attempted-username")).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+test("every box with an error is outlined in the error's colour", async ({ page }) => {
+  await openSignIn(page);
+  await page.getByRole("link", { name: "Create an account" }).click();
+  await page.locator("#email").fill("bad");
+  await page.getByRole("button", { name: "Create an account" }).click();
+  await expect(page.getByText("Invalid email address.")).toBeVisible();
+  const groups = await page.locator(".pf-v5-c-form__group:has(.pf-m-error)").evaluateAll((all) =>
+    all.map((group) => ({
+      error: getComputedStyle(group.querySelector(".pf-v5-c-helper-text__item-text")!).color,
+      outline: getComputedStyle(group.querySelector(".pf-v5-c-form-control")!).borderTopColor,
+    })),
+  );
+  expect(groups.length).toBeGreaterThan(1);
+  for (const { error, outline } of groups) expect(outline).toBe(error);
+});
 
 test("a long error title stays clear of the tail", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 640 });

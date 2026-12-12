@@ -184,8 +184,11 @@
   box-shadow: inset 0 0 0 99px var(--kitty-field);
 }
 .pf-v5-c-form-control:focus-within { border-color: var(--kitty-button); box-shadow: 0 0 0 1px var(--kitty-button); }
-.pf-v5-c-form-control.pf-m-error { border-color: var(--kitty-error); }
-.pf-v5-c-form-control.pf-m-error:focus-within { box-shadow: 0 0 0 1px var(--kitty-error); }
+/* Keycloak marks some wrong boxes only with a message, so the message counts too. */
+.pf-v5-c-form-control.pf-m-error,
+.pf-v5-c-form__group:has(.pf-v5-c-helper-text__item-text.pf-m-error) .pf-v5-c-form-control { border-color: var(--kitty-error); }
+.pf-v5-c-form-control.pf-m-error:focus-within,
+.pf-v5-c-form__group:has(.pf-v5-c-helper-text__item-text.pf-m-error) .pf-v5-c-form-control:focus-within { box-shadow: 0 0 0 1px var(--kitty-error); }
 .pf-v5-c-form-control.pf-m-error .pf-v5-c-form-control__utilities { display: none; } /* the message says it */
 
 /* The password box, with its show button inside */
@@ -214,6 +217,9 @@
 .pf-v5-c-check, .pf-v5-c-check__label { align-items: center; color: var(--kitty-muted); font-size: 13px; }
 .pf-v5-c-check__label { line-height: 20px; }
 .pf-v5-c-check .pf-v5-c-check__input { width: 16px; height: 16px; margin: 2px 0; align-self: center; transform: none !important; accent-color: var(--kitty-button); }
+
+/* Keycloak's tooltip on "Restart login" is wider than a phone even while hidden. The button's label says the same. */
+.kc-login-tooltip .kc-tooltip-text { display: none; }
 
 /* Buttons */
 
