@@ -3,6 +3,7 @@
 Design: docs/superpowers/specs/2026-12-12-kitty-redesign-3-sign-in-design.md
 """
 
+import hashlib
 import json
 import re
 
@@ -74,3 +75,35 @@ def test_the_cat_has_every_part_and_is_hidden_from_screen_readers():
     assert re.findall(r'<g id="kitty-([a-z-]+)"', svg) == CAT_PARTS
     assert 'id="kitty-cat"' in svg and 'aria-hidden="true"' in svg
     assert not re.search(r"\$\{|<#(?!--)", svg)  # FreeMarker would run it
+
+
+def messages():
+    lines = (LOGIN / "messages" / "messages_en.properties").read_text(encoding="utf-8").splitlines()
+    return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
+
+
+def test_wrong_password_and_locked_account_read_the_same():
+    """Keycloak words them alike on purpose, so the page never tells a stranger that an account is locked."""
+    m = messages()
+    assert m["invalidUserMessage"] == "That email and password don''t match. Try again."
+    assert m["accountTemporarilyDisabledMessage"] == m["accountPermanentlyDisabledMessage"] == m["invalidUserMessage"]
+
+
+def test_apostrophes_are_doubled():
+    """Keycloak formats messages with Java's MessageFormat, which swallows a single apostrophe."""
+    for key, text in messages().items():
+        assert "'" not in text.replace("''", ""), key
+
+
+def test_links_carry_a_fingerprint_of_the_file():
+    """Browsers keep theme files until Keycloak's version changes, so an edit must change the link."""
+    props = (LOGIN / "theme.properties").read_text(encoding="utf-8")
+    found = re.findall(r"((?:css|js)/kitty\.(?:css|js))\?v=([0-9a-f]{8})", props)
+    assert found and {f for f, _ in found} == {p.relative_to(LOGIN / "resources").as_posix() for p in LOGIN.glob("resources/*/kitty.*")}
+    for file, v in found:
+        assert v == hashlib.sha256((LOGIN / "resources" / file).read_bytes()).hexdigest()[:8], file
+
+
+def test_nothing_loads_from_another_site():
+    for p in [*LOGIN.rglob("*.css"), *LOGIN.rglob("*.js"), *LOGIN.rglob("*.ftl")]:
+        assert not re.search(r"(?:src|href|url)\s*[=(]\s*[\"']?(?:https?:)?//", p.read_text(encoding="utf-8")), p

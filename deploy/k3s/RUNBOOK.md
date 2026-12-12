@@ -50,6 +50,10 @@ scp -i ~/.ssh/kitty_oracle ubuntu@<server>:.kube/config ~/.kube/kitty && export 
 **Rolling back:** revert the tag commit (or set the older tag with `set-image-tag.sh` in a PR). Argo CD rolls back.
 Check after any change with `deploy/compose/smoke.sh kitty-split.duckdns.org` (16 checks).
 
+**The sign-in pages' look** is a Keycloak theme, `infra/keycloak-theme`. Changing it restarts Keycloak, so nobody can sign
+in for about a minute; people already signed in stay signed in. Its README says what to compare after a Keycloak
+upgrade and how to turn it off.
+
 ## Security scanning
 
 - **Trivy** (`images.yml`, job `scan`) checks each new image, as the arm64 build the server runs:

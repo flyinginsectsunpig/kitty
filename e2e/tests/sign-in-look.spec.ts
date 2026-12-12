@@ -27,3 +27,43 @@ test("the account page and the admin console still open", async ({ request }) =>
   expect((await request.get("/auth/realms/kitty/account/")).status()).toBe(200);
   expect((await request.get(`${process.env.E2E_KEYCLOAK_ADMIN_URL}/admin/master/console/`)).status()).toBe(200);
 });
+
+/** No line of the title runs under the cat's tail, which hangs over the card's top right. */
+async function expectTitleClearOfTheTail(page: Page): Promise<void> {
+  const right = await page.locator("#kc-page-title").evaluate((title) => {
+    const range = document.createRange();
+    range.selectNodeContents(title);
+    return Math.max(...Array.from(range.getClientRects(), (line) => line.right));
+  });
+  const tail = await page.locator("#kitty-tail").evaluate((g) => {
+    // Only the part over the card: the tail starts higher up, beside the cat.
+    const card = document.querySelector("main")!.getBoundingClientRect();
+    const box = g.getBoundingClientRect();
+    return { left: box.left, bottom: box.bottom, cardTop: card.top };
+  });
+  expect(tail.bottom).toBeGreaterThan(tail.cardTop);
+  expect(right).toBeLessThanOrEqual(tail.left);
+}
+
+for (const [name, link, title, button] of [
+  ["sign in", null, "Welcome back", "Sign in"],
+  ["create account", "Create an account", "Join Kitty", "Create an account"],
+  ["forgot password", "Forgot password?", "Forgot it?", "Email me a link"],
+] as const) {
+  test(`${name} has Kitty's words and fits a 320px screen`, async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    await openSignIn(page);
+    if (link) await page.getByRole("link", { name: link }).click();
+    await expect(page.getByRole("heading", { name: title })).toBeVisible();
+    await expect(page.getByRole("button", { name: button, exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+    await expectTitleClearOfTheTail(page);
+  });
+}
+
+test("a long error title stays clear of the tail", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto("/auth/realms/kitty/protocol/openid-connect/auth?client_id=nobody");
+  await page.locator("#kc-page-title").evaluate((h) => (h.textContent = "We are sorry, something unexpected went wrong here"));
+  await expectTitleClearOfTheTail(page);
+});
