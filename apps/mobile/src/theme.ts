@@ -133,4 +133,6 @@ function withFonts<S extends Styles>(styles: S): S {
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 24, xxl: 32 } as const;
 export const radius = { field: 12, card: 16 } as const;
+/** How far words in a narrow, fixed place (a tab, a round button) grow with the phone's text size, so they aren't cut off. */
+export const SNUG = 1.2;
 export const font = { sm: 14, base: 16, lg: 18, xl: 22, title: 32 } as const;

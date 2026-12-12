@@ -31,7 +31,7 @@ export function Avatar({ name, size = 44 }: { name: string; size?: number }) {
       accessibilityElementsHidden
       style={[styles.circle, { width: size, height: size, borderRadius: size / 2, backgroundColor: tint.bg }]}
     >
-      <Text style={[styles.letter, { color: tint.fg, fontSize: size * 0.42 }]}>{letter}</Text>
+      <Text allowFontScaling={false} style={[styles.letter, { color: tint.fg, fontSize: size * 0.42 }]}>{letter}</Text>
     </View>
   );
 }

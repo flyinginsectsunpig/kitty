@@ -1,7 +1,7 @@
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { Icon, type IconName } from "../components/Icon";
-import { makeStyles, space, useColors } from "../theme";
+import { makeStyles, SNUG, space, useColors } from "../theme";
 
 /** The group's other things to do, as round buttons. They all need a connection. */
 export function RoundActions({ groupId, online }: { groupId: string; online: boolean }) {
@@ -40,7 +40,7 @@ function Round({ icon, label, spoken, disabled, onPress }: { icon: IconName; lab
       <View style={styles.circle}>
         <Icon name={icon} color={c.brand700} size={24} />
       </View>
-      <Text style={styles.label} numberOfLines={1}>
+      <Text style={styles.label} numberOfLines={1} maxFontSizeMultiplier={SNUG}>
         {label}
       </Text>
     </Pressable>

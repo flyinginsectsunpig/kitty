@@ -16,7 +16,7 @@ import type { FormPerson } from "../group/people";
 import { useBand } from "../groups/colour";
 import { ListCard, SectionTitle } from "../groups/ListCard";
 import { useAction, type LedgerResult } from "../hooks/useAction";
-import { font, makeStyles, radius, space, useColors } from "../theme";
+import { font, makeStyles, radius, SNUG, space, useColors } from "../theme";
 import { Avatar } from "./Avatar";
 import { Button } from "./Button";
 import { Chips } from "./Chips";
@@ -175,7 +175,7 @@ export function ExpenseForm({ groupId, title, onClose, note, after, members, ini
           }}
           style={styles.pill}
         >
-          <Text style={[styles.pillText, { color: band.text }]}>{state.currency}</Text>
+          <Text maxFontSizeMultiplier={SNUG} style={[styles.pillText, { color: band.text }]}>{state.currency}</Text>
           <View style={styles.down}>
             <Icon name="chevron" color={band.text} size={16} />
           </View>
@@ -241,7 +241,7 @@ export function ExpenseForm({ groupId, title, onClose, note, after, members, ini
               return (
                 <Pressable key={m.value} accessibilityRole="radio" accessibilityState={{ selected }} onPress={() => set("method", m.value)}
                   style={[styles.way, selected && styles.wayOn]}>
-                  <Text style={[styles.wayText, selected && styles.wayTextOn]} numberOfLines={1}>
+                  <Text maxFontSizeMultiplier={SNUG} style={[styles.wayText, selected && styles.wayTextOn]} numberOfLines={1}>
                     {m.label}
                   </Text>
                 </Pressable>

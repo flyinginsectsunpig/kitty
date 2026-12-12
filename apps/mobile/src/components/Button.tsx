@@ -37,7 +37,7 @@ const useStyles = makeStyles((c) => ({
   pressed: { opacity: 0.85 },
   off: { opacity: 0.5 },
   offPrimary: { backgroundColor: c.brandDisabled }, // half-opacity orange is brown on a dark page
-  text: { fontSize: font.base, fontWeight: "600", color: c.text },
+  text: { fontSize: font.base, fontWeight: "600", color: c.text, textAlign: "center" },
   onPrimary: { color: c.onBrand },
   onDanger: { color: c.owes },
 }));

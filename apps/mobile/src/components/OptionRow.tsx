@@ -28,7 +28,7 @@ export function OptionRow({ icon, label, value, open, disabled = false, onPress,
       >
         <Icon name={icon} color={c.brand700} size={20} />
         <Text style={styles.label}>{label}</Text>
-        <Text style={styles.value} numberOfLines={1}>
+        <Text style={styles.value}>
           {value}
         </Text>
         <View style={open && styles.turned}>

@@ -8,7 +8,7 @@ import { useGroup } from "../group/GroupContext";
 import { useKeyboardCover } from "../hooks/useKeyboardCover";
 import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useOffline } from "../offline/OfflineProvider";
-import { font, makeStyles, space } from "../theme";
+import { font, makeStyles, SNUG, space } from "../theme";
 import { BAR_HEIGHT } from "./BottomBar";
 import { useBand } from "./colour";
 import { FlyingCoin } from "./FlyingCoin";
@@ -227,7 +227,7 @@ function Tabs({ active }: { active: GroupTab }) {
             onPress={() => !selected && router.replace(`/groups/${group.id}${t.path}`)}
             style={[styles.tab, selected && styles.selected, off && styles.off]}
           >
-            <Text style={[styles.tabText, selected && styles.selectedText]} numberOfLines={1}>
+            <Text maxFontSizeMultiplier={SNUG} style={[styles.tabText, selected && styles.selectedText]} numberOfLines={1}>
               {t.label}
             </Text>
           </Pressable>
