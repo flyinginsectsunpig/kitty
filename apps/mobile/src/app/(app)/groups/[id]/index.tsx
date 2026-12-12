@@ -4,10 +4,10 @@ import { Text, View } from "react-native";
 import { Button } from "../../../../components/Button";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
 import { OfflineNote } from "../../../../components/OfflineNote";
-import { PlainEntry } from "../../../../components/PlainEntry";
 import { LoadState } from "../../../../components/Screen";
 import { WaitingToSync } from "../../../../components/WaitingToSync";
 import { useGroup } from "../../../../group/GroupContext";
+import { BottomBar } from "../../../../groups/BottomBar";
 import { useBand } from "../../../../groups/colour";
 import { ConvertedTotal } from "../../../../groups/ConvertedTotal";
 import { byDay } from "../../../../groups/days";
@@ -18,6 +18,7 @@ import { Hero } from "../../../../groups/Hero";
 import { LinkRow, ListCard, SectionTitle } from "../../../../groups/ListCard";
 import { RoundActions } from "../../../../groups/RoundActions";
 import { debtRows, standing } from "../../../../groups/standing";
+import { useTellKitty } from "../../../../groups/TellKitty";
 import { EXPENSE_PAGE, useExpensePages } from "../../../../groups/useExpensePages";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
@@ -48,6 +49,9 @@ export default function GroupOverview() {
 
   useReloadOnReturn(state.reload); // back from adding or editing an expense: show the change
 
+  const reload = () => void state.reload();
+  const tellKitty = useTellKitty({ onChanged: reload, onSaved: reload });
+
   const data = state.data;
   const pages = useExpensePages(groupId, data?.first ?? null);
   const mine = data && standing({ balances: data.balances, baseCurrency: group.baseCurrency, meId: me.id, nameOf, hasExpenses: data.first.items.length > 0 });
@@ -57,6 +61,7 @@ export default function GroupOverview() {
       tab=""
       onRefresh={() => void syncNow().finally(() => void state.reload())}
       refreshing={state.loading && data !== null}
+      footer={<BottomBar groupId={groupId} online={online} onTell={tellKitty} />}
       hero={mine && <Hero standing={mine} band={band} />}
       days={byDay(pages.items, (e) => e.occurredOn, localToday()).map((d) => ({
         key: d.day,
@@ -82,10 +87,6 @@ export default function GroupOverview() {
       {data && mine && <DebtCard standing={mine} rows={debtRows({ balances: data.balances, meId: me.id, nameOf, standing: mine })} groupId={groupId} online={online} />}
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
       <WaitingToSync items={pendingFor(groupId)} />
-      <Link href={`/groups/${groupId}/expenses/new`} asChild>
-        <Button title="Add an expense" onPress={() => {}} />
-      </Link>
-      <PlainEntry groupId={groupId} offline={!online} onChanged={() => void state.reload()} />
       <RoundActions groupId={groupId} online={online} />
       <LoadState state={state}>
         {({ balances, tables, recurring }) => (

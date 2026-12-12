@@ -9,6 +9,7 @@ import { localToday } from "../src/lib/day-month";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
 import { renderApp } from "./support/render-app";
+import { openTellKitty } from "./support/tell-kitty";
 import { noDrafts } from "./support/no-drafts";
 
 const expense = (id: string, description: string) => ({
@@ -200,6 +201,7 @@ test("saving a payment from the card reloads the balances", async () => {
   await renderApp(routes, client, `/groups/${G}`, ai);
   expect(await screen.findByText("You owe Sam")).toBeTruthy();
 
+  await openTellKitty();
   await fireEvent.changeText(screen.getByLabelText("Add an expense or a reminder in a sentence"), "paid Sam for the groceries");
   await fireEvent.press(screen.getByText("Go"));
   await fireEvent.press(await screen.findByText("Save"));

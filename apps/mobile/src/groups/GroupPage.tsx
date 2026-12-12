@@ -7,6 +7,7 @@ import { Icon } from "../components/Icon";
 import { useGroup } from "../group/GroupContext";
 import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, space } from "../theme";
+import { BAR_HEIGHT } from "./BottomBar";
 import { useBand } from "./colour";
 import { CARD_LIFT } from "./Hero";
 import { SectionTitle } from "./ListCard";
@@ -33,12 +34,15 @@ type Props = {
   /** A list by day, after the children: each day's title sticks under the top while its day is on screen. */
   days?: { key: string; title: string; node: ReactNode }[];
   after?: ReactNode;
+  /** The bar over the bottom of the page. */
+  footer?: ReactNode;
 };
 
 /** One of a group's four tabs: the top in the group's colour, pinned, over a scrolling page. */
-export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, days = [], after }: Props) {
+export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, days = [], after, footer }: Props) {
   const styles = useStyles();
   const band = useBand(useGroup().group.id);
+  const insets = useSafeAreaInsets();
   const scrollingTop = tab === "";
   // Only the scroll view's own children can stick, so the page is a flat list: the top, the content, then title, day, title, day…
   const before = scrollingTop ? 2 : 1;
@@ -50,7 +54,7 @@ export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, 
       </View>
       <ScrollView
         testID="screen"
-        contentContainerStyle={styles.scroll}
+        contentContainerStyle={{ paddingBottom: space.lg + insets.bottom + (footer ? BAR_HEIGHT : 0) }}
         keyboardShouldPersistTaps="handled"
         stickyHeaderIndices={days.map((_, i) => before + i * 2)}
         refreshControl={onRefresh ? <RefreshControl refreshing={refreshing} onRefresh={onRefresh} /> : undefined}
@@ -78,6 +82,7 @@ export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, 
           </View>
         )}
       </ScrollView>
+      {footer}
     </View>
   );
 }
@@ -152,7 +157,6 @@ function Tabs({ active }: { active: GroupTab }) {
 
 const useStyles = makeStyles((c) => ({
   page: { flex: 1, backgroundColor: c.bg },
-  scroll: { paddingBottom: space.lg },
   content: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.lg },
   lifted: { paddingTop: 0, marginTop: -CARD_LIFT }, // the card sits over the band's lower edge, in front of the cat
   dayTitle: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.sm, backgroundColor: c.bg },

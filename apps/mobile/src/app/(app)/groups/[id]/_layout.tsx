@@ -4,6 +4,7 @@ import { Text, View } from "react-native";
 import { LoadState } from "../../../../components/Screen";
 import { groupContext, GroupProvider } from "../../../../group/GroupContext";
 import { groupScreenOptions } from "../../../../groups/screenOptions";
+import { TellKittyProvider } from "../../../../groups/TellKitty";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
 import { useLedger } from "../../../../ledger";
 import { font, makeStyles, space } from "../../../../theme";
@@ -31,7 +32,9 @@ function LoadedGroup({ id }: { id: string }) {
         if (!value) return <NotFound />;
         return (
           <GroupProvider value={value}>
-            <Stack screenOptions={({ route }) => groupScreenOptions(route.name, group.name)} />
+            <TellKittyProvider groupId={group.id}>
+              <Stack screenOptions={({ route }) => groupScreenOptions(route.name, group.name)} />
+            </TellKittyProvider>
           </GroupProvider>
         );
       }}
