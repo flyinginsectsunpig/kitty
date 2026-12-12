@@ -1,0 +1,29 @@
+# The Kitty theme for the sign-in pages (same files as infra/keycloak-theme/kitty). A ConfigMap's keys can't hold a "/", so
+# each key is the file's path with "__" instead; the Deployment mounts it back at its path. Two ConfigMaps, because Argo CD's
+# client-side apply limits each to 262,144 bytes.
+{{- $root := "files/theme/kitty/" }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-theme
+  labels:
+    app.kubernetes.io/name: keycloak
+data:
+{{- range $path, $_ := .Files.Glob (print $root "**") }}
+{{- if not (regexMatch "\\.(woff2|ico)$" $path) }}
+  {{ trimPrefix $root $path | replace "/" "__" }}: {{ $.Files.Get $path | quote }}
+{{- end }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-theme-fonts
+  labels:
+    app.kubernetes.io/name: keycloak
+binaryData:
+{{- range $path, $_ := .Files.Glob (print $root "**") }}
+{{- if regexMatch "\\.(woff2|ico)$" $path }}
+  {{ trimPrefix $root $path | replace "/" "__" }}: {{ $.Files.Get $path | b64enc }}
+{{- end }}
+{{- end }}

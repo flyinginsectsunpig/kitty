@@ -82,7 +82,7 @@ def test_e2e_workflow_runs_on_relevant_prs():
     on = wf[True]  # PyYAML reads the key `on` as True
     paths = on["pull_request"]["paths"]
     for p in ["apps/web/**", "services/ledger/**", "packages/**", "contracts/**", "deploy/compose/**",
-              "infra/keycloak/**", "e2e/**", ".github/workflows/e2e.yml"]:  # fmt: skip
+              "infra/keycloak/**", "infra/keycloak-theme/**", "e2e/**", ".github/workflows/e2e.yml"]:  # fmt: skip
         assert p in paths, p
     assert "workflow_dispatch" in on
     assert wf["permissions"] == {"contents": "read"}

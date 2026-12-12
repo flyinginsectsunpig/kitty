@@ -20,7 +20,20 @@ def torso_pts(t):
     return (1.5 * c * taper, y)
 
 
-def sitting(s, z=0, legs=True):
+def bezier(p0, p1, p2, p3, n=8):
+    """Points along a cubic curve, without its end."""
+    return [tuple((1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d for a, b, c, d in zip(p0, p1, p2, p3))
+            for t in (k / n for k in range(n))]
+
+
+TAILS = {
+    "up": [(1.25, 0.35), (2.5, 0.5), (3.0, 1.5), (2.7, 2.45), (2.25, 2.3)],
+    # Over an edge at y=-0.19, its tip curling up.
+    "down": bezier((1.12, 0.4), (2.35, 0.5), (2.5, -0.1), (2.42, -0.75)) + bezier((2.42, -0.75), (2.33, -1.5), (2.85, -1.72), (3.12, -1.3)) + [(3.12, -1.3)],
+}
+
+
+def sitting(s, z=0, legs=True, tail="up"):
     b = K.group(s, "Body")
     K.shape(s, "torso", K.sample(torso_pts), K.O, z + 1, b, ol=K.OLW)
     K.shape(s, "chest", K.sample(lambda t: (0.58 * math.cos(t), 2.15 + 0.78 * math.sin(t))), K.CR, z + 1.01, b)
@@ -30,7 +43,7 @@ def sitting(s, z=0, legs=True):
             for tx in (0.33, 0.6):
                 K.line(s, "toe", [(sx * tx, -0.08), (sx * tx, 0.08)], K.DK, 0.06, z + 1.02, b)
         K.line(s, "crease", [(0, 0.75), (0, -0.02)], K.DK, 0.06, z + 1.02, b)
-    K.line(s, "tail", [(1.25, 0.35), (2.5, 0.5), (3.0, 1.5), (2.7, 2.45), (2.25, 2.3)], K.O, 0.42, z + 0.5, b, ol=K.OLW)
+    K.line(s, "tail", TAILS[tail], K.O, 0.42, z + 0.5, b, ol=K.OLW)
     return b
 
 
@@ -84,7 +97,35 @@ def icon():  # big coin held at the chest; arms come from low shoulders behind i
     return s
 
 
-POSES = (("sit", character), ("peek", peek), ("asleep", asleep), ("icon", icon))
+SIGN_IN_PARTS = {"calm": (), "cover": ("PawLeft", "PawRight"), "peek": ("PawLeft", "PawRight"), "worried": ("Worried",)}
+
+
+def sign_in(mood=None):
+    """The cat on the sign-in card, its tail over the edge. With no mood, every part is there (export_svg.py uses that)."""
+    s = K.scene(scale=9, cy=2.3, cx=0.5)
+    sitting(s, tail="down")
+    K.head(s, (0, 3.75), eyes="open")
+    w = K.group(s, "Worried")
+    for sx in (-1, 1):
+        K.line(s, "brow", [(sx * 1.08, 4.26), (sx * 0.82, 4.37), (sx * 0.56, 4.5)], "#7c2d12", 0.08, 2.03, w)
+    K.line(s, "frown", [(-0.24, 3.07), (0, 3.21), (0.24, 3.07)], "#7c2d12", 0.07, 2.03, w)
+    for sx, name in ((-1, "PawLeft"), (1, "PawRight")):
+        # Peeking lowers one paw; on the page the paw slides there.
+        g = K.group(s, name, (0, -0.78) if mood == "peek" and sx > 0 else (0, 0))
+        K.line(s, "arm", [(sx * 0.8, 1.75), (sx * 0.98, 2.75), (sx * 0.82, 3.72)], K.O, 0.74, 3, g, ol=K.OLW)
+        K.ellipse(s, "shoulder", sx * 0.8, 1.6, 0.42, 0.32, K.O, 3.01, g)  # hides the arm's lower end: it grows out of the body
+        for off in (-0.12, 0.12):
+            K.line(s, "toe", [(sx * 0.82 + off, 3.86), (sx * 0.82 + off, 4.03)], K.DK, 0.06, 3.02, g)
+    if mood:
+        for o in s.collection.all_objects:
+            group = o.parent.name.split(".")[0] if o.parent else ""
+            hidden = group in ("Worried", "PawLeft", "PawRight") and group not in SIGN_IN_PARTS[mood]
+            o.hide_render = hidden or (mood == "worried" and o.name.startswith("mouth"))
+    return s
+
+
+POSES = (("sit", character), ("peek", peek), ("asleep", asleep), ("icon", icon)) + tuple(
+    (f"sign_in_{mood}", lambda mood=mood: sign_in(mood)) for mood in SIGN_IN_PARTS)
 
 if __name__ == "__main__":  # rendering only when run directly; export_svg.py imports the poses
     OUT = {name: K.render(fn(), os.path.join(P, f"cat_{name}.png")) for name, fn in POSES}
