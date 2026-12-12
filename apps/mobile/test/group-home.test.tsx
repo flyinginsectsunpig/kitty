@@ -4,6 +4,8 @@ import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import type { AiClient } from "../src/ai";
+import { describeSchedule } from "@kitty/core";
+import { localToday } from "../src/lib/day-month";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
 import { renderApp } from "./support/render-app";
@@ -34,66 +36,116 @@ const overviewRoutes = (pages: Record<string, unknown>) =>
     [`GET /groups/${G}/expenses`]: (req) => json(200, pages[new URL(req.url).searchParams.get("cursor") ?? ""]),
   });
 
-const routes = { "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview, "(app)/groups/[id]/activity": Activity };
+const schedule = {
+  id: "r1", description: "Rent", category: "rent", currency: "ZAR", amountMinor: 1200000, payers: [{ memberId: ME, amountMinor: 1200000 }],
+  split: { method: "equal" as const, participants: [{ memberId: ME, value: null }, { memberId: SAM, value: null }] },
+  frequency: "monthly" as const, startsOn: "2026-12-01", endsOn: null, paused: false, nextDueOn: "2026-12-01", lastAddedOn: null, version: 1, createdBy: "user-me",
+};
 
-test("balances show who owes whom with formatMoney", async () => {
-  const { client } = fakeLedger(overviewRoutes({ "": { items: [], nextCursor: null } }));
-  await renderApp(routes, client, `/groups/${G}`);
-  expect(await screen.findByText("You")).toBeTruthy();
-  expect(screen.getByText(/^owes R\s50,00$/)).toBeTruthy();
-  expect(screen.getByText("Sam")).toBeTruthy();
-  expect(screen.getByText(/^gets back R\s50,00$/)).toBeTruthy();
-  expect(screen.getByText("See the simplest way to settle up")).toBeTruthy();
-});
+const routes = {
+  "(app)/groups/[id]/_layout": GroupLayout,
+  "(app)/groups/[id]/index": Overview,
+  "(app)/groups/[id]/activity": Activity,
+  "(app)/groups/[id]/settle": () => null,
+  "(app)/groups/[id]/members": () => null,
+};
 
-const withMyBalance = (currencies: unknown[]) =>
+/** An overview with these balances and, unless told otherwise, one old expense in it. */
+const withBalances = (currencies: unknown[], items: unknown[] = [expense("e0", "Old one")]) =>
   groupRoutes({
-    [`GET /groups/${G}/balances`]: () => json(200, { currencies }),
+    [`GET /groups/${G}/balances`]: () => json(200, { currencies, converted: null }),
     [`GET /groups/${G}/table-sessions`]: () => json(200, []),
     [`GET /groups/${G}/recurring`]: () => json(200, []),
-    [`GET /groups/${G}/expenses`]: () => json(200, { items: [], nextCursor: null }),
+    [`GET /groups/${G}/expenses`]: () => json(200, { items, nextCursor: null }),
   });
 
-test("the summary at the top says what you owe", async () => {
-  const { client } = fakeLedger(overviewRoutes({ "": { items: [], nextCursor: null } }));
-  await renderApp(routes, client, `/groups/${G}`);
-  const summary = await screen.findByLabelText(/^Your balance:/);
-  expect(summary.props.accessibilityLabel).toMatch(/^Your balance: you owe R\s50,00$/);
-  expect(screen.getByText("You owe")).toBeTruthy();
+const pay = (fromMemberId: string, toMemberId: string, amountMinor: number) => ({ fromMemberId, toMemberId, amountMinor });
+const iOwe = (amountMinor: number) => ({ currency: "ZAR", members: [{ memberId: ME, netMinor: -amountMinor }, { memberId: SAM, netMinor: amountMinor }], transfers: [pay(ME, SAM, amountMinor)] });
+const samOwes = (amountMinor: number) => ({ currency: "ZAR", members: [{ memberId: ME, netMinor: amountMinor }, { memberId: SAM, netMinor: -amountMinor }], transfers: [pay(SAM, ME, amountMinor)] });
+const square = { currency: "ZAR", members: [{ memberId: ME, netMinor: 0 }, { memberId: SAM, netMinor: 0 }], transfers: [] };
+
+const open = async (...args: Parameters<typeof withBalances>) => {
+  const { client, calls } = fakeLedger(withBalances(...args));
+  const { app } = await renderApp(routes, client, `/groups/${G}`);
+  const balance = await screen.findByLabelText(/^Your balance:/);
+  return { app, calls, balance };
+};
+
+test("owing one person is said once: their name, the amount, and no row repeating it", async () => {
+  const { balance } = await open([iOwe(5000)]);
+  expect(balance.props.accessibilityLabel).toMatch(/^Your balance: you owe R\s50,00$/);
+  expect(screen.getAllByText(/owe.* Sam|Sam owes/)).toHaveLength(1);
+  expect(screen.getAllByText(/^R\s50,00$/)).toHaveLength(2); // the balance, and my share of the old expense: no row for the debt
 });
 
-test("the summary says what you're owed, in each currency", async () => {
-  const { client } = fakeLedger(
-    withMyBalance([
-      { currency: "ZAR", members: [{ memberId: ME, netMinor: 5000 }, { memberId: SAM, netMinor: -5000 }], transfers: [] },
-      { currency: "EUR", members: [{ memberId: ME, netMinor: 1200 }, { memberId: SAM, netMinor: -1200 }], transfers: [] },
-    ]),
-  );
-  await renderApp(routes, client, `/groups/${G}`);
-  const summary = await screen.findByLabelText(/^Your balance:/);
-  expect(summary.props.accessibilityLabel).toMatch(/^Your balance: you're owed R\s50,00 and €\s?12,00$/);
+test("the cat fits the situation", async () => {
+  for (const [currencies, items, cat] of [
+    [[iOwe(5000)], undefined, "cat-tail"],
+    [[samOwes(5000)], undefined, "cat-palm"],
+    [[square], undefined, "cat-asleep"],
+    [[], [], "cat-box"],
+  ] as const) {
+    await open([...currencies], items ? [...items] : undefined);
+    for (const other of ["cat-tail", "cat-palm", "cat-asleep", "cat-box"]) expect({ other, shown: screen.queryByTestId(other, { includeHiddenElements: true }) !== null }).toEqual({ other, shown: other === cat });
+    await screen.unmount();
+  }
+});
+
+test("an amount too long to sit beside the cat gets the whole line", async () => {
+  await open([iOwe(9876543210)]);
+  expect(screen.queryByTestId("cat-tail", { includeHiddenElements: true })).toBeNull();
+  const amount = screen.getByText(/^R\s98\s765\s432,10$/);
+  expect(amount.props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
+});
+
+test("Settle up is there when I owe or am owed", async () => {
+  const { app } = await open([samOwes(5000)]);
+  expect(screen.getByText("from Sam")).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Settle up" }));
+  await waitFor(() => expect(app.getPathname()).toBe(`/groups/${G}/settle`));
+});
+
+test("with everyone square there's nothing to settle", async () => {
+  await open([square]);
+  expect(screen.getByText("Everyone's square")).toBeTruthy();
+  expect(screen.getByText("Nobody owes anybody anything.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Settle up" })).toBeNull();
+});
+
+test("more than four debts fold up, and open in place", async () => {
+  const others = Array.from({ length: 7 }, (_, i) => pay(SAM, `other-${i}`, 100 * (i + 1)));
+  const { app } = await open([{ ...square, members: [{ memberId: ME, netMinor: 0 }, { memberId: SAM, netMinor: -2800 }], transfers: others }]);
+  expect(screen.getByText("You're square")).toBeTruthy();
+  expect(screen.getAllByText("Sam owes Someone")).toHaveLength(4);
+  await fireEvent.press(screen.getByRole("button", { name: "and 3 more" }));
+  expect(screen.getAllByText("Sam owes Someone")).toHaveLength(7);
+  expect(screen.queryByText("and 3 more")).toBeNull();
+  expect(app.getPathname()).toBe(`/groups/${G}`);
+});
+
+test("a new group offers its first steps", async () => {
+  const { app } = await open([], []);
+  expect(screen.getByText("Nothing to split yet")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Add the first expense" })).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Invite people" }));
+  await waitFor(() => expect(app.getPathname()).toBe(`/groups/${G}/members`));
+});
+
+test("what you're owed in two currencies: one big, the other on the quiet line, both read out", async () => {
+  const { balance } = await open([samOwes(5000), { ...samOwes(1200), currency: "EUR" }]);
+  expect(balance.props.accessibilityLabel).toMatch(/^Your balance: you're owed R\s50,00 and €\s?12,00$/);
+  expect(screen.getByText("You're owed")).toBeTruthy();
+  expect(screen.getByText(/^from Sam · and €\s?12,00$/)).toBeTruthy();
+});
+
+test("owing and owed in different currencies are a line each", async () => {
+  const { balance } = await open([samOwes(5000), { ...iOwe(1200), currency: "EUR" }]);
+  expect(balance.props.accessibilityLabel).toMatch(/^Your balance: you're owed R\s50,00, you owe €\s?12,00$/);
+  expect(screen.getByText("You owe")).toBeTruthy();
   expect(screen.getByText("You're owed")).toBeTruthy();
 });
 
-test("the summary says when you're settled up", async () => {
-  const { client } = fakeLedger(withMyBalance([]));
-  await renderApp(routes, client, `/groups/${G}`);
-  expect(await screen.findByText("You're all settled up")).toBeTruthy();
-});
-
-test("the summary splits owing and owed when they're in different currencies", async () => {
-  const { client } = fakeLedger(
-    withMyBalance([
-      { currency: "ZAR", members: [{ memberId: ME, netMinor: 5000 }, { memberId: SAM, netMinor: -5000 }], transfers: [] },
-      { currency: "EUR", members: [{ memberId: ME, netMinor: -1200 }, { memberId: SAM, netMinor: 1200 }], transfers: [] },
-    ]),
-  );
-  await renderApp(routes, client, `/groups/${G}`);
-  const summary = await screen.findByLabelText(/^Your balance:/);
-  expect(summary.props.accessibilityLabel).toMatch(/^Your balance: you're owed R\s50,00, you owe €\s?12,00$/);
-});
-
-test("the group's other things to do are compact tiles with full names for screen readers", async () => {
+test("the group's other things to do are round buttons with full names for screen readers", async () => {
   const { client } = fakeLedger(overviewRoutes({ "": { items: [], nextCursor: null } }));
   await renderApp(routes, client, `/groups/${G}`);
   expect(await screen.findByRole("button", { name: "Split a bill at the table" })).toBeTruthy();
@@ -109,11 +161,13 @@ test("expenses list loads the next page at the end", async () => {
   );
   await renderApp(routes, client, `/groups/${G}`);
   expect(await screen.findByText("Groceries")).toBeTruthy();
-  expect(screen.getByText(/^your share R\s50,00$/)).toBeTruthy();
+  expect(screen.getByText("Your share")).toBeTruthy();
+  expect(screen.getAllByText(/^R\s50,00$/)).toHaveLength(2); // the balance, and my share
   await fireEvent.press(screen.getByText("Older expenses"));
   expect(await screen.findByText("Petrol")).toBeTruthy();
   expect(screen.getByText("Groceries")).toBeTruthy(); // appended, not replaced
   expect(screen.queryByText("Older expenses")).toBeNull();
+  expect(screen.getAllByText(/^20 Nov/)).toHaveLength(1); // one day, split over two pages, is one card
   expect(calls.filter((c) => c.path.endsWith("/expenses")).map((c) => c.search)).toEqual(["?limit=30", "?cursor=c2&limit=30"]);
 });
 
@@ -144,7 +198,7 @@ test("saving a payment from the card reloads the balances", async () => {
     [`POST /groups/${G}/settlements`]: () => json(201, {}),
   });
   await renderApp(routes, client, `/groups/${G}`, ai);
-  expect(await screen.findByText("You")).toBeTruthy();
+  expect(await screen.findByText("You owe Sam")).toBeTruthy();
 
   await fireEvent.changeText(screen.getByLabelText("Add an expense or a reminder in a sentence"), "paid Sam for the groceries");
   await fireEvent.press(screen.getByText("Go"));
@@ -223,6 +277,40 @@ test("an expense you paid says You, not your own name", async () => {
   expect(await screen.findByText("Groceries")).toBeTruthy();
   expect(screen.getByText(/You paid R\s100,00/)).toBeTruthy();
   expect(screen.queryByText(/Zee paid/)).toBeNull();
+});
+
+test("expenses go under their day, newest first", async () => {
+  const day = (id: string, what: string, ago: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - ago);
+    return { ...expense(id, what), occurredOn: localToday(d) };
+  };
+  await open([iOwe(5000)], [day("a", "Lunch", 0), day("b", "Taxi", 0), day("c", "Dinner", 1)]);
+  const text = screen.getAllByText(/^(Today|Yesterday|Lunch|Taxi|Dinner)$/).map((n) => n.props.children);
+  expect(text).toEqual(["Today", "Lunch", "Taxi", "Yesterday", "Dinner"]);
+});
+
+test("an expense says who paid, and when it isn't mine", async () => {
+  const shared = { ...expense("a", "Villa"), payers: [{ memberId: ME, amountMinor: 5000 }, { memberId: SAM, amountMinor: 5000 }] };
+  const theirs = { ...expense("b", "Sam's shoes"), shares: [{ memberId: SAM, amountMinor: 10000 }] };
+  await open([iOwe(5000)], [shared, theirs]);
+  expect(screen.getByText(/^2 people paid R\s100,00$/)).toBeTruthy();
+  expect(screen.getByText(/^Sam paid R\s100,00$/)).toBeTruthy();
+  expect(screen.getByText("Not involved")).toBeTruthy();
+});
+
+test("bills being split and repeating expenses say what they did before", async () => {
+  const { client } = fakeLedger({
+    ...withBalances([iOwe(5000)]),
+    [`GET /groups/${G}/table-sessions`]: () => json(200, [{ id: "t1", title: "Dinner", status: "open", hostedByMe: true }, { id: "t2", title: "Drinks", status: "locked", hostedByMe: false }]),
+    [`GET /groups/${G}/recurring`]: () => json(200, [schedule]),
+  });
+  await renderApp(routes, client, `/groups/${G}`);
+  expect(await screen.findByText("Bills being split")).toBeTruthy();
+  expect(screen.getByText("open · you're hosting")).toBeTruthy();
+  expect(screen.getByText("locked · tap what you had")).toBeTruthy();
+  expect(screen.getByText("Repeating")).toBeTruthy();
+  expect(screen.getByText(describeSchedule(schedule))).toBeTruthy();
 });
 
 test("a foreign expense lists both amounts", async () => {

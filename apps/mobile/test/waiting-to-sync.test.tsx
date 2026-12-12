@@ -46,7 +46,7 @@ test("the group page lists a waiting expense in its own section, not in the bala
   expect(within(section).getByText("Petrol")).toBeTruthy();
   expect(within(section).getByText(/R\s120,00/)).toBeTruthy();
   expect(within(section).getByText("Waiting")).toBeTruthy();
-  expect(screen.getByText("Nothing to settle yet.")).toBeTruthy(); // balances are only what the ledger has
+  expect(screen.getByText("Nothing to split yet")).toBeTruthy(); // balances are only what the ledger has
 });
 
 test("a failed expense shows why, and Discard removes it after asking", async () => {
