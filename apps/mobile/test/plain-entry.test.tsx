@@ -153,7 +153,7 @@ test("Edit opens the form pre-filled", async () => {
 
   await waitFor(() => expect(app.getPathname()).toBe(`/groups/${G}/expenses/new`));
   expect((await screen.findByLabelText("What was it for?")).props.value).toBe("Dinner");
-  expect(screen.getByLabelText("Amount").props.value).toBe("300.00");
+  expect(screen.getByLabelText("Amount").props.value).toBe("300,00");
 });
 
 test("a reminder card shows the balance and Send posts the reminder", async () => {

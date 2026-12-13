@@ -2,13 +2,14 @@ import type { GroupSummaryDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
-import { font, makeStyles, space } from "../theme";
-import { Avatar } from "./Avatar";
+import { useBand } from "../groups/colour";
+import { font, makeStyles, radius, space } from "../theme";
 import { Card } from "./Screen";
 
 /** One group in a list (the Groups tab, Home's top groups): its name, size and my balance, opening the group. */
 export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
   const styles = useStyles();
+  const band = useBand(g.id);
   const people = `${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`;
   const balances =
     g.myNet.length === 0
@@ -20,7 +21,9 @@ export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
         {({ pressed }) => (
           <Card>
             <View style={[styles.row, pressed && styles.pressed]}>
-              <Avatar name={g.name} />
+              <View testID="group-tile" importantForAccessibility="no-hide-descendants" accessibilityElementsHidden style={[styles.tile, { backgroundColor: band.band }]}>
+                <Text style={[styles.letter, { color: band.accent }]}>{Array.from(g.name.trim())[0]?.toUpperCase() ?? "?"}</Text>
+              </View>
               <View style={styles.grow}>
                 <Text style={styles.name} numberOfLines={1}>
                   {g.name}
@@ -48,6 +51,8 @@ export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
 
 const useStyles = makeStyles((c) => ({
   row: { flexDirection: "row", alignItems: "center", gap: space.md },
+  tile: { width: 44, height: 44, borderRadius: radius.field, alignItems: "center", justifyContent: "center" },
+  letter: { fontSize: font.lg, fontWeight: "700" },
   grow: { flex: 1, gap: space.xs },
   right: { alignItems: "flex-end", gap: space.xs },
   name: { fontSize: font.base, fontWeight: "600", color: c.text },

@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "expo-router/testing-library";
+import { fireEvent, screen, within } from "expo-router/testing-library";
 import { Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
@@ -40,7 +40,7 @@ async function fillRent() {
   await fireEvent.changeText(await screen.findByLabelText("What was it for?"), "Rent");
   await fireEvent.changeText(screen.getByLabelText("Amount"), "12000");
   await pickDate("Date", "2026-12-31");
-  await fireEvent.press(screen.getByRole("button", { name: /^More options/ }));
+  await fireEvent.press(screen.getByLabelText(/^Repeat: /));
 }
 
 test("repeat monthly posts a schedule, not an expense", async () => {
@@ -64,6 +64,7 @@ test("the rule line follows the date", async () => {
   await fireEvent.press(screen.getByText("Every month"));
 
   expect(await screen.findByText(/^Every month on the 31st \(the last day in shorter months\), starting 2026-12-31/)).toBeTruthy();
+  await fireEvent.press(screen.getByLabelText(/^Repeat: /));
   await fireEvent.press(screen.getByText("Every week"));
   expect(await screen.findByText(/^Every Thursday, starting 2026-12-31/)).toBeTruthy();
 });
@@ -119,4 +120,18 @@ test("a started schedule's date is read-only", async () => {
 
   expect(await screen.findByLabelText("Date")).toBeDisabled();
   expect(screen.getByText("It has already added expenses, so the start date stays.")).toBeTruthy();
+});
+
+test("a repeating expense is the same form, with Pause and Stop at its end", async () => {
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/recurring/${S}`]: () => json(200, schedule()) }));
+  await renderApp(scheduleRoutes, client, `/groups/${G}/recurring/${S}`);
+
+  expect(await screen.findByText("Repeating expense")).toBeTruthy();
+  expect(screen.getByText("Changes apply to the next ones; expenses already added stay as they are.")).toBeTruthy();
+  const form = within(screen.getByTestId("form-fields"));
+  expect(form.getByText("Pause")).toBeTruthy();
+  expect(form.getByText("Stop repeating")).toBeTruthy();
+  expect(form.queryByText(/^Save changes/)).toBeNull();
+  await fireEvent.press(screen.getByLabelText("Repeat: Every month"));
+  expect(screen.queryByRole("radio", { name: "Doesn't repeat" })).toBeNull(); // Stop does that
 });

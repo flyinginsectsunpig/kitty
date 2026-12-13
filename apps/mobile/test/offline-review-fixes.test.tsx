@@ -86,7 +86,7 @@ test("a cache that can't be written doesn't turn a good online load into an erro
   jest.spyOn(console, "warn").mockImplementation(() => {});
   const { client } = fakeLedger(overview());
   await renderApp(routes, client, `/groups/${G}`);
-  expect(await screen.findByText(/^owes R\s50,00$/)).toBeTruthy();
+  expect(await screen.findByLabelText(/^Your balance: you owe R\s50,00$/)).toBeTruthy();
   expect(screen.queryByText("Try again")).toBeNull();
 });
 

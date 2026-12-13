@@ -4,15 +4,15 @@ import { useCallback, useRef, useState } from "react";
 import { Button } from "../../../components/Button";
 import { CurrencyPicker } from "../../../components/CurrencyPicker";
 import { ErrorBanner } from "../../../components/ErrorBanner";
-import { Card, Screen } from "../../../components/Screen";
-import { TextField } from "../../../components/TextField";
+import { BigInput, FormPage } from "../../../components/FormPage";
+import { Card } from "../../../components/Screen";
 import { useAction } from "../../../hooks/useAction";
 import { useLedger } from "../../../ledger";
 
 export default function NewGroupScreen() {
   const ledger = useLedger();
   const router = useRouter();
-  const id = useRef(randomUUID()).current; // the group's id, fixed for this form so a retry can't make two
+  const id = useRef(randomUUID()).current; // the group's id, fixed for this form: a retry can't make two, and it already has its colour
   const [name, setName] = useState("");
   const [currency, setCurrency] = useState("ZAR");
   const create = useAction(
@@ -28,14 +28,24 @@ export default function NewGroupScreen() {
   }
 
   return (
-    <Screen>
-      <Stack.Screen options={{ title: "New group" }} />
-      <ErrorBanner message={create.error} />
-      <Card>
-        <TextField label="Name" value={name} onChangeText={setName} maxLength={60} placeholder="Flat 4B, Cape Town trip…" autoFocus />
-        <CurrencyPicker label="Main currency" value={currency} onChange={setCurrency} />
-        <Button title="Create group" busy={create.busy} onPress={() => void onCreate()} />
-      </Card>
-    </Screen>
+    <>
+      <Stack.Screen options={{ headerShown: false }} />
+      <FormPage
+        groupId={id}
+        title="New group"
+        onClose={() => (router.canGoBack() ? router.back() : router.replace("/groups"))}
+        big={<BigInput groupId={id} label="Name" value={name} onChangeText={setName} maxLength={60} placeholder="Name" autoFocus />}
+        footer={
+          <>
+            <ErrorBanner message={create.error} />
+            <Button title="Create group" busy={create.busy} onPress={() => void onCreate()} />
+          </>
+        }
+      >
+        <Card>
+          <CurrencyPicker label="Main currency" value={currency} onChange={setCurrency} />
+        </Card>
+      </FormPage>
+    </>
   );
 }

@@ -1,7 +1,8 @@
 import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { Pressable, Text, View } from "react-native";
 import { dayMonth, friendlyDay, localToday } from "../lib/day-month";
-import { font, makeStyles, radius, space } from "../theme";
+import { font, makeStyles, radius, space, useColors } from "../theme";
+import { Icon } from "./Icon";
 
 const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -11,9 +12,19 @@ function toDate(iso: string): Date {
 }
 
 /** "Today, 30 Nov", "Yesterday, 29 Nov", "18 Nov", "18 Nov 2025". */
-function shown(iso: string): string {
+export function shownDate(iso: string): string {
   const day = friendlyDay(iso, localToday());
   return day === "Today" || day === "Yesterday" ? `${day}, ${dayMonth(iso)}` : day;
+}
+
+/** Android's calendar dialog, on `value` ("YYYY-MM-DD", or "" for today). */
+export function openCalendar(value: string, onChange: (iso: string) => void) {
+  DateTimePickerAndroid.open({
+    mode: "date",
+    value: toDate(value),
+    onValueChange: (_event, date) => onChange(localToday(date)),
+    onDismiss: () => {}, // closed without choosing: the date stays
+  });
 }
 
 type Props = {
@@ -29,13 +40,7 @@ type Props = {
 /** A date chosen from Android's calendar dialog, shown in words. */
 export function DateField({ label, value, onChange, disabled = false, optional = false }: Props) {
   const styles = useStyles();
-  const open = () =>
-    DateTimePickerAndroid.open({
-      mode: "date",
-      value: toDate(value),
-      onValueChange: (_event, date) => onChange(localToday(date)),
-      onDismiss: () => {}, // closed without choosing: the date stays
-    });
+  const c = useColors();
 
   return (
     <View style={styles.wrap}>
@@ -47,13 +52,11 @@ export function DateField({ label, value, onChange, disabled = false, optional =
           accessibilityHint="Opens a calendar"
           accessibilityState={{ disabled }}
           disabled={disabled}
-          onPress={open}
+          onPress={() => openCalendar(value, onChange)}
           style={({ pressed }) => [styles.field, pressed && styles.pressed, disabled && styles.off]}
         >
-          <Text style={value ? styles.value : styles.empty}>{value ? shown(value) : "None"}</Text>
-          <Text style={styles.calendar} importantForAccessibility="no">
-            📅
-          </Text>
+          <Text style={value ? styles.value : styles.empty}>{value ? shownDate(value) : "None"}</Text>
+          <Icon name="calendar" color={c.muted} size={20} />
         </Pressable>
         {optional && value !== "" && !disabled && (
           <Pressable accessibilityRole="button" accessibilityLabel={`Clear ${label}`} onPress={() => onChange("")} hitSlop={8} style={styles.clear}>
@@ -85,7 +88,6 @@ const useStyles = makeStyles((c) => ({
   off: { opacity: 0.5 },
   value: { fontSize: font.base, color: c.text },
   empty: { fontSize: font.base, color: c.faint },
-  calendar: { fontSize: font.base },
   clear: { paddingHorizontal: space.sm, minHeight: 48, justifyContent: "center" },
   clearText: { fontSize: font.sm, fontWeight: "600", color: c.brand600 },
 }));

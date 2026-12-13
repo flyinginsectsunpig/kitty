@@ -46,7 +46,7 @@ test("the group page lists a waiting expense in its own section, not in the bala
   expect(within(section).getByText("Petrol")).toBeTruthy();
   expect(within(section).getByText(/R\s120,00/)).toBeTruthy();
   expect(within(section).getByText("Waiting")).toBeTruthy();
-  expect(screen.getByText("Nothing to settle yet.")).toBeTruthy(); // balances are only what the ledger has
+  expect(screen.getByText("Nothing to split yet")).toBeTruthy(); // balances are only what the ledger has
 });
 
 test("a failed expense shows why, and Discard removes it after asking", async () => {
@@ -76,10 +76,10 @@ test("the groups list shows every queued expense with its group, even one you ca
 test("offline, Settle up and the table say they need a connection while Add an expense still works", async () => {
   jest.requireMock("expo-network").getNetworkStateAsync.mockResolvedValue({ isConnected: false, isInternetReachable: false });
   await renderApp(routes, ledger().client, `/groups/${G}`);
-  expect(await screen.findByText("Needs a connection")).toBeTruthy();
+  expect(await screen.findAllByText("Needs a connection")).toHaveLength(2); // the round buttons, and the typing box
   expect(screen.getByRole("tab", { name: "Settle up" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   expect(screen.getByRole("button", { name: "Split a bill at the table" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   expect(screen.getByRole("button", { name: "Who pays?" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   expect(screen.getByRole("button", { name: "Kitty Wrapped" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
-  expect(screen.getByRole("button", { name: "Add an expense" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+  expect(screen.getByRole("button", { name: "Add an expense" })).toBeEnabled();
 });

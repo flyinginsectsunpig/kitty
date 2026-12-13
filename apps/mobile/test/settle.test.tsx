@@ -1,7 +1,8 @@
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { Alert } from "react-native";
+import { Alert, StyleSheet } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Settle from "../src/app/(app)/groups/[id]/settle";
+import { light } from "../src/theme";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
 import { renderApp } from "./support/render-app";
@@ -11,12 +12,27 @@ const routes = { "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/se
 const owing = { currencies: [{ currency: "ZAR", members: [], transfers: [{ fromMemberId: ME, toMemberId: SAM, amountMinor: 5000 }] }] };
 const settled = { currencies: [{ currency: "ZAR", members: [], transfers: [] }] };
 
+const P = "66666666-6666-4666-8666-666666666666";
+const payment = {
+  payment: {
+    id: P, fromMemberId: ME, toMemberId: SAM, currency: "ZAR", amountMinor: 2500, createdBy: ME, createdAt: "2026-11-20T10:00:00Z",
+    fxRate: null, fxRateDate: null, fxRateSource: null, convertedAmountMinor: null, paidInGroupCurrency: false,
+    covers: [{ expenseId: "e-uber", amountMinor: 2500 }],
+  },
+  from: "Zee",
+  to: "Sam",
+  date: "2026-11-20",
+  covers: [{ expenseId: "e-uber", description: "Uber", amount: { currency: "ZAR", minor: 2500, text: "" } }],
+};
+
 test("suggested transfer shows amount and the payee's payment details", async () => {
   const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, owing) }));
   await renderApp(routes, client, `/groups/${G}/settle`);
-  expect(await screen.findByText(/^You pay Sam R\s50,00$/)).toBeTruthy();
+  expect(await screen.findByText("You pay Sam")).toBeTruthy();
+  expect(screen.getByText(/^R\s50,00$/)).toBeTruthy();
+  expect(screen.getByLabelText(/^You pay Sam R\s50,00$/)).toBeTruthy(); // one thing to a screen reader
   expect(screen.getByText("FNB 123")).toBeTruthy();
-  expect(screen.getByText("Copy")).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Copy payment details" })).toBeTruthy();
 });
 
 test("marking paid records a settlement and refreshes balances", async () => {
@@ -32,8 +48,8 @@ test("marking paid records a settlement and refreshes balances", async () => {
   );
   await renderApp(routes, client, `/groups/${G}/settle`);
   await fireEvent.press(await screen.findByText("Mark as paid"));
-  expect(await screen.findByText("Payment recorded.")).toBeTruthy();
-  expect(await screen.findByText(/^Everyone is settled up/)).toBeTruthy();
+  expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
+  expect(await screen.findByText("Nobody owes anybody anything.", {}, { timeout: 4000 })).toBeTruthy();
   const post = calls.find((c) => c.method === "POST")!;
   expect(post.body).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), fromMemberId: ME, toMemberId: SAM, currency: "ZAR", amountMinor: 5000, paidInGroupCurrency: false });
   expect(post.headers.get("Idempotency-Key")).toBeTruthy();
@@ -43,8 +59,60 @@ test("a payee without details says so", async () => {
   const toMe = { currencies: [{ currency: "ZAR", members: [], transfers: [{ fromMemberId: SAM, toMemberId: ME, amountMinor: 700 }] }] };
   const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, toMe) }));
   await renderApp(routes, client, `/groups/${G}/settle`);
-  expect(await screen.findByText(/^Sam pays you R\s7,00$/)).toBeTruthy();
-  expect(screen.queryByText("Copy")).toBeNull(); // your own details aren't shown to you
+  expect(await screen.findByText("Sam pays you")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: "Copy payment details" })).toBeNull(); // your own details aren't shown to you
+});
+
+test("only payments I make have the orange button", async () => {
+  const both = {
+    currencies: [
+      { currency: "ZAR", members: [], transfers: [{ fromMemberId: ME, toMemberId: SAM, amountMinor: 5000 }] },
+      { currency: "EUR", members: [], transfers: [{ fromMemberId: SAM, toMemberId: ME, amountMinor: 700 }] },
+    ],
+  };
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, both) }));
+  await renderApp(routes, client, `/groups/${G}/settle`);
+  await screen.findByText("You pay Sam");
+  const fills = screen.getAllByRole("button", { name: "Mark as paid" }).map((b) => StyleSheet.flatten(b.props.style).backgroundColor);
+  expect(fills).toEqual([light.brand600, light.card]);
+});
+
+test("a group with nothing in it says Nothing to settle yet.", async () => {
+  const { client } = fakeLedger(
+    groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, { currencies: [] }), [`GET /groups/${G}/settlements`]: () => json(200, []) }),
+  );
+  await renderApp(routes, client, `/groups/${G}/settle`);
+  expect(await screen.findByText("Nothing to settle yet.")).toBeTruthy();
+  expect(screen.queryByText("Nobody owes anybody anything.")).toBeNull();
+});
+
+test("About ZAR in total is on Settle up, under the payments", async () => {
+  const mixed = {
+    currencies: [{ currency: "EUR", members: [], transfers: [{ fromMemberId: ME, toMemberId: SAM, amountMinor: 2000 }] }],
+    converted: { currency: "ZAR", members: [{ memberId: ME, netMinor: -43397 }, { memberId: SAM, netMinor: 43397 }], transfers: [], excludedCount: 1 },
+  };
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, mixed) }));
+  await renderApp(routes, client, `/groups/${G}/settle`);
+  expect(await screen.findByText("About ZAR in total")).toBeTruthy();
+  expect(screen.getByText(/^owes about R\s433,97$/)).toBeTruthy();
+  expect(screen.getByText(/Settle up in each currency above\. 1 older expense has no rate yet\.$/)).toBeTruthy();
+});
+
+test("paying the same amount to the same person again records a second payment", async () => {
+  const { client, calls } = fakeLedger(
+    groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, owing), [`POST /groups/${G}/settlements`]: () => json(201, {}) }),
+  );
+  await renderApp(routes, client, `/groups/${G}/settle`);
+  const loads = () => calls.filter((c) => c.path === `/groups/${G}/balances`).length;
+  const posts = () => calls.filter((c) => c.method === "POST");
+  for (const n of [1, 2]) {
+    await fireEvent.press(await screen.findByText("Mark as paid"));
+    await waitFor(() => expect(posts()).toHaveLength(n));
+    await waitFor(() => expect(loads()).toBe(n + 1));
+    await act(async () => {});
+  }
+  expect(posts()[0]!.body.id).not.toBe(posts()[1]!.body.id);
+  expect(posts()[0]!.headers.get("Idempotency-Key")).not.toBe(posts()[1]!.headers.get("Idempotency-Key"));
 });
 
 describe("a debt in another currency", () => {
@@ -67,7 +135,7 @@ describe("a debt in another currency", () => {
     expect(await screen.findByText(/^Pay R\s390,00$/)).toBeTruthy();
     await fireEvent.press(screen.getByText("Mark as paid"));
 
-    expect(await screen.findByText("Payment recorded.")).toBeTruthy();
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
     const post = calls.find((c) => c.method === "POST")!;
     expect(post.body).toMatchObject({ currency: "EUR", amountMinor: 2000, fxRate: "19.5", paidInGroupCurrency: true });
   });
@@ -86,7 +154,7 @@ describe("a debt in another currency", () => {
     expect(await screen.findByText(/^Pay R\s383,97$/)).toBeTruthy();
     await fireEvent.press(screen.getByText("Mark as paid"));
 
-    expect(await screen.findByText("Payment recorded.")).toBeTruthy();
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
     expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ fxRate: "19.1987", paidInGroupCurrency: true });
   });
 
@@ -123,7 +191,7 @@ describe("a debt in another currency", () => {
     await fireEvent.press(screen.getByText("Pay in ZAR instead")); // changed their mind: paying in euros
     await fireEvent.press(screen.getByText("Mark as paid"));
 
-    expect(await screen.findByText("Payment recorded.")).toBeTruthy();
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
     const body = calls.find((c) => c.method === "POST")!.body;
     expect(body).not.toHaveProperty("fxRate");
     expect(body.paidInGroupCurrency).toBe(false);
@@ -184,7 +252,7 @@ describe("what a payment covers", () => {
     await fireEvent.press(screen.getByRole("checkbox", { name: /^Uber · 10 Nov · R\s25,00 open$/ }));
     await fireEvent.press(screen.getByText("Mark as paid"));
 
-    expect(await screen.findByText("Payment recorded.")).toBeTruthy();
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
     expect(calls.find((c) => c.method === "GET" && c.path === `/groups/${G}/open-items`)!.search).toBe(`?from=${ME}&to=${SAM}`);
     expect(calls.find((c) => c.method === "POST")!.body).toMatchObject({ amountMinor: 5000, covers: [{ expenseId: UBER, amountMinor: 2500 }] });
   });
@@ -218,6 +286,65 @@ describe("what a payment covers", () => {
     expect(screen.getByRole("checkbox", { name: /^Groceries/ }).props.accessibilityState).toMatchObject({ checked: true });
   });
 
+  test("another card keeps its ticks and typed rate when one is paid", async () => {
+    const euro = { currency: "EUR", members: [], transfers: [{ fromMemberId: SAM, toMemberId: ME, amountMinor: 2000 }] };
+    let paid = false;
+    const { client } = fakeLedger(
+      groupRoutes({
+        [`GET /groups/${G}/balances`]: () => json(200, { currencies: paid ? [euro] : [...owing.currencies, euro] }),
+        [`GET /groups/${G}/fx-rate`]: () => json(200, { rate: "19.1987", rateDate: "2026-11-20", source: "ecb" }),
+        [`GET /groups/${G}/open-items`]: () => json(200, { ...open, currencies: [{ ...open.currencies[0]!, currency: "EUR" }] }),
+        [`POST /groups/${G}/settlements`]: () => {
+          paid = true;
+          return json(201, {});
+        },
+      }),
+    );
+    await renderApp(routes, client, `/groups/${G}/settle`);
+    await fireEvent.press(await screen.findByText("What it covers"));
+    await fireEvent.press(screen.getByRole("checkbox", { name: /^Uber/ }));
+    await fireEvent.press(screen.getByText("Pay in ZAR instead"));
+    await fireEvent.changeText(await screen.findByLabelText(/^Rate/), "19.5");
+
+    await fireEvent.press(screen.getAllByText("Mark as paid")[0]!);
+
+    await waitFor(() => expect(screen.queryByText("You pay Sam")).toBeNull(), { timeout: 4000 });
+    expect(screen.getByRole("checkbox", { name: /^Uber/ }).props.accessibilityState).toMatchObject({ checked: true });
+    expect(screen.getByLabelText(/^Rate/).props.value).toBe("19.5");
+  });
+
+  test("after deleting a payment the open items are fetched again, and ticks on items that are gone are dropped", async () => {
+    const alert = jest.spyOn(Alert, "alert");
+    let deleted = false;
+    const zar = open.currencies[0]!;
+    const { client, calls } = fakeLedger(
+      groupRoutes({
+        [`GET /groups/${G}/balances`]: () => json(200, owing),
+        [`GET /groups/${G}/settlements`]: () => json(200, deleted ? [] : [payment]),
+        [`GET /groups/${G}/open-items`]: () =>
+          json(200, deleted ? { ...open, currencies: [{ ...zar, fromOwes: [zar.fromOwes[0]!, line("e-taxi", "Taxi", "2026-11-12", 500)] }] } : open),
+        [`DELETE /groups/${G}/settlements/${payment.payment.id}`]: () => {
+          deleted = true;
+          return json(204);
+        },
+        [`POST /groups/${G}/settlements`]: () => json(201, {}),
+      }),
+    );
+    await renderApp(routes, client, `/groups/${G}/settle`);
+    await fireEvent.press(await screen.findByText("What it covers"));
+    for (const name of [/^Pizza/, /^Uber/]) await fireEvent.press(screen.getByRole("checkbox", { name }));
+    await fireEvent.press(screen.getByRole("button", { name: /^You paid Sam/ }));
+    await fireEvent.press(screen.getByText("Delete"));
+    await act(async () => alert.mock.calls[0]![2]!.find((b) => b.text === "Delete")!.onPress!());
+    alert.mockRestore();
+
+    expect(await screen.findByRole("checkbox", { name: /^Taxi/ })).toBeTruthy();
+    expect(screen.queryByRole("checkbox", { name: /^Uber/ })).toBeNull();
+    await fireEvent.press(screen.getByText("Mark as paid"));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    expect(calls.find((c) => c.method === "POST")!.body.covers).toEqual([{ expenseId: PIZZA, amountMinor: 4000 }]);
+  });
+
   test("open items that can't be loaded leave the transfer without ticks", async () => {
     const { client } = fakeLedger(
       groupRoutes({
@@ -233,20 +360,7 @@ describe("what a payment covers", () => {
   });
 });
 
-describe("recent payments", () => {
-  const P = "66666666-6666-4666-8666-666666666666";
-  const payment = {
-    payment: {
-      id: P, fromMemberId: ME, toMemberId: SAM, currency: "ZAR", amountMinor: 2500, createdBy: ME, createdAt: "2026-11-20T10:00:00Z",
-      fxRate: null, fxRateDate: null, fxRateSource: null, convertedAmountMinor: null, paidInGroupCurrency: false,
-      covers: [{ expenseId: "e-uber", amountMinor: 2500 }],
-    },
-    from: "Zee",
-    to: "Sam",
-    date: "2026-11-20",
-    covers: [{ expenseId: "e-uber", description: "Uber", amount: { currency: "ZAR", minor: 2500, text: "" } }],
-  };
-
+describe("Paid", () => {
   test("recent payments list and delete", async () => {
     const alert = jest.spyOn(Alert, "alert");
     let deleted = false;
@@ -262,10 +376,10 @@ describe("recent payments", () => {
     );
     await renderApp(routes, client, `/groups/${G}/settle`);
 
-    expect(await screen.findByText("Recent payments")).toBeTruthy();
-    expect(screen.getByText(/^You paid Sam R\s25,00 · 20 Nov · for: Uber$/)).toBeTruthy();
-    expect(screen.getByText(/^Everyone is settled up/)).toBeTruthy();
+    expect(await screen.findByText("Paid")).toBeTruthy();
+    expect(screen.getByText("Nobody owes anybody anything.")).toBeTruthy();
     expect(calls.find((c) => c.path === `/groups/${G}/settlements`)!.search).toBe("?limit=20");
+    await fireEvent.press(screen.getByRole("button", { name: /^You paid Sam R\s25,00, 20 Nov$/ }));
     await fireEvent.press(screen.getByRole("button", { name: /^Delete payment: You paid Sam R\s25,00$/ }));
     expect(calls.filter((c) => c.method === "DELETE")).toHaveLength(0); // nothing until confirmed
 
@@ -278,9 +392,29 @@ describe("recent payments", () => {
     const del = calls.find((c) => c.method === "DELETE")!;
     expect(del.path).toBe(`/groups/${G}/settlements/${P}`);
     expect(del.headers.get("Idempotency-Key")).toBeTruthy();
-    await waitFor(() => expect(screen.queryByText("Recent payments")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("Paid")).toBeNull());
     expect(calls.filter((c) => c.path === `/groups/${G}/balances`)).toHaveLength(2);
     alert.mockRestore();
+  });
+
+  test("a paid row opens to what it was for and Delete", async () => {
+    const { client } = fakeLedger(
+      groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, settled), [`GET /groups/${G}/settlements`]: () => json(200, [payment]) }),
+    );
+    await renderApp(routes, client, `/groups/${G}/settle`);
+    const row = await screen.findByRole("button", { name: /^You paid Sam R\s25,00, 20 Nov$/ });
+    expect(screen.getByText("You paid Sam")).toBeTruthy();
+    expect(screen.getByText("20 Nov")).toBeTruthy();
+    expect(screen.getByText(/^R\s25,00$/)).toBeTruthy();
+    expect(screen.queryByText("for: Uber")).toBeNull();
+    expect(screen.queryByText("Delete")).toBeNull();
+
+    await fireEvent.press(row);
+    expect(screen.getByText("for: Uber")).toBeTruthy();
+    expect(screen.getByText("Delete")).toBeTruthy();
+
+    await fireEvent.press(row);
+    expect(screen.queryByText("Delete")).toBeNull();
   });
 
   test("payments that can't be loaded leave the section out", async () => {
@@ -288,7 +422,7 @@ describe("recent payments", () => {
       groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, owing), [`GET /groups/${G}/settlements`]: () => json(500, { code: "unexpected" }) }),
     );
     await renderApp(routes, client, `/groups/${G}/settle`);
-    expect(await screen.findByText(/^You pay Sam R\s50,00$/)).toBeTruthy();
-    expect(screen.queryByText("Recent payments")).toBeNull();
+    expect(await screen.findByText("You pay Sam")).toBeTruthy();
+    expect(screen.queryByText("Paid")).toBeNull();
   });
 });

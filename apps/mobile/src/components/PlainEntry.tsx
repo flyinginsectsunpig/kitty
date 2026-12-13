@@ -23,10 +23,11 @@ import {
   type Turn,
 } from "@kitty/core";
 import { useRouter } from "expo-router";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { Text, TextInput, View } from "react-native";
 import { useAi } from "../ai";
 import { useAction } from "../hooks/useAction";
+import { noteSaved } from "../groups/justSaved";
 import { useLedger } from "../ledger";
 import { dayMonth } from "../lib/day-month";
 import { handOverDraft } from "../plain-entry/handOver";
@@ -45,18 +46,24 @@ export const NOTICE =
  * follow-ups go to Ask Kitty until New conversation. groupId: the group screen it's on, if any. onChanged: the
  * screen's reload, called after a payment is saved here (an expense opens the group screen, which loads afresh).
  * initial: a draft an assistant made (MCP), opened from its link; once saved or sent, its link stops working.
+ * active: turns true when the panel holding it is raised: the keyboard comes up. onSaved: an expense was saved into
+ * `groupId`, whose page is already on screen: called instead of opening it.
  */
 export function PlainEntry({
   groupId,
   onChanged,
   initial,
   offline = false,
+  active = false,
+  onSaved,
 }: {
   groupId?: string;
   onChanged?: () => void;
   initial?: { draft: PlainDraft; draftId: string };
   /** No connection: what's typed stays, but nothing can be sent until it's back. */
   offline?: boolean;
+  active?: boolean;
+  onSaved?: () => void;
 }) {
   const styles = useStyles();
   const c = useColors();
@@ -69,6 +76,14 @@ export function PlainEntry({
   const [reading, setReading] = useState(false);
   const [readError, setReadError] = useState<string | null>(null);
   const [done, setDone] = useState<string[] | null>(null);
+
+  const field = useRef<ComponentRef<typeof TextInput>>(null);
+  useEffect(() => {
+    if (!active) return field.current?.blur();
+    // Just after the panel is drawn: Android ignores a focus on a field that isn't on screen yet.
+    const t = setTimeout(() => field.current?.focus(), 50);
+    return () => clearTimeout(t);
+  }, [active]);
 
   // The card being checked is the last turn, when it's a draft.
   const last = turns.at(-1);
@@ -134,15 +149,17 @@ export function PlainEntry({
 
   const save = useAction(
     useCallback(
-      (key: string) => {
+      async (key: string) => {
         // The expense id is the request's key: a retry sends the same id, so the ledger replays instead of refusing.
         const body = toExpenseWriteDto(draftToForm(draft!, { id: key }));
         if ("error" in body) throw new Error(body.error); // canSave already checked; a bug if reached
-        return ledger.POST("/groups/{groupId}/expenses", {
+        const result = await ledger.POST("/groups/{groupId}/expenses", {
           params: { path: { groupId: draft!.groupId! } },
           body,
           headers: { "Idempotency-Key": key },
         });
+        if (result.response.ok) noteSaved({ groupId: draft!.groupId!, expenseId: key, amountMinor: body.amountMinor, currency: body.currency, queued: false });
+        return result;
       },
       [ledger, draft],
     ),
@@ -224,6 +241,7 @@ export function PlainEntry({
       )}
       <View style={styles.row}>
         <TextInput
+          ref={field}
           accessibilityLabel="Add an expense or a reminder in a sentence"
           style={styles.field}
           value={text}
@@ -261,15 +279,17 @@ export function PlainEntry({
               if (!r.ok) return;
               const to = draft.groupId!;
               finish(null);
-              router.push(`/groups/${to}`);
+              if (onSaved && to === groupId) onSaved();
+              else router.push(`/groups/${to}`);
             })
           }
           onSend={() => void send.run().then((r) => r.ok && finish([`Reminder sent to ${draft.reminder?.name ?? "them"}.`]))}
           onEdit={() => {
             // The form saves it from here on, so an assistant's link stops working now: opening it again must not
-            // offer a second Save.
+            // offer a second Save. Nor must this card, still here when the person comes back.
             if (initial) void ai.finishDraft(initial.draftId);
             handOverDraft(draft);
+            setDraft(null);
             router.push(`/groups/${draft.groupId}/expenses/new?draft=1`);
           }}
           onCancel={() => setDraft(null)}

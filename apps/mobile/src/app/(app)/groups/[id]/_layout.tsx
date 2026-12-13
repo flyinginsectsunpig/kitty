@@ -1,11 +1,14 @@
 import { errorMessage, isUuid } from "@kitty/core";
 import { Stack, useLocalSearchParams } from "expo-router";
+import { Fragment } from "react";
 import { Text, View } from "react-native";
 import { LoadState } from "../../../../components/Screen";
 import { groupContext, GroupProvider } from "../../../../group/GroupContext";
+import { groupScreenOptions } from "../../../../groups/screenOptions";
+import { TellKittyProvider } from "../../../../groups/TellKitty";
 import { useCachedLoad } from "../../../../hooks/useCachedLoad";
 import { useLedger } from "../../../../ledger";
-import { font, fonts, makeStyles, space } from "../../../../theme";
+import { font, makeStyles, space } from "../../../../theme";
 
 /** Every screen inside a group shares one load of the group and the signed-in user's place in it. */
 export default function GroupLayout() {
@@ -28,9 +31,20 @@ function LoadedGroup({ id }: { id: string }) {
       {({ group, userId }) => {
         const value = groupContext(group, userId, state.reload);
         if (!value) return <NotFound />;
+        // Until the next group has loaded, `group` is still the one before it: none of its screens may run under this address.
+        const here = group.id.toLowerCase() === id.toLowerCase();
         return (
           <GroupProvider value={value}>
-            <Stack screenOptions={{ title: group.name, headerTitleStyle: { fontFamily: fonts.bold } }} />
+            <TellKittyProvider groupId={group.id}>
+              {/* A link to another group reuses this navigator. The key starts its screens afresh, so no figure, scroll
+                  position or half-filled form of the first group shows under the second one's name. */}
+              <Stack
+                screenOptions={({ route }) => groupScreenOptions(route.name, group.name)}
+                screenLayout={({ children }) =>
+                  here ? <Fragment key={group.id}>{children}</Fragment> : <LoadState state={{ ...state, data: null }}>{() => null}</LoadState>
+                }
+              />
+            </TellKittyProvider>
           </GroupProvider>
         );
       }}

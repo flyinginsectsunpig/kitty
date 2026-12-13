@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Alert, Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
+import { takeSaved } from "../src/groups/justSaved";
 import { listQueue } from "../src/offline/queue";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes } from "./support/group";
@@ -12,7 +13,6 @@ const routes = {
   "(app)/groups/[id]/index": () => <Text>Group home</Text>,
   "(app)/groups/[id]/expenses/new": NewExpense,
 };
-const NOTICE = "Saved. It'll sync when you're back online.";
 
 afterEach(() => {
   jest.restoreAllMocks();
@@ -27,7 +27,7 @@ async function fillNew() {
   await fireEvent.changeText(screen.getByLabelText("Amount"), "100");
 }
 
-test("saving with no connection queues the expense, says so, and closes the form", async () => {
+test("saving with no connection queues the expense, with no pop-up over the coin, and closes the form", async () => {
   goOffline();
   const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
   const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
@@ -35,7 +35,8 @@ test("saving with no connection queues the expense, says so, and closes the form
   await fillNew();
   await fireEvent.press(screen.getByText(/^Save expense/));
   expect(await screen.findByText("Group home")).toBeTruthy();
-  expect(alert).toHaveBeenCalledWith(NOTICE);
+  expect(alert).not.toHaveBeenCalled(); // the group page says it: saved-moment.test.tsx
+  expect(takeSaved(G)).toMatchObject({ amountMinor: 10000, queued: true });
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(0); // nothing tried while offline
   const [item] = await listQueue("test-user");
   expect(item).toEqual(expect.objectContaining({ groupId: G, groupName: "Flat 4B", state: "waiting" }));
@@ -45,7 +46,6 @@ test("saving with no connection queues the expense, says so, and closes the form
 });
 
 test("a connection that drops mid-save queues it too, with the key it was sent with", async () => {
-  jest.spyOn(Alert, "alert").mockImplementation(() => {});
   const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => Promise.reject(new TypeError("Network request failed")) }));
   await renderApp(routes, client, `/groups/${G}/expenses/new`);
   await fillNew();
@@ -71,7 +71,7 @@ test("offline, a repeating expense can't be saved and says it needs a connection
   const { client, calls } = fakeLedger(groupRoutes());
   await renderApp(routes, client, `/groups/${G}/expenses/new`);
   await fillNew();
-  await fireEvent.press(screen.getByRole("button", { name: /^More options/ }));
+  await fireEvent.press(screen.getByLabelText(/^Repeat: /));
   await fireEvent.press(screen.getByText("Every month"));
   await fireEvent.press(screen.getByText(/^Save expense/));
   expect(await screen.findByText("Needs a connection.")).toBeTruthy();

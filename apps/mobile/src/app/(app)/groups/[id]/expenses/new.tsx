@@ -1,11 +1,13 @@
 import type { ExpenseWriteDto, RecurringWriteDto } from "@kitty/api-client";
 import { draftToForm, newExpenseForm } from "@kitty/core";
 import { randomUUID } from "expo-crypto";
-import { Stack, useLocalSearchParams, useRouter } from "expo-router";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo } from "react";
-import { Alert } from "react-native";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
 import { useGroup } from "../../../../../group/GroupContext";
+import { formPeople } from "../../../../../group/people";
+import { useCloseForm } from "../../../../../group/useCloseForm";
+import { noteSaved } from "../../../../../groups/justSaved";
 import { useFetchRate } from "../../../../../hooks/useFetchRate";
 import { useLedger } from "../../../../../ledger";
 import { useOffline } from "../../../../../offline/OfflineProvider";
@@ -34,20 +36,23 @@ export default function NewExpenseScreen() {
     // payer: "Add the bill" after a roulette spin.
     return newExpenseForm({ id: randomUUID(), today: today(), currency: group.baseCurrency, meId: me.id, memberIds: group.members.map((m) => m.id), payerId: payer });
   }, [group, me.id, draft, payer]);
-  const members = group.members.map((m) => ({ id: m.id, displayName: m.id === me.id ? "You" : m.displayName }));
+  const close = useCloseForm();
   const { online, enqueue } = useOffline();
   // No connection (or it drops mid-save): the expense is queued on the phone with this id and key, and syncs later
   // (phase 6a). A refusal from the ledger still shows in the form.
   const save = useCallback(
     async (body: ExpenseWriteDto, key: string) => {
+      const note = (queued: boolean) => noteSaved({ groupId: group.id, expenseId: body.id, amountMinor: body.amountMinor, currency: body.currency, queued });
       const queue = async () => {
         await enqueue({ id: body.id, groupId: group.id, groupName: group.name, idempotencyKey: key, body });
-        Alert.alert("Saved. It'll sync when you're back online.");
+        note(true);
         return { data: undefined, response: new Response(null, { status: 202 }) };
       };
       if (!online) return queue();
       try {
-        return await ledger.POST("/groups/{groupId}/expenses", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } });
+        const result = await ledger.POST("/groups/{groupId}/expenses", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } });
+        if (result.response.ok) note(false);
+        return result;
       } catch {
         return queue();
       }
@@ -65,12 +70,9 @@ export default function NewExpenseScreen() {
     [ledger, group.id, online],
   );
 
-  // The form scrolls on its own with Save fixed below it, so no <Screen> around it.
   return (
-    <>
-      <Stack.Screen options={{ title: "Add an expense" }} />
-      <ExpenseForm members={members} initial={initial} submitLabel="Save expense" save={save} onSaved={() => router.dismissTo(`/groups/${group.id}`)}
-        groupCurrency={group.baseCurrency} fetchRate={fetchRate} saveRecurring={saveRecurring} repeat={{ initial: "none", endsOn: "" }} stickySubmit />
-    </>
+    <ExpenseForm groupId={group.id} title="Add an expense" onClose={close} members={formPeople(group, me.id)} initial={initial} submitLabel="Save expense"
+      save={save} onSaved={() => router.dismissTo(`/groups/${group.id}`)} groupCurrency={group.baseCurrency} fetchRate={fetchRate}
+      saveRecurring={saveRecurring} repeat={{ initial: "none", endsOn: "" }} />
   );
 }

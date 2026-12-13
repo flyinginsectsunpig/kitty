@@ -20,12 +20,11 @@ export function ticketsLabel(entry: Pick<SpinEntryDto, "displayName" | "tickets"
   return `${entry.displayName} ${entry.tickets} ${entry.tickets === 1 ? "ticket" : "tickets"} (${percent}%)`;
 }
 
-/** A spin in the activity feed: who pays and who spun (by their names in the group), then the chances that applied. */
-export function spinActivity(spin: SpinDto): { text: string; detail: string } {
-  const text = `Roulette (${spin.mode}): ${spin.winnerDisplayName} pays. Spun by ${spin.spunByDisplayName}`;
-  if (spin.mode !== "weighted") return { text, detail: `In it: ${spin.entries.map((e) => e.displayName).join(", ")}` };
+/** A spin's second line in the activity feed: who was in it, or the chances that applied when they weren't equal. */
+export function spinDetail(spin: SpinDto): string {
+  if (spin.mode !== "weighted") return `In it: ${spin.entries.map((e) => e.displayName).join(", ")}`;
   const shares = percentages(spin.entries.map((e) => e.tickets));
-  return { text, detail: spin.entries.map((e, i) => ticketsLabel(e, shares[i]!)).join(" · ") };
+  return spin.entries.map((e, i) => ticketsLabel(e, shares[i]!)).join(" · ");
 }
 
 /**

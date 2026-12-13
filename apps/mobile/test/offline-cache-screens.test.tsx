@@ -31,7 +31,7 @@ function ledger(extra: Record<string, Handler> = {}, down = false) {
 
 test("an online load saves a copy of each screen for this user", async () => {
   await renderApp(routes, ledger().client, `/groups/${G}`);
-  expect(await screen.findByText(/^owes R\s50,00$/)).toBeTruthy();
+  expect(await screen.findByLabelText(/^Your balance: you owe R\s50,00$/)).toBeTruthy();
   await waitFor(async () => expect(await readCache(USER, `group-home:${G}`)).not.toBeNull());
   expect((await readCache<{ group: { id: string } }>(USER, `group:${G}`))?.data.group.id).toBe(G);
   expect(screen.queryByText(/^Offline · last updated/)).toBeNull();
@@ -41,7 +41,7 @@ test("the group page opens offline from the last copy, saying when it's from", a
   await writeCache(USER, `group:${G}`, { group, userId: "user-me" });
   await writeCache(USER, `group-home:${G}`, home);
   await renderApp(routes, ledger({}, true).client, `/groups/${G}`); // reopened with no connection
-  expect(await screen.findByText(/^owes R\s50,00$/)).toBeTruthy();
+  expect(await screen.findByLabelText(/^Your balance: you owe R\s50,00$/)).toBeTruthy();
   expect(screen.getByText(/^Offline · last updated \d{2}:\d{2}$/)).toBeTruthy();
 });
 
@@ -62,6 +62,6 @@ test("a group that now 404s online forgets its copy and says not found", async (
   await writeCache(USER, `group:${G}`, { group, userId: "user-me" });
   await renderApp(routes, ledger({ [`GET /groups/${G}`]: () => json(404, { code: "not_found" }) }).client, `/groups/${G}`);
   expect(await screen.findByText("We couldn't find that.")).toBeTruthy();
-  expect(screen.queryByText(/^owes R\s50,00$/)).toBeNull();
+  expect(screen.queryByLabelText(/^Your balance: you owe R\s50,00$/)).toBeNull();
   await waitFor(async () => expect(await readCache(USER, `group:${G}`)).toBeNull());
 });

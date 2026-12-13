@@ -18,6 +18,7 @@ import { enqueue, listQueue } from "../src/offline/queue";
 import { useOffline } from "../src/offline/OfflineProvider";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
+import { openTellKitty } from "./support/tell-kitty";
 import { renderApp } from "./support/render-app";
 
 /** Review leftovers from phases 6a, 6b and 6c (the tidy-up PR). */
@@ -69,6 +70,7 @@ test.each([
     [`GET /groups/${G}/expenses`]: () => json(200, { items: [], nextCursor: null }),
   }));
   await renderApp({ "(app)/(tabs)/home": Home, "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview }, client, url);
+  if (url !== "/home") await openTellKitty();
   await fireEvent.changeText(await screen.findByLabelText("Add an expense or a reminder in a sentence"), "petrol R600 with Sam");
   await goOnline(false);
   expect(screen.getByLabelText("Add an expense or a reminder in a sentence").props.value).toBe("petrol R600 with Sam");
