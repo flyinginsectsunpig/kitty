@@ -13,7 +13,7 @@ describe("NOTIFICATION_ROWS", () => {
     expect(NOTIFICATION_ROWS.map((r) => [r.kind, r.label])).toEqual([
       ["expense", "Someone adds you to an expense"],
       ["payment", "A payment with you is recorded"],
-      ["weekly", "Weekly: what you owe (Mondays)"],
+      ["weekly", "What you owe, every Monday"],
       ["reminder", "Someone reminds you what you owe"],
     ]);
   });

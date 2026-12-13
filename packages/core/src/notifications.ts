@@ -11,7 +11,7 @@ export const NOTIFICATION_ROWS: readonly {
 }[] = [
   { kind: "expense", label: "Someone adds you to an expense", push: "expensePush", email: "expenseEmail" },
   { kind: "payment", label: "A payment with you is recorded", push: "paymentPush", email: "paymentEmail" },
-  { kind: "weekly", label: "Weekly: what you owe (Mondays)", push: "weeklyPush", email: "weeklyEmail" },
+  { kind: "weekly", label: "What you owe, every Monday", push: "weeklyPush", email: "weeklyEmail" },
   { kind: "reminder", label: "Someone reminds you what you owe", push: "reminderPush", email: "reminderEmail" },
 ];
 
