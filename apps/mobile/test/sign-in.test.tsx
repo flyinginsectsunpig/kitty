@@ -1,4 +1,4 @@
-import { fireEvent, renderRouter, screen } from "expo-router/testing-library";
+import { fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
 import { StyleSheet, Text } from "react-native";
 import SignIn from "../src/app/sign-in";
 
@@ -19,6 +19,7 @@ test("signed out: the promise and one button, on the sky colour", async () => {
   expect(screen.getByText("Unlimited expenses, no ads, free forever.")).toBeTruthy();
   expect(screen.getByText("New here? You can create an account on the next screen.")).toBeTruthy();
   expect(screen.getAllByRole("button")).toHaveLength(1);
+  expect(within(screen.getByTestId("icon-cat", { includeHiddenElements: true })).getByText("R", { includeHiddenElements: true })).toBeTruthy(); // the cat from the app's icon
   expect(StyleSheet.flatten(screen.getByTestId("signed-out").props.style).backgroundColor).toBe("#e0f2fe");
 });
 

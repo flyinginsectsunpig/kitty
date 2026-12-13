@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import * as Notifications from "expo-notifications";
-import { Text } from "react-native";
+import { AccessibilityInfo, Animated, Text } from "react-native";
 import Account from "../src/app/(app)/(tabs)/account";
 import GroupsIndex from "../src/app/(app)/(tabs)/groups";
 import NotificationsScreen from "../src/app/(app)/notifications";
+import { RING_MS } from "../src/mascot/BellCat";
 import { newsSummary } from "../src/notifications/summary";
 import { registerDevice } from "../src/notifications/registerDevice";
 import { fakeLedger, json } from "./support/fake-ledger";
@@ -165,6 +166,45 @@ test("a switch that didn't save goes back", async () => {
   await fireEvent(box(), "valueChange", true);
   expect(await screen.findByRole("alert")).toBeTruthy();
   expect(box().props.value).toBe(false);
+});
+
+describe("the cat's bell", () => {
+  const ring = jest.spyOn(Animated, "timing");
+  const rings = () => ring.mock.calls.filter(([, to]) => to.duration === RING_MS).length;
+  beforeEach(() => ring.mockClear());
+  const open = (put: () => Response) =>
+    renderApp({ "(app)/notifications": NotificationsScreen }, fakeLedger({ "GET /me/notifications": () => json(200, settings), "PUT /me/notifications": put }).client, "/notifications");
+  const flip = async (label: string, on: boolean) => fireEvent(await screen.findByLabelText(label), "valueChange", on);
+  const saved = () => waitFor(() => expect(screen.getByLabelText("Someone adds you to an expense: phone").props.accessibilityState).toMatchObject({ disabled: false }));
+
+  test("rings once when something switched on has saved", async () => {
+    await open(() => json(204));
+    await flip("Someone adds you to an expense: email", true);
+    await waitFor(() => expect(rings()).toBe(1));
+  });
+
+  test("stays still when something is switched off", async () => {
+    await open(() => json(204));
+    await flip("Someone adds you to an expense: phone", false);
+    await saved();
+    expect(rings()).toBe(0);
+  });
+
+  test("stays still when it didn't save", async () => {
+    await open(() => json(500, { code: "oops" }));
+    await flip("Someone adds you to an expense: email", true);
+    await screen.findByRole("alert");
+    expect(rings()).toBe(0);
+  });
+
+  test("stays still with animations removed", async () => {
+    const reduce = jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+    await open(() => json(204));
+    await flip("Someone adds you to an expense: email", true);
+    await saved();
+    expect(rings()).toBe(0);
+    reduce.mockResolvedValue(false);
+  });
 });
 
 describe("in a few words", () => {

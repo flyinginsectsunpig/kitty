@@ -11,6 +11,7 @@ import { useAction } from "../../hooks/useAction";
 import { useGoBack } from "../../hooks/useGoBack";
 import { useLoad } from "../../hooks/useLoad";
 import { useLedger } from "../../ledger";
+import { BellCat } from "../../mascot/BellCat";
 import { font, makeStyles, SNUG, space } from "../../theme";
 
 /** Which news reaches this person, on the phone and by email. Each switch saves as it's flipped; the others wait meanwhile. */
@@ -22,6 +23,8 @@ export default function NotificationsScreen() {
   const loaded = useLoad(() => ledger.GET("/me/notifications"), [ledger]);
   const [settings, setSettings] = useState<NotificationSettingsDto | null>(null);
   useEffect(() => setSettings(loaded.data), [loaded.data]);
+
+  const [rings, setRings] = useState(0); // the cat's bell, once for each thing switched on
 
   const next = useRef<NotificationSettingsWriteDto | null>(null);
   const save = useAction(
@@ -35,11 +38,12 @@ export default function NotificationsScreen() {
     setSettings(updated);
     const { emailAvailable: _, ...body } = updated;
     next.current = body;
-    if (!(await save.run()).ok) setSettings(before); // put the switch back: it didn't save
+    if (!(await save.run()).ok) return setSettings(before); // put the switch back: it didn't save
+    if (on) setRings((n) => n + 1);
   };
 
   return (
-    <BandPage band={sky.band} title="Notifications" onBack={goBack}>
+    <BandPage band={sky.band} title="Notifications" onBack={goBack} big={<View style={styles.cat}><BellCat rings={rings} /></View>}>
       <ErrorBanner message={save.error} />
       <LoadState state={loaded}>
         {() =>
@@ -73,6 +77,7 @@ export default function NotificationsScreen() {
 
 const useStyles = makeStyles((c) => ({
   card: { backgroundColor: c.card, borderRadius: 22, borderWidth: 1, borderColor: c.border, paddingHorizontal: space.lg },
+  cat: { alignItems: "center", marginBottom: -space.lg }, // down to the card, which overlaps the band
   heads: { flexDirection: "row", justifyContent: "flex-end", paddingTop: space.md },
   head: { width: 64, textAlign: "center", fontSize: font.sm, color: c.muted },
   row: { minHeight: 64, flexDirection: "row", alignItems: "center", paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: c.border },
