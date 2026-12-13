@@ -173,7 +173,7 @@ describe("Who pays? (6b)", () => {
     expect(await screen.findByRole("alert")).toBeTruthy();
     await goOnline(false); // the connection drops and comes back: the chances load again by themselves
     await goOnline(true);
-    await screen.findByText("Sam 1 ticket (50%)");
+    await screen.findByRole("checkbox", { name: "Sam, 50 percent, in the draw" });
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
@@ -181,7 +181,7 @@ describe("Who pays? (6b)", () => {
     const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/spins/preview`]: () => json(503, { code: "unexpected" }) }));
     await renderApp(routes, client, `/groups/${G}/roulette`);
     await screen.findByRole("alert");
-    await fireEvent.press(screen.getByRole("checkbox", { name: "Sam" }));
+    await fireEvent.press(screen.getByRole("checkbox", { name: "Sam, in the draw" }));
     expect(await screen.findByText("Pick at least two people.")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
   });

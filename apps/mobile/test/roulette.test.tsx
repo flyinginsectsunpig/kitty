@@ -1,4 +1,5 @@
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { router } from "expo-router";
 import { AccessibilityInfo } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
@@ -28,9 +29,9 @@ const weightedPreview = (req: Request) => (new URL(req.url).searchParams.get("mo
 test("shows the server's chances", async () => {
   const { client, calls } = fakeLedger(groupRoutes({ [`GET /groups/${G}/spins/preview`]: weightedPreview }));
   await renderApp(routes, client, `/groups/${G}/roulette`);
-  await fireEvent.press(await screen.findByRole("radio", { name: "Weighted" }));
-  expect(await screen.findByText("Sam 10 tickets (91%)")).toBeTruthy();
-  expect(screen.getByText("You 1 ticket (9%)")).toBeTruthy();
+  await fireEvent.press(await screen.findByRole("radio", { name: "By what's owed" }));
+  expect(await screen.findByRole("checkbox", { name: "Sam, 91 percent, in the draw" })).toBeTruthy();
+  expect(screen.getByRole("checkbox", { name: "You, 9 percent, in the draw" })).toBeTruthy();
   const last = calls.filter((c) => c.path.endsWith("/spins/preview")).at(-1)!;
   expect(new URLSearchParams(last.search).getAll("memberIds").sort()).toEqual([ME, SAM].sort());
 });
@@ -40,9 +41,9 @@ test("spinning sends the shown tickets and shows the winner", async () => {
     groupRoutes({ [`GET /groups/${G}/spins/preview`]: weightedPreview, [`POST /groups/${G}/spins`]: () => spun("weighted") }),
   );
   await renderApp(routes, client, `/groups/${G}/roulette`);
-  await fireEvent.press(await screen.findByRole("radio", { name: "Weighted" }));
-  await screen.findByText("Sam 10 tickets (91%)");
-  await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+  await fireEvent.press(await screen.findByRole("radio", { name: "By what's owed" }));
+  await screen.findByRole("checkbox", { name: "Sam, 91 percent, in the draw" });
+  await fireEvent.press(screen.getByRole("button", { name: "Draw a name" }));
 
   expect(await screen.findByText("Sam pays.")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Add the bill, paid by Sam" })).toBeTruthy();
@@ -65,22 +66,22 @@ test("changed chances are shown again with the message", async () => {
     }),
   );
   await renderApp(routes, client, `/groups/${G}/roulette`);
-  await screen.findByText("Sam 1 ticket (50%)");
+  await screen.findByRole("checkbox", { name: "Sam, 50 percent, in the draw" });
   const before = calls.filter((c) => c.path.endsWith("/spins/preview")).length;
-  await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Draw a name" }));
 
   expect(await screen.findByText("The chances changed. Check them and spin again.")).toBeTruthy();
   await waitFor(() => expect(calls.filter((c) => c.path.endsWith("/spins/preview")).length).toBe(before + 1));
   expect(screen.queryByText("Sam pays.")).toBeNull();
 });
 
-test("unticking leaves fewer than two and disables Spin", async () => {
+test("fewer than two people, and the button is off", async () => {
   const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/spins/preview`]: () => preview("equal") }));
   await renderApp(routes, client, `/groups/${G}/roulette`);
-  await screen.findByText("Sam 1 ticket (50%)");
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Sam" }));
+  await screen.findByRole("checkbox", { name: "Sam, 50 percent, in the draw" });
+  await fireEvent.press(screen.getByRole("checkbox", { name: /^Sam/ }));
   expect(await screen.findByText("Pick at least two people.")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "Spin" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  expect(screen.getByRole("button", { name: "Draw a name" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
 });
 
 test("someone who left the group shows the ledger's reason, and the people and chances reload", async () => {
@@ -91,11 +92,11 @@ test("someone who left the group shows the ledger's reason, and the people and c
     }),
   );
   await renderApp(routes, client, `/groups/${G}/roulette`);
-  await screen.findByText("Sam 1 ticket (50%)");
+  await screen.findByRole("checkbox", { name: "Sam, 50 percent, in the draw" });
   const count = (path: string) => calls.filter((c) => c.method === "GET" && c.path === path).length;
   const groupLoads = count(`/groups/${G}`);
   const previews = count(`/groups/${G}/spins/preview`);
-  await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Draw a name" }));
   expect(await screen.findByRole("alert")).toBeTruthy();
   await waitFor(() => expect(count(`/groups/${G}`)).toBe(groupLoads + 1));
   await waitFor(() => expect(count(`/groups/${G}/spins/preview`)).toBe(previews + 1));
@@ -120,18 +121,18 @@ test("a slow answer for an older choice of people never replaces the newer one",
     }),
   );
   await renderApp(routes, client, `/groups/${G}/roulette`);
-  await screen.findByText("Lee 1 ticket (33%)");
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Lee" })); // out: asks for Zee and Sam (slow)
-  expect(screen.getByRole("button", { name: "Spin" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
-  await fireEvent.press(screen.getByRole("checkbox", { name: "Lee" })); // back in: asks for all three
-  expect(await screen.findByText("Lee 1 ticket (33%)")).toBeTruthy();
+  await screen.findByRole("checkbox", { name: "Lee, 33 percent, in the draw" });
+  await fireEvent.press(screen.getByRole("checkbox", { name: /^Lee/ })); // out: asks for Zee and Sam (slow)
+  expect(screen.getByRole("button", { name: "Draw a name" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  await fireEvent.press(screen.getByRole("checkbox", { name: /^Lee/ })); // back in: asks for all three
+  expect(await screen.findByRole("checkbox", { name: "Lee, 33 percent, in the draw" })).toBeTruthy();
   await waitFor(() => expect(releaseOld).toBeDefined());
   releaseOld!();
   await waitFor(() => expect(calls.filter((c) => c.path.endsWith("/spins/preview")).length).toBe(3));
   // Let the slow answer land (Node's own timer: the router's test harness may fake the global one).
   await act(() => new Promise<void>((r) => require("timers").setTimeout(r, 200)));
-  expect(screen.getByText("Lee 1 ticket (33%)")).toBeTruthy(); // the stale answer was ignored
-  await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+  expect(screen.getByRole("checkbox", { name: "Lee, 33 percent, in the draw" })).toBeTruthy(); // the stale answer was ignored
+  await fireEvent.press(screen.getByRole("button", { name: "Draw a name" }));
   await screen.findByText("Sam pays.");
   expect(calls.find((c) => c.method === "POST")!.body.memberIds).toHaveLength(3);
 });
@@ -145,11 +146,11 @@ test("the people and the mode can't change while a spin is on its way", async ()
     }),
   );
   await renderApp(routes, client, `/groups/${G}/roulette`);
-  await screen.findByText("Sam 1 ticket (50%)");
-  await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+  await screen.findByRole("checkbox", { name: "Sam, 50 percent, in the draw" });
+  await fireEvent.press(screen.getByRole("button", { name: "Draw a name" }));
   await waitFor(() => expect(answer).toBeDefined());
-  expect(screen.getByRole("radio", { name: "Weighted" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
-  expect(screen.getByRole("checkbox", { name: "Sam" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  expect(screen.getByRole("radio", { name: "By what's owed" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
+  expect(screen.getByRole("checkbox", { name: /^Sam/ }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }));
   answer!(spun("equal"));
   expect(await screen.findByText("Sam pays.")).toBeTruthy();
 });
@@ -163,15 +164,109 @@ test("a retry after a gateway timeout and request_in_progress replays the same s
     }),
   );
   await renderApp(routes, client, `/groups/${G}/roulette`);
-  await screen.findByText("Sam 1 ticket (50%)");
+  await screen.findByRole("checkbox", { name: "Sam, 50 percent, in the draw" });
   for (let i = 0; i < 3; i++) {
-    await waitFor(() => expect(screen.getByRole("button", { name: "Spin" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false })));
-    await fireEvent.press(screen.getByRole("button", { name: "Spin" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Draw a name" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false })));
+    await fireEvent.press(screen.getByRole("button", { name: "Draw a name" }));
     await waitFor(() => expect(calls.filter((c) => c.method === "POST")).toHaveLength(i + 1));
   }
   expect(await screen.findByText("Sam pays.")).toBeTruthy();
   const keys = calls.filter((c) => c.method === "POST").map((c) => c.headers.get("Idempotency-Key"));
   expect(new Set(keys).size).toBe(1);
+});
+
+describe("the draw", () => {
+  const slow = { timeout: 5000 };
+  const announce = () => jest.mocked(AccessibilityInfo.announceForAccessibility);
+  const scene = () => screen.queryByTestId("draw", { includeHiddenElements: true });
+  const caught = () => screen.queryByTestId("caught", { includeHiddenElements: true });
+  const drawIt = () => fireEvent.press(screen.getByRole("button", { name: "Draw a name" }));
+  beforeEach(() => {
+    jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockClear().mockImplementation(() => {});
+    jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
+  });
+  async function open(spin: () => Response | Promise<Response> = () => spun("equal")) {
+    const { client, calls } = fakeLedger(groupRoutes({ [`GET /groups/${G}/spins/preview`]: () => preview("equal"), [`POST /groups/${G}/spins`]: spin }));
+    const { app } = await renderApp(routes, client, `/groups/${G}/roulette`);
+    await screen.findByRole("checkbox", { name: "Sam, 50 percent, in the draw" });
+    return { app, count: (method: string, end: string) => calls.filter((c) => c.method === method && c.path.endsWith(end)).length };
+  }
+
+  test("nothing is thrown before the ledger answers", async () => {
+    let answer!: (r: Response) => void;
+    await open(() => new Promise<Response>((r) => (answer = r)));
+    await drawIt();
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(scene()).toBeNull();
+    expect(screen.getByRole("button", { name: "Draw a name" }).props.accessibilityState).toMatchObject({ busy: true });
+    await act(async () => answer(spun("equal")));
+    await waitFor(() => expect(scene()).toBeTruthy());
+  });
+
+  test("the cat brings up the winner the ledger picked", async () => {
+    await open();
+    await drawIt();
+    await waitFor(() => expect(scene()).toBeTruthy());
+    expect(screen.queryByText("Sam pays.")).toBeNull();
+    expect(caught()).toHaveTextContent("Sam");
+    expect(await screen.findByText("Sam pays.", {}, slow)).toBeTruthy();
+    expect(screen.getByText("Everyone in the group can see this.")).toBeTruthy();
+    expect(scene()).toBeNull();
+    expect(caught()).toHaveTextContent("Sam");
+    expect(announce().mock.calls).toEqual([["Sam pays."]]);
+  }, 10000);
+
+  test("a tap skips to the end", async () => {
+    await open();
+    await drawIt();
+    await waitFor(() => expect(scene()).toBeTruthy());
+    await fireEvent.press(scene()!);
+    expect(screen.getByText("Sam pays.")).toBeTruthy();
+    expect(announce().mock.calls).toEqual([["Sam pays."]]);
+  });
+
+  test("with animations removed the result shows straight away", async () => {
+    jest.mocked(AccessibilityInfo.isReduceMotionEnabled).mockResolvedValue(true);
+    await open();
+    await drawIt();
+    expect(await screen.findByText("Sam pays.")).toBeTruthy();
+    expect(scene()).toBeNull();
+    expect(announce().mock.calls).toEqual([["Sam pays."]]);
+  });
+
+  test("a fish is a checkbox that says the chance", async () => {
+    await open();
+    const sam = screen.getByRole("checkbox", { name: "Sam, 50 percent, in the draw" });
+    expect(sam.props.accessibilityState).toMatchObject({ checked: true });
+    expect(screen.getAllByText("50%")).toHaveLength(2);
+    await fireEvent.press(sam);
+    expect(screen.getByRole("checkbox", { name: "Sam, not in the draw" }).props.accessibilityState).toMatchObject({ checked: false });
+    expect(screen.queryByText("50%")).toBeNull();
+  });
+
+  test("Go again puts the fish back and fetches fresh chances, and doesn't draw", async () => {
+    const { count } = await open();
+    await drawIt();
+    await waitFor(() => expect(scene()).toBeTruthy());
+    await fireEvent.press(scene()!);
+    const previews = count("GET", "/spins/preview");
+    await fireEvent.press(screen.getByRole("button", { name: "Go again" }));
+    expect(await screen.findByRole("checkbox", { name: "Sam, 50 percent, in the draw" })).toBeTruthy();
+    expect(screen.queryByText("Sam pays.")).toBeNull();
+    expect(caught()).toBeNull();
+    expect(count("GET", "/spins/preview")).toBe(previews + 1);
+    expect(count("POST", "/spins")).toBe(1);
+  });
+
+  test("leaving in the middle announces nothing", async () => {
+    await open();
+    await drawIt();
+    await waitFor(() => expect(scene()).toBeTruthy());
+    await act(async () => router.replace(`/groups/${G}/activity`));
+    expect(scene()).toBeNull();
+    await act(() => new Promise<void>((r) => require("timers").setTimeout(r, 3500)));
+    expect(announce()).not.toHaveBeenCalled();
+  }, 10000);
 });
 
 test("a spin in the activity names who pays, who spun, and the chances", async () => {
