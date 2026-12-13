@@ -60,7 +60,8 @@ test("opens_the_card_from_the_link", async () => {
   await renderApp(routes, client, `/d/${ID}`, ai);
 
   expect(await screen.findByText(/Dinner · R\s450,00/)).toBeTruthy();
-  expect(screen.getByText(/Nothing is saved until you tap Save/)).toBeTruthy();
+  expect(screen.getByText("Your AI assistant filled this in. Nothing is saved until you tap Save.")).toBeTruthy();
+  expect(screen.getByRole("header", { name: "Check and save" })).toBeTruthy();
   expect(ai.opened).toEqual([ID]);
 });
 
