@@ -1,14 +1,19 @@
 import { safeNext } from "@kitty/core";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useState } from "react";
-import { Text, View } from "react-native";
+import { ScrollView, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAuth } from "../auth/AuthProvider";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { useSky } from "../groups/colour";
 import { font, makeStyles, space } from "../theme";
 
+/** Signed out: what Kitty is, and the way in. Signing in happens on the sign-in page, in the browser. */
 export default function SignIn() {
   const styles = useStyles();
+  const sky = useSky();
+  const insets = useSafeAreaInsets();
   const { signIn, notice } = useAuth();
   const router = useRouter();
   const { next } = useLocalSearchParams<{ next?: string }>();
@@ -28,20 +33,25 @@ export default function SignIn() {
   }
 
   return (
-    <View style={styles.page}>
-      <Text style={styles.title}>Split costs, not friendships.</Text>
-      <Text style={styles.lead}>Unlimited expenses, no ads, free forever. Track who owes what in your flat, your friend group or your next trip.</Text>
-      {notice && <Text style={styles.notice}>{notice}</Text>}
-      <ErrorBanner message={error} />
-      <Button title="Sign in" onPress={() => void onSignIn()} busy={busy} />
-      <Text style={styles.hint}>New here? You can create an account on the next screen.</Text>
+    <View testID="signed-out" style={[styles.page, { backgroundColor: sky.band }]}>
+      <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xl }]}>
+        <Text accessibilityRole="header" style={styles.title}>
+          Split costs, not friendships.
+        </Text>
+        <Text style={styles.lead}>Unlimited expenses, no ads, free forever.</Text>
+        {notice && <Text style={styles.notice}>{notice}</Text>}
+        <ErrorBanner message={error} />
+        <Button title="Sign in" onPress={() => void onSignIn()} busy={busy} />
+        <Text style={styles.hint}>New here? You can create an account on the next screen.</Text>
+      </ScrollView>
     </View>
   );
 }
 
 const useStyles = makeStyles((c) => ({
-  page: { flex: 1, justifyContent: "center", padding: space.xl, gap: space.lg, backgroundColor: c.bg },
-  title: { fontSize: font.title, fontWeight: "700", color: c.text, textAlign: "center" },
+  page: { flex: 1 },
+  content: { flexGrow: 1, justifyContent: "center", paddingHorizontal: space.xl, gap: space.lg },
+  title: { fontSize: font.title, lineHeight: 37, fontWeight: "700", color: c.text, textAlign: "center" },
   lead: { fontSize: font.base, color: c.muted, textAlign: "center" },
   notice: { fontSize: font.sm, color: c.text, textAlign: "center" },
   hint: { fontSize: font.sm, color: c.muted, textAlign: "center" },
