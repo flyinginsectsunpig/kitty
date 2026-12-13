@@ -32,7 +32,7 @@ export default function PersonalScreen() {
   const router = useRouter();
   const ledger = useLedger();
   const { online, userKey, syncNow } = useOffline();
-  const { personal, groups, main } = usePersonal();
+  const { personal, groups, main, ready } = usePersonal();
   const pull = usePullToRefresh(() => syncNow().finally(() => Promise.all([personal.reload(), groups.reload()])));
   useReloadOnReturn(personal.reload); // back from adding, editing or paying a bill, or setting pay
   const [promptOff, setPromptOff] = useState(true);
@@ -110,7 +110,10 @@ export default function PersonalScreen() {
                 <Pressable accessibilityRole="link" accessibilityLabel={p.pay ? "Edit your pay" : "Add your pay"}>
                   <Card>
                     <View style={styles.between}>
-                      <Text style={styles.body}>Your pay</Text>
+                      <View>
+                        <Text style={styles.body}>Your pay</Text>
+                        {p.pay && ready && p.pay.currency !== main && <Text style={styles.muted}>{`Not counted: ${p.pay.currency}`}</Text>}
+                      </View>
                       <Text style={styles.muted}>{p.pay ? `${formatMoney(p.pay.payMinor, p.pay.currency)} on the ${ordinal(p.pay.payday)}` : "Not set"}</Text>
                     </View>
                   </Card>
