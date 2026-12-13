@@ -1,9 +1,11 @@
-import { render } from "@testing-library/react-native";
+import { render, screen } from "@testing-library/react-native";
+import Svg from "react-native-svg";
 import { art } from "../src/mascot/art.generated";
-import { artHeight, boxHeight, CatArt, drawnViewBox } from "../src/mascot/CatArt";
+import { artHeight, ArtPaths, boxHeight, CatArt, drawnViewBox, FISH, FISH_LINE } from "../src/mascot/CatArt";
 
 const coinLayers = ["peekHead", "peekPaws", "asleep"] as const;
-const layers = [...coinLayers, "tail", "palm", "stampPaw", "boxBack", "boxHead", "boxFront", "asleepBack", "asleepEar", "asleepFront"] as const;
+const layers = [...coinLayers, "tail", "palm", "stampPaw", "boxBack", "boxHead", "boxFront", "asleepBack", "asleepEar", "asleepFront",
+  "bagBack", "bagFront", "catchHead", "catchMouth", "fishTail", "fishBody", "iconBack", "iconFront", "collarCat", "bell", "bowl"] as const;
 
 test.each(coinLayers)("%s knows the coin it sits on", (name) => expect(art[name].coin.r).toBeGreaterThan(0));
 
@@ -38,6 +40,31 @@ test("the art uses the cat's colours and no coin parts", () => {
   expect(colours).toContain("#f97316");
   expect(colours).toContain("#c2410c");
   expect(colours).not.toContain("#e7e5e4"); // the render's coin rim
+});
+
+test.each([
+  ["bagBack", "catchHead", "fishTail", "fishBody", "catchMouth", "bagFront"],
+  ["iconBack", "iconFront"],
+  ["collarCat", "bell"],
+] as const)("%s and the parts drawn with it line up", (...parts) => {
+  expect(new Set(parts.map((p) => art[p].viewBox)).size).toBe(1);
+});
+
+test("the icon cat knows the coin it hugs, and its paws go over it", () => {
+  expect(art.iconBack.coin.r).toBeGreaterThan(0);
+  expect(art.iconFront.coin).toEqual(art.iconBack.coin);
+});
+
+test("a fish can be recoloured, and keeps its eye", async () => {
+  await render(
+    <Svg>
+      <ArtPaths layer={art.fishBody} tint={{ [FISH]: "#bae6fd", [FISH_LINE]: "#0369a1" }} />
+    </Svg>,
+  );
+  const colours = art.fishBody.paths.map((p) => p.fill ?? p.stroke);
+  expect(colours).toEqual(expect.arrayContaining([FISH, FISH_LINE, "#1c1917"]));
+  const ink = (hex: string) => JSON.stringify(screen.toJSON()).includes(String(parseInt(`ff${hex.slice(1)}`, 16)));
+  expect([FISH, FISH_LINE, "#bae6fd", "#0369a1", "#1c1917"].map(ink)).toEqual([false, false, true, true, true]);
 });
 
 test("CatArt draws a layer", async () => {

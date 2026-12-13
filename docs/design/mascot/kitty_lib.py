@@ -151,6 +151,12 @@ def mitten(s, x, y, z, rot=0, parent=None, scale=1.0):
     return g
 
 
+def snout(s, g, z):
+    ellipse(s, "nose", 0, -0.38, 0.17, 0.12, NOSE, z + 0.02, g)
+    for sx in (-1, 1):
+        line(s, "mouth", [(0, -0.5), (sx * 0.16, -0.66), (sx * 0.32, -0.56)], "#7c2d12", 0.07, z + 0.02, g)
+
+
 def head(s, loc, rot=0, scale=1, eyes="open", parent=None, z=2):
     g = group(s, "Head", loc, rot, scale, parent)
     shape(s, "skull", sample(head_pts), O, z, g, ol=OLW)  # outline at z-0.004
@@ -167,9 +173,7 @@ def head(s, loc, rot=0, scale=1, eyes="open", parent=None, z=2):
             c = sx * 0.8
             mid = 0.25 if up else -0.12
             line(s, "eyeline", [(c - 0.27, 0.02), (c, mid), (c + 0.27, 0.02)], EY, 0.09, z + 0.02, g)
-    ellipse(s, "nose", 0, -0.38, 0.17, 0.12, NOSE, z + 0.02, g)
-    for sx in (-1, 1):
-        line(s, "mouth", [(0, -0.5), (sx * 0.16, -0.66), (sx * 0.32, -0.56)], "#7c2d12", 0.07, z + 0.02, g)
+    snout(s, g, z)
     return g
 
 

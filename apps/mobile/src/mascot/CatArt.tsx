@@ -4,15 +4,23 @@ import type { ArtLayer } from "./types";
 
 export type CatLayer = keyof typeof art;
 
-/** A layer's paths, for drawing inside an Svg that uses the layer's viewBox (the coin draws its own Svg this way). */
-export function ArtPaths({ layer }: { layer: ArtLayer }) {
+/** The drawn fish's own colours, for `tint` to swap. */
+export const FISH = "#fed7aa";
+export const FISH_LINE = "#c2410c";
+
+/**
+ * A layer's paths, for drawing inside an Svg that uses the layer's viewBox (the coin draws its own Svg this way). `tint`
+ * swaps colours: what's drawn in a key comes out in its value.
+ */
+export function ArtPaths({ layer, tint = {} }: { layer: ArtLayer; tint?: Record<string, string> }) {
+  const ink = (colour?: string) => colour && (tint[colour] ?? colour);
   return (
     <G>
       {layer.paths.map((p, i) =>
         p.stroke ? (
-          <Path key={i} d={p.d} fill="none" stroke={p.stroke} strokeWidth={p.width} strokeLinecap="round" strokeLinejoin="round" />
+          <Path key={i} d={p.d} fill="none" stroke={ink(p.stroke)} strokeWidth={p.width} strokeLinecap="round" strokeLinejoin="round" />
         ) : (
-          <Path key={i} d={p.d} fill={p.fill} />
+          <Path key={i} d={p.d} fill={ink(p.fill)} />
         ),
       )}
     </G>
