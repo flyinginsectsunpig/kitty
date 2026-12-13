@@ -97,7 +97,8 @@ export default function PayScreen() {
               }}
               style={styles.cell}
             >
-              <View style={[styles.day, day === payday && styles.chosen]}>
+              {/* Kept as a view of its own: Android drops an empty one, and draws it square when the colour comes later. */}
+              <View collapsable={false} style={[styles.day, day === payday && styles.chosen]}>
                 <Text style={[styles.number, day === payday && styles.chosenNumber]} maxFontSizeMultiplier={SNUG}>
                   {day}
                 </Text>
@@ -118,7 +119,8 @@ const useStyles = makeStyles((c) => ({
   small: { fontSize: font.sm, color: c.muted },
   amount: { minHeight: 48, padding: 0, fontSize: font.title, fontWeight: "700", color: c.text, includeFontPadding: false },
   days: { flexDirection: "row", flexWrap: "wrap" },
-  cell: { width: `${100 / 7}%`, minHeight: 48, alignItems: "center", justifyContent: "center" },
+  // A hair under a seventh: once rounded to whole pixels, exact sevenths are too wide and leave six to a row.
+  cell: { width: "14.28%", minHeight: 48, alignItems: "center", justifyContent: "center" },
   day: { width: 40, height: 40, borderRadius: 20, alignItems: "center", justifyContent: "center" },
   chosen: { backgroundColor: c.brand600 },
   number: { fontSize: font.base, fontWeight: "600", color: c.text },

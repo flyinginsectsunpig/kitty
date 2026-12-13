@@ -84,8 +84,10 @@ function Setting({ href, icon, label, value, first = false }: { href: Href; icon
         {({ pressed }) => (
           <View style={[styles.row, first && styles.first, pressed && styles.pressed]}>
             <RowIcon name={icon} />
-            <Text style={styles.label}>{label}</Text>
-            <Text style={styles.value}>{value}</Text>
+            <View style={styles.words}>
+              <Text style={styles.label}>{label}</Text>
+              <Text style={styles.value}>{value}</Text>
+            </View>
             <Icon name="chevron" color={c.muted} size={18} />
           </View>
         )}
@@ -108,6 +110,8 @@ const useStyles = makeStyles((c) => ({
   row: { minHeight: 58, flexDirection: "row", alignItems: "center", gap: space.md, paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: c.border },
   first: { borderTopWidth: 0 },
   pressed: { opacity: 0.6 },
-  label: { flexShrink: 0, maxWidth: "60%", fontSize: font.base, fontWeight: "600", color: c.text },
-  value: { flex: 1, textAlign: "right", fontSize: font.base, color: c.muted },
+  // Side by side, or with large text the value goes under its label, so an amount is never broken in two.
+  words: { flex: 1, flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", columnGap: space.md },
+  label: { flexShrink: 1, fontSize: font.base, fontWeight: "600", color: c.text },
+  value: { flexShrink: 1, fontSize: font.base, color: c.muted },
 }));
