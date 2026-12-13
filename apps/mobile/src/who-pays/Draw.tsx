@@ -26,6 +26,10 @@ const RIM = py(-1.7);
 const PREY = { x: -0.1, y: -2.4, width: 2.9, size: 0.82 }; // where the name goes on the fish in its mouth
 const EARS = 3.1 * UNIT; // how far down the cat is with only its ears showing
 const HIDDEN = 4.7 * UNIT;
+// Its head is nearly as wide as the bag: to look out on one side without showing through the bag, it makes itself smaller.
+const CROUCH = 0.82;
+const SWAY = 0.4 * UNIT;
+const PEEK = 2.4 * UNIT;
 const OVER = 24; // how far past the frame the cat can go before it's cut off
 
 /** The least room the scene needs, and how much of it the bag and the ears take at rest. */
@@ -102,9 +106,10 @@ export function Draw({ fish, winnerId, phase, small, size, width, height, onDone
                 left: OVER * 2,
                 top: OVER,
                 transform: [
-                  { translateX: at(peeks, [0, -0.6 * UNIT, 0, 0.6 * UNIT, 0]) },
-                  { translateY: at([0, t.duck, ...peeks, high, t.flapAt], [EARS, HIDDEN, HIDDEN, EARS, HIDDEN, EARS, HIDDEN, -0.35 * UNIT, 0]) },
-                  { rotate: at(peeks, ["0deg", "-7deg", "0deg", "7deg", "0deg"]) },
+                  { translateX: at(peeks, [0, -SWAY, 0, SWAY, 0]) },
+                  { translateY: at([0, t.duck, ...peeks, high, t.flapAt], [EARS, HIDDEN, HIDDEN, PEEK, HIDDEN, PEEK, HIDDEN, -0.35 * UNIT, 0]) },
+                  { rotate: at(peeks, ["0deg", "-6deg", "0deg", "6deg", "0deg"]) },
+                  { scale: at(peeks, [1, CROUCH, CROUCH, CROUCH, 1]) },
                 ],
               },
             ]}
@@ -160,7 +165,7 @@ function FishLayer({ layer, colour }: { layer: "fishTail" | "fishBody"; colour: 
   );
 }
 
-const ARC = 70;
+const ARC = 48;
 const STEPS = [0, 0.15, 0.3, 0.45, 0.6, 0.8, 1]; // points along the throw; the native driver draws straight lines between them
 
 /** One fish on its way into the bag, or, left out of the draw (`from` undefined), fading where it is. */

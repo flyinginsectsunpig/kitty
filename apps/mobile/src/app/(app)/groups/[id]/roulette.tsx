@@ -160,6 +160,7 @@ export default function RouletteScreen() {
   const fish = members.map((m, i): FishInfo => {
     const chance = chances.get(m.id);
     const y = spots[i]!.y - (scrolls ? scrolled.current : 0);
+    const hidden = y <= -size.height / 2 || y >= fishHeight + size.height / 2;
     return {
       id: m.id,
       name: m.displayName,
@@ -167,8 +168,8 @@ export default function RouletteScreen() {
       colour: fishColour(others.findIndex((o) => o.id === m.id), m.id === me.id),
       out: !(shown ? shown.entries.some((e) => e.memberId === m.id) : inIt.includes(m.id)),
       x: spots[i]!.x,
-      y: TOP + Math.max(0, Math.min(fishHeight, y)),
-      hidden: y < 0 || y > fishHeight,
+      y: TOP + (hidden ? Math.max(0, Math.min(fishHeight, y)) : y),
+      hidden,
     };
   });
   const school = fish.map((f, i) => (
@@ -254,7 +255,7 @@ export default function RouletteScreen() {
   );
 }
 
-const TOP = space.sm; // above the first fish
+const TOP = space.lg; // above the first fish, so its tail has room when it's thrown
 const whoPays = (name: string) => (name === "You" ? "You pay." : `${name} pays.`);
 
 const useStyles = makeStyles((c) => ({

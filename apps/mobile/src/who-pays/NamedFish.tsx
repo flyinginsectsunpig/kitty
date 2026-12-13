@@ -44,9 +44,9 @@ export function NamedFish({ name, chance, colour, out = false, small, width, hei
 const styles = StyleSheet.create({
   fish: { justifyContent: "center" },
   words: { position: "absolute", left: "17%", right: "25%", top: 0, bottom: 0, alignItems: "center", justifyContent: "center" },
-  name: { fontFamily: fonts.bold, fontSize: 15, lineHeight: 18, color: "#1c1917" },
-  smallName: { fontSize: 12, lineHeight: 14 },
+  name: { fontFamily: fonts.bold, fontSize: 15, includeFontPadding: false, color: "#1c1917" },
+  smallName: { fontSize: 12 },
   out: { color: "#57534e" },
-  chance: { fontFamily: fonts.regular, fontSize: 12, lineHeight: 15, color: "#44403c", fontVariant: ["tabular-nums"] },
-  smallChance: { fontSize: 11, lineHeight: 13 },
+  chance: { fontFamily: fonts.regular, fontSize: 12, includeFontPadding: false, color: "#44403c", fontVariant: ["tabular-nums"] },
+  smallChance: { fontSize: 11 },
 });
