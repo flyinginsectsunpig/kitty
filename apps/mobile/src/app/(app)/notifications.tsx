@@ -1,19 +1,23 @@
 import type { NotificationSettingsDto, NotificationSettingsWriteDto } from "@kitty/api-client";
 import { NOTIFICATION_ROWS, type NotificationField } from "@kitty/core";
-import { Stack } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import { Checkbox } from "../../components/Checkbox";
+import { BandPage } from "../../components/BandPage";
 import { ErrorBanner } from "../../components/ErrorBanner";
-import { Card, LoadState, Screen } from "../../components/Screen";
+import { LoadState } from "../../components/Screen";
+import { Toggle } from "../../components/Toggle";
+import { useSky } from "../../groups/colour";
 import { useAction } from "../../hooks/useAction";
+import { useGoBack } from "../../hooks/useGoBack";
 import { useLoad } from "../../hooks/useLoad";
 import { useLedger } from "../../ledger";
-import { font, makeStyles, space } from "../../theme";
+import { font, makeStyles, SNUG, space } from "../../theme";
 
-/** Which news reaches this person, by push and by email. Each switch saves as it's flipped; the others wait meanwhile. */
+/** Which news reaches this person, on the phone and by email. Each switch saves as it's flipped; the others wait meanwhile. */
 export default function NotificationsScreen() {
   const styles = useStyles();
+  const sky = useSky();
+  const goBack = useGoBack("/account");
   const ledger = useLedger();
   const loaded = useLoad(() => ledger.GET("/me/notifications"), [ledger]);
   const [settings, setSettings] = useState<NotificationSettingsDto | null>(null);
@@ -35,45 +39,45 @@ export default function NotificationsScreen() {
   };
 
   return (
-    <Screen>
-      <Stack.Screen options={{ title: "Notifications" }} />
+    <BandPage band={sky.band} title="Notifications" onBack={goBack}>
       <ErrorBanner message={save.error} />
       <LoadState state={loaded}>
         {() =>
           settings && (
             <>
-              {NOTIFICATION_ROWS.map((row) => (
-                <Card key={row.kind}>
-                  <Text style={styles.label}>{row.label}</Text>
-                  <View style={styles.switches}>
-                    <Checkbox
-                      label="Push"
-                      accessibilityLabel={`${row.label}: push`}
-                      checked={settings[row.push]}
-                      disabled={save.busy}
-                      onChange={(on) => flip(row.push, on)}
-                    />
-                    <Checkbox
-                      label="Email"
-                      accessibilityLabel={`${row.label}: email`}
-                      checked={settings[row.email]}
-                      disabled={save.busy || !settings.emailAvailable}
-                      onChange={(on) => flip(row.email, on)}
-                    />
+              <View style={styles.card}>
+                <View style={styles.heads} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+                  <Text style={styles.head} maxFontSizeMultiplier={SNUG}>Phone</Text>
+                  <Text style={styles.head} maxFontSizeMultiplier={SNUG}>Email</Text>
+                </View>
+                {NOTIFICATION_ROWS.map((row, i) => (
+                  <View key={row.kind} style={[styles.row, i === 0 && styles.first]}>
+                    <Text style={styles.label}>{row.label}</Text>
+                    <View style={styles.cell}>
+                      <Toggle label={`${row.label}: phone`} on={settings[row.push]} disabled={save.busy} onChange={(on) => void flip(row.push, on)} />
+                    </View>
+                    <View style={styles.cell}>
+                      <Toggle label={`${row.label}: email`} on={settings[row.email]} disabled={save.busy || !settings.emailAvailable} onChange={(on) => void flip(row.email, on)} />
+                    </View>
                   </View>
-                </Card>
-              ))}
+                ))}
+              </View>
               {!settings.emailAvailable && <Text style={styles.muted}>Verify your email address to get email.</Text>}
             </>
           )
         }
       </LoadState>
-    </Screen>
+    </BandPage>
   );
 }
 
 const useStyles = makeStyles((c) => ({
-  label: { fontSize: font.base, fontWeight: "600", color: c.text },
-  switches: { flexDirection: "row", gap: space.md },
+  card: { backgroundColor: c.card, borderRadius: 22, borderWidth: 1, borderColor: c.border, paddingHorizontal: space.lg },
+  heads: { flexDirection: "row", justifyContent: "flex-end", paddingTop: space.md },
+  head: { width: 64, textAlign: "center", fontSize: font.sm, color: c.muted },
+  row: { minHeight: 64, flexDirection: "row", alignItems: "center", paddingVertical: space.sm, borderTopWidth: 1, borderTopColor: c.border },
+  first: { borderTopWidth: 0 },
+  label: { flex: 1, paddingRight: space.sm, fontSize: font.base, fontWeight: "600", color: c.text },
+  cell: { width: 64, alignItems: "center" },
   muted: { fontSize: font.sm, color: c.muted },
 }));

@@ -17,11 +17,11 @@ import { CatArt } from "../../../mascot/CatArt";
 import { useOffline } from "../../../offline/OfflineProvider";
 import { BillRow } from "../../../personal/BillRow";
 import { personalTotals } from "../../../personal/totals";
+import { ordinal } from "../../../personal/payday";
 import { usePersonal } from "../../../personal/usePersonal";
 import { font, makeStyles, space } from "../../../theme";
 
 const promptKey = (userKey: string) => `kitty.personal.payPromptDismissed.${userKey}`;
-const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 
 /**
  * The Personal tab: this pay period's bills (rent, electricity, subscriptions) with a tick for paid, and your pay. Private

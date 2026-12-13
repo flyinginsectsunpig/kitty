@@ -20,7 +20,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="home" options={{ title: "Home", headerShown: false, tabBarIcon: ({ color }) => <TabIcon name="home" color={color} /> }} />
       <Tabs.Screen name="groups" options={{ title: "Your groups", tabBarLabel: "Groups", tabBarIcon: ({ color }) => <TabIcon name="groups" color={color} /> }} />
       <Tabs.Screen name="personal" options={{ title: "Personal", tabBarIcon: ({ color }) => <TabIcon name="personal" color={color} /> }} />
-      <Tabs.Screen name="account" options={{ title: "Me", tabBarIcon: ({ color }) => <TabIcon name="me" color={color} /> }} />
+      <Tabs.Screen name="account" options={{ title: "Me", headerShown: false, tabBarIcon: ({ color }) => <TabIcon name="me" color={color} /> }} />
     </Tabs>
   );
 }
