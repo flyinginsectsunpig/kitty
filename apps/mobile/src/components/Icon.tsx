@@ -34,6 +34,7 @@ const ICONS = {
   pay: "M3 7h18v10H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
   signOut: "M14 5H5v14h9M10 12h10M17 9l3 3-3 3",
   minus: "M5 12h14",
+  paste: "M9 5H6v15h12V5h-3M9 3.5h6v3H9z",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1",
 } as const;
 
@@ -43,17 +44,24 @@ export function Icon({ name, color, size = 22 }: { name: IconName; color: ColorV
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false}>
       {name === "paw" ? (
-        <>
-          <Ellipse cx={5} cy={11} rx={2} ry={2.7} fill={color} />
-          <Ellipse cx={9.3} cy={6.5} rx={2.2} ry={3} fill={color} />
-          <Ellipse cx={14.7} cy={6.5} rx={2.2} ry={3} fill={color} />
-          <Ellipse cx={19} cy={11} rx={2} ry={2.7} fill={color} />
-          <Path d="M12 11.5c3 0 5.5 3 5.5 5.5 0 2-1.7 2.7-3.2 2.2-1.5-.5-3.1-.5-4.6 0-1.5.5-3.2-.2-3.2-2.2 0-2.5 2.5-5.5 5.5-5.5z" fill={color} />
-        </>
+        <PawPaths color={color} />
       ) : (
         <Path d={ICONS[name]} fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
       )}
     </Svg>
+  );
+}
+
+/** A paw print in a 24 × 24 space, for drawing inside another Svg. */
+export function PawPaths({ color }: { color: ColorValue }) {
+  return (
+    <>
+      <Ellipse cx={5} cy={11} rx={2} ry={2.7} fill={color} />
+      <Ellipse cx={9.3} cy={6.5} rx={2.2} ry={3} fill={color} />
+      <Ellipse cx={14.7} cy={6.5} rx={2.2} ry={3} fill={color} />
+      <Ellipse cx={19} cy={11} rx={2} ry={2.7} fill={color} />
+      <Path d="M12 11.5c3 0 5.5 3 5.5 5.5 0 2-1.7 2.7-3.2 2.2-1.5-.5-3.1-.5-4.6 0-1.5.5-3.2-.2-3.2-2.2 0-2.5 2.5-5.5 5.5-5.5z" fill={color} />
+    </>
   );
 }
 
