@@ -8,7 +8,7 @@ import { forgetDevice, registerDevice } from "../../notifications/registerDevice
 import { useNotificationLinks } from "../../notifications/useNotificationLinks";
 
 /** Screens that draw their own coloured top, so they don't get the plain header. */
-const OWN_TOP = new Set(["(tabs)", "groups/[id]", "notifications", "limit"]);
+const OWN_TOP = new Set(["(tabs)", "groups/[id]", "notifications", "limit", "pay"]);
 
 /** Everything except sign-in needs a session; a signed-out visitor is sent to sign in and brought back after. */
 export default function AppLayout() {

@@ -1,6 +1,7 @@
-import { formatMoney, parseMoney } from "@kitty/money";
+import { parseMoney } from "@kitty/money";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { AmountInput } from "../../components/AmountInput";
 import { BandPage } from "../../components/BandPage";
 import { Button } from "../../components/Button";
 import { ErrorBanner } from "../../components/ErrorBanner";
@@ -34,7 +35,6 @@ export default function LimitScreen() {
   const { groups, personal, main, ready } = usePersonal(); // until groups load the main currency isn't known: never guess it
   const { limit, loaded, save, clear, countBills, setCountBills } = useOwingLimit();
   const [text, setText] = useState("");
-  const [typing, setTyping] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const saved = limit && limit.currency === main ? limit.minor : null;
   useEffect(() => {
@@ -93,19 +93,7 @@ export default function LimitScreen() {
                   {minor !== null && <Step icon="minus" label="Lower" onPress={() => step(-1)} />}
                   <View style={styles.middle}>
                     <Text style={styles.small}>Limit</Text>
-                    <TextInput
-                      accessibilityLabel={`Most you want to owe (${main})`}
-                      autoFocus={saved === null}
-                      value={typing || !minor ? text : formatMoney(minor, main)}
-                      onChangeText={change}
-                      onFocus={() => setTyping(true)}
-                      onBlur={() => setTyping(false)}
-                      keyboardType="decimal-pad"
-                      placeholder={inBox(0, main)}
-                      placeholderTextColor={c.faint}
-                      maxFontSizeMultiplier={1.3}
-                      style={styles.box}
-                    />
+                    <AmountInput label={`Most you want to owe (${main})`} currency={main} value={text} onChange={change} autoFocus={saved === null} style={styles.box} />
                   </View>
                   {minor !== null && <Step icon="plus" label="Higher" onPress={() => step(1)} />}
                 </View>
