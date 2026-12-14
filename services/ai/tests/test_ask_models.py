@@ -1,4 +1,5 @@
 import json
+import socket
 from types import SimpleNamespace
 
 import httpx
@@ -168,3 +169,12 @@ def test_no_chat_is_unavailable():
     with pytest.raises(ModelUnavailable):
         NoChat().turn("SYSTEM", STEPS[:1], TOOLS)
     assert isinstance(chat_from(Settings(gemini_api_key="", ollama_url="")), NoChat)
+
+
+def test_a_real_request_that_stalls_counts_as_busy(monkeypatch):
+    # The real client against a server that accepts and never answers: its timeout must be one we recognise.
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.getsockname()[1]}")
+        monkeypatch.setattr(GeminiChat, "TIMEOUT_MS", 300)
+        with pytest.raises(RateLimited):
+            GeminiChat(api_key="k").turn("system", [Message("person", "x")], None)

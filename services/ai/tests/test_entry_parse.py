@@ -1,3 +1,4 @@
+import socket
 from datetime import date
 from types import SimpleNamespace
 
@@ -91,3 +92,12 @@ def test_prompt_describes_payments():
 
 def test_prompt_says_where_the_person_to_remind_goes():
     assert 'For a reminder, put the person to remind in people ("tell Bob he owes me R20": people Bob)' in parse.SYSTEM
+
+
+def test_a_real_request_that_stalls_counts_as_busy(monkeypatch):
+    # The real client against a server that accepts and never answers: its timeout must be one we recognise.
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.getsockname()[1]}")
+        monkeypatch.setattr(GeminiParser, "TIMEOUT_MS", 300)
+        with pytest.raises(RateLimited):
+            GeminiParser(api_key="k").parse("x", date(2026, 12, 14), None)
