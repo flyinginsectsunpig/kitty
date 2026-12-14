@@ -60,7 +60,12 @@ export function tableServer(initial: TableSession | null = null, extra: Record<s
       return json(204);
     }
     const guest = /^POST \/guests\/([^/]+)\/map$/.exec(op);
-    if (guest) return json(200, change({ guests: b.guests.map((g) => (g.id === guest[1] ? { ...g, mappedMemberId: body.memberId } : g)) }));
+    if (guest) {
+      // From here on the guest's claims are that member's, for everyone.
+      const was = b.guests.find((g) => g.id === guest[1])!.mappedMemberId ?? guest[1];
+      const is = (c: TableSession["items"][number]["claimants"][number]) => (c.id === was ? { kind: "member", id: body.memberId, displayName: nameOf(body.memberId) } : c);
+      return json(200, change({ guests: b.guests.map((g) => (g.id === guest[1] ? { ...g, mappedMemberId: body.memberId } : g)), items: b.items.map((i) => ({ ...i, claimants: i.claimants.map(is) })) }));
+    }
     if (op === "GET ") return json(200, b);
     if (op === "GET /listen-token") return json(200, { token: "listen-1", expiresAt: "2026-12-13T23:00:00Z" });
     if (op === "PUT /items") return json(200, change({ items: body.items.map((i: Items[number]) => ({ ...i, claimants: b.items.find((x) => x.id === i.id)?.claimants ?? [] })) }));
