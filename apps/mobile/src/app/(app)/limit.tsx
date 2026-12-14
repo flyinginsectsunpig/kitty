@@ -74,9 +74,19 @@ export default function LimitScreen() {
           return (
             <>
               <View style={styles.coin}>
-                <CoinDisc size={COIN} rim={10} fraction={face.fraction} ring={face.over ? c.owes : c.brand700}>
-                  {personal.data === null && personal.loading ? (
-                    <ActivityIndicator accessibilityLabel="Loading" /> // bills are part of it: no figure without them
+                <CoinDisc size={COIN} rim={10} fraction={personal.data ? face.fraction : 0} ring={face.over ? c.owes : c.brand700}>
+                  {/* Bills are part of it: no figure without them. */}
+                  {personal.data === null ? (
+                    personal.loading ? (
+                      <ActivityIndicator accessibilityLabel="Loading" />
+                    ) : (
+                      <View style={styles.words}>
+                        <Text style={styles.small} accessibilityRole="alert">
+                          Your bills couldn&apos;t load.
+                        </Text>
+                        <TextLink title="Try again" onPress={() => void personal.reload()} />
+                      </View>
+                    )
                   ) : (
                     <View style={styles.words}>
                       <Text style={styles.small}>You owe</Text>

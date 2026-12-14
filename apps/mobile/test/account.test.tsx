@@ -182,6 +182,24 @@ describe("owing limit", () => {
     expect(ring()).toBeTruthy();
   });
 
+  test("bills that can't load: no figure without them, and a way to try again", async () => {
+    await saveLimit("test-user", { currency: "ZAR", minor: 100000 });
+    let down = true;
+    const { client } = fakeLedger({
+      "GET /groups": () => json(200, [{ id: "g1", name: "Flat", baseCurrency: "ZAR", memberCount: 2, myNet: [{ currency: "ZAR", netMinor: -50000 }] }]),
+      "GET /me/personal": () => (down ? json(500, { code: "unexpected" }) : json(200, { pay: null, period: { start: "2026-12-01", end: "2026-12-31" }, later: [], bills: [] })),
+    });
+    await renderApp(limitRoutes, client, "/limit");
+    expect(await screen.findByText("Your bills couldn't load.")).toBeTruthy();
+    expect(screen.queryByText(fmt(50000, "ZAR"))).toBeNull();
+    expect(screen.queryByText(/of your limit/)).toBeNull();
+    expect(ring()).toBeNull();
+    down = false;
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByText("50% of your limit")).toBeTruthy();
+    expect(screen.queryByText("Your bills couldn't load.")).toBeNull();
+  });
+
   test("tapping the amount turns it into one to type in", async () => {
     await saveLimit("test-user", { currency: "ZAR", minor: 150000 });
     await renderApp(limitRoutes, owing(50000), "/limit");
