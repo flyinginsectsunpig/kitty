@@ -14,6 +14,7 @@ export function useClaims({ groupId, session, myName, apply, refresh, onError }:
   const [taps, setTaps] = useState<ReadonlyMap<string, boolean>>(new Map());
   const queue = useRef<Promise<unknown>>(Promise.resolve());
   const waiting = useRef(0);
+  const missed = useRef(false); // one of the taps now on their way didn't save
   const latestTap = useRef(new Map<string, symbol>());
   const sessionId = session.id;
 
@@ -21,6 +22,7 @@ export function useClaims({ groupId, session, myName, apply, refresh, onError }:
     (itemId: string, on: boolean): Promise<boolean> => {
       const tap = Symbol();
       latestTap.current.set(itemId, tap);
+      if (waiting.current === 0) missed.current = false;
       waiting.current += 1;
       onError(null);
       setTaps((t) => new Map(t).set(itemId, on));
@@ -36,7 +38,10 @@ export function useClaims({ groupId, session, myName, apply, refresh, onError }:
         } catch {
           problem = "network";
         }
-        if (problem) onError(errorMessage(problem));
+        if (problem) {
+          missed.current = true;
+          onError(errorMessage(problem));
+        }
         // A tap answers with nothing, so ask for the bill, once, after the last of them. Then the taps aren't needed.
         if (waiting.current === 1) {
           const now = await ledger.GET("/groups/{groupId}/table-sessions/{sessionId}", { params: { path: { groupId, sessionId } } }).catch(() => null);
@@ -56,8 +61,12 @@ export function useClaims({ groupId, session, myName, apply, refresh, onError }:
   );
 
   const shown = useMemo(() => (taps.size === 0 ? session : { ...session, items: session.items.map((i) => withTap(i, taps.get(i.id), session.viewer, myName)) }), [session, taps, myName]);
-  /** Resolves once every tap so far has been answered. */
-  const settled = useCallback(async () => void (await queue.current), []);
+  /** Waits for the taps still on their way: true when all of those were saved. */
+  const settled = useCallback(async (): Promise<boolean> => {
+    if (waiting.current === 0) return true;
+    await queue.current;
+    return !missed.current;
+  }, []);
   return { session: shown, claim, settled };
 }
 

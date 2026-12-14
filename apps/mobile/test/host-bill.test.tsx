@@ -111,15 +111,27 @@ describe("creating the bill", () => {
     expect(hb.error).toBeNull();
   });
 
-  test("a create that really failed is tried again, with the new name", async () => {
+  test("a create the server turned down is tried again, with the new name", async () => {
     const server = tableServer();
-    server.fail("POST", /table-sessions$/, refused);
+    server.fail("POST", /table-sessions$/, () => json(400, { code: "validation_failed" }));
     await start(server);
     expect(await run(() => hb.saveItems(() => [steak]))).toBe(false);
+    expect(hb.fixed).toBe(false);
     await run(() => hb.change({ title: "Braai" }));
     expect(await run(() => hb.saveItems(() => [steak]))).toBe(true);
     const creates = server.calls.filter((c) => c.method === "POST" && c.path.endsWith("/table-sessions"));
     expect(creates.map((c) => [c.body.id, c.body.title])).toEqual([[S, "Sunday lunch"], [S, "Braai"]]);
+  });
+
+  test.each([["no answer", dropped], ["a server error", refused]])("after %s the bill may exist, so what was sent can't change", async (_, how) => {
+    const server = tableServer();
+    server.fail("POST", /table-sessions$/, how);
+    await start(server);
+    expect(await run(() => hb.saveItems(() => [steak]))).toBe(false);
+    expect(hb.fixed).toBe(true);
+    await run(() => hb.change({ payerMemberId: SAM, currency: "JPY" }));
+    expect(await run(() => hb.saveItems(() => [steak]))).toBe(true);
+    expect(server.state.bill).toMatchObject({ payerMemberId: ME, currency: "ZAR" });
   });
 });
 

@@ -1,5 +1,5 @@
 import { parsePercentToBasisPoints } from "@kitty/core";
-import { parseMoney } from "@kitty/money";
+import { exponent, parseMoney } from "@kitty/money";
 import { type RefObject, useRef, useState } from "react";
 import { Pressable, Text, type TextInputInstance, View } from "react-native";
 import type { TipChoice } from "../../table/tip";
@@ -77,7 +77,7 @@ function TipForm({ box, currency, onSet }: { box: RefObject<TextInputInstance | 
   return (
     <>
       <Chips label="Tip as" bare options={["percent", "amount"] as const} value={mode} onChange={setMode} render={(m) => (m === "percent" ? "%" : currency)} />
-      <TextField ref={box} label="Your tip" value={typed} onChangeText={setTyped} keyboardType="decimal-pad" placeholder={mode === "percent" ? "10" : "50,00"} onSubmitEditing={set} />
+      <TextField ref={box} label="Your tip" value={typed} onChangeText={setTyped} keyboardType="decimal-pad" placeholder={mode === "percent" ? "10" : exponent(currency) === 0 ? "50" : "50,00"} onSubmitEditing={set} />
       <ErrorBanner message={error} />
       <Button title="Set the tip" onPress={set} />
     </>

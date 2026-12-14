@@ -1,3 +1,4 @@
+import type { TableSession } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { useEffect, useRef, useState } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -12,6 +13,16 @@ import { TextLink } from "../TextLink";
 
 const SETTLE_MS = 600; // a second tap where "Split" was lands on Confirm
 
+/**
+ * Everyone who took something, with the server's amounts. It leaves out whoever only took free things, but still wants
+ * a guest among them matched, so they're here too.
+ */
+function sharesOf(session: TableSession): TableSession["preview"] {
+  const free = new Map(session.items.flatMap((i) => i.claimants).map((x) => [x.id, { ...x, amountMinor: 0 }]));
+  for (const p of session.preview) free.delete(p.id);
+  return [...session.preview, ...free.values()];
+}
+
 /** Who owes what, as the server worked it out. It's up exactly while the bill is locked; closing it unlocks the bill. */
 export function SplitSheet({ bill, online }: { bill: HostBill; online: boolean }) {
   const { session } = bill;
@@ -22,7 +33,7 @@ export function SplitSheet({ bill, online }: { bill: HostBill; online: boolean }
     if (open) at.current = Date.now();
     setOpened((n) => n + 1);
   }, [open]);
-  const unmatched = session.preview.filter((p) => p.kind === "guest");
+  const unmatched = sharesOf(session).filter((p) => p.kind === "guest");
   return (
     <Sheet
       title="Here is the split"
@@ -55,7 +66,7 @@ function Shares({ bill }: { bill: HostBill }) {
   return (
     <>
       <View style={styles.people}>
-        {session.preview.map((p, i) => {
+        {sharesOf(session).map((p, i) => {
           const matched = session.guests.filter((g) => g.mappedMemberId === p.id);
           const whose = p.id === me.id ? "you" : p.displayName;
           return (

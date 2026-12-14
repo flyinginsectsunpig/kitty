@@ -1,8 +1,9 @@
 import type { TableSession } from "@kitty/core";
-import { exponent, parseMoney, toDecimalString } from "@kitty/money";
+import { exponent, parseMoney } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
-import { type RefObject, useRef, useState } from "react";
+import { type RefObject, useEffect, useRef, useState } from "react";
 import { type TextInputInstance, View } from "react-native";
+import { inBox } from "../../lib/amount";
 import type { HostBill, ItemWrite } from "../../table/useHostBill";
 import { makeStyles, space } from "../../theme";
 import { Button } from "../Button";
@@ -35,14 +36,22 @@ function ItemForm({ item, bill, nameBox, again, onDone, onAnother }: FormProps) 
   const [id] = useState(() => item?.id ?? randomUUID()); // kept between tries, so a retry can't add it twice
   const [name, setName] = useState(item?.description ?? "");
   const [quantity, setQuantity] = useState(String(item?.quantity ?? 1));
-  const [price, setPrice] = useState(item ? toDecimalString(item.lineTotalMinor, exponent(currency)) : "");
+  const [price, setPrice] = useState(item ? inBox(item.lineTotalMinor, currency) : "");
   const [wrong, setWrong] = useState<string | null>(null);
   const [doing, setDoing] = useState<"save" | "another" | "remove" | null>(null);
+
+  // Closed while it was saving: the panel may be open again by then, on something else.
+  const here = useRef(true);
+  useEffect(() => {
+    here.current = true;
+    return () => void (here.current = false);
+  }, []);
 
   async function run(what: "save" | "another" | "remove", next: (items: ItemWrite[]) => ItemWrite[]) {
     setWrong(null);
     setDoing(what);
     const saved = await bill.saveItems(next);
+    if (!here.current) return;
     setDoing(null);
     if (saved) (what === "another" ? onAnother : onDone)();
   }
@@ -66,7 +75,7 @@ function ItemForm({ item, bill, nameBox, again, onDone, onAnother }: FormProps) 
         </View>
         <View style={styles.price}>
           {/* A slip prints one price for the whole line, so say so. */}
-          <TextField label={many > 1 ? `Price for all ${many}` : "Price"} value={price} onChangeText={setPrice} keyboardType="decimal-pad" placeholder="90,00" />
+          <TextField label={many > 1 ? `Price for all ${many}` : "Price"} value={price} onChangeText={setPrice} keyboardType="decimal-pad" placeholder={exponent(currency) === 0 ? "90" : "90,00"} />
         </View>
       </View>
       <ErrorBanner message={wrong ?? bill.error} />

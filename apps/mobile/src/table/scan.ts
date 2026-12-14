@@ -13,6 +13,6 @@ export function scanQuestion(s: TableSession, answeredScanId: string | null): st
   if (scan?.status !== "parsed" || !scan.suggestedItems || scan.id === answeredScanId) return null;
   const n = scan.suggestedItems.length;
   const total = scan.suggestedItems.reduce((sum, i) => sum + i.lineTotalMinor, 0) + (scan.suggestedCharges ?? []).reduce((sum, c) => sum + c.amountMinor, 0);
-  const ask = `Kitty read ${n} ${n === 1 ? "item" : "items"} (${formatMoney(total, s.currency)}). Use them instead?`;
+  const ask = `Kitty read ${n} ${n === 1 ? "item" : "items"} (${formatMoney(total, s.currency)}). Use them${s.items.length > 0 ? " instead" : ""}?`;
   return someoneTapped(s) ? `${ask} Everyone will have to tap again.` : ask;
 }

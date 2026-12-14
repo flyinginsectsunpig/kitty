@@ -6,13 +6,14 @@ import { font, makeStyles, SNUG, space, useColors } from "../../theme";
 import { Icon } from "../Icon";
 
 /** Nothing has been sent yet, so the name, the payer and the currency can still change. */
-const unsent = (bill: HostBill) => !bill.created && !bill.busy && !bill.uploading;
+const unsent = (bill: HostBill) => !bill.fixed && !bill.busy && !bill.uploading;
 
 /** The bill's name. A tap on it edits it in place, until the bill has been created. */
 export function BillName({ bill }: { bill: HostBill }) {
   const styles = useStyles();
   const c = useColors();
   const [typed, setTyped] = useState<string | null>(null);
+  const [before, setBefore] = useState(""); // what an emptied box goes back to
   const { title } = bill.session;
   const name = (
     <Text accessibilityRole="header" style={styles.title} numberOfLines={2} maxFontSizeMultiplier={SNUG}>
@@ -22,7 +23,10 @@ export function BillName({ bill }: { bill: HostBill }) {
   if (!unsent(bill)) return name;
   if (typed === null)
     return (
-      <Pressable accessibilityRole="button" accessibilityLabel={`${title}, change the name`} onPress={() => setTyped(title)} style={styles.naming}>
+      <Pressable accessibilityRole="button" accessibilityLabel={`${title}, change the name`} onPress={() => {
+          setBefore(title);
+          setTyped(title);
+        }} style={styles.naming}>
         {name}
         <Icon name="pen" color={c.muted} size={18} />
       </Pressable>
@@ -39,7 +43,7 @@ export function BillName({ bill }: { bill: HostBill }) {
       style={[styles.title, styles.box]}
       onChangeText={(text) => {
         setTyped(text);
-        if (text.trim()) bill.change({ title: text.trim() }); // as it's typed: a tap on Scan doesn't always end the typing first
+        bill.change({ title: text.trim() || before }); // as it's typed: a tap on Scan doesn't always end the typing first
       }}
       onBlur={() => setTyped(null)}
     />

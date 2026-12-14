@@ -20,6 +20,8 @@ export type ItemWrite = { id: string; description: string; quantity: number; lin
 export type HostBill = {
   session: TableSession;
   created: boolean;
+  /** The name, payer and currency can't change any more: the bill exists, or may (a create had no answer). */
+  fixed: boolean;
   busy: boolean;
   uploading: boolean;
   waitedMs: number;
@@ -33,7 +35,7 @@ export type HostBill = {
   setTip: (c: TipChoice) => Promise<boolean>;
   retryTip: () => Promise<boolean>;
   question: string | null;
-  takeScan: () => Promise<void>;
+  takeScan: () => Promise<boolean>;
   keepMine: () => void;
   claim: (itemId: string, on: boolean) => Promise<boolean>;
   lock: () => Promise<boolean>;
@@ -118,6 +120,7 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
   // ---- Creating ----
   const creating = useRef<Promise<string | null> | null>(null);
   const maybeCreated = useRef(false); // a create had no answer: it may have worked
+  const [maybe, setMaybe] = useState(false); // the same, for the screen
 
   async function find(): Promise<string | null> {
     const r = await ledger.GET("/groups/{groupId}/table-sessions/{sessionId}", path);
@@ -143,6 +146,8 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
       return codeOf(r.error);
     } catch {
       return "network";
+    } finally {
+      setMaybe(maybeCreated.current);
     }
   }
 
@@ -154,17 +159,21 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
   }
 
   function change(d: Parameters<HostBill["change"]>[0]) {
-    if (latest.current.version > 0 || creating.current) return;
+    if (latest.current.version > 0 || creating.current || maybeCreated.current) return;
     take({ ...latest.current, ...d, payerDisplayName: nameOf(d.payerMemberId ?? latest.current.payerMemberId) });
   }
 
   // ---- Items and tip: one after another, so a slow save can't undo a newer one ----
   const edits = useRef<Promise<unknown>>(Promise.resolve());
-  function inTurn<T>(work: () => Promise<T>): Promise<T> {
-    const next = edits.current.then(() => whileBusy(work));
+  const editing = useRef(0);
+  function inTurn(work: () => Promise<boolean>): Promise<boolean> {
+    editing.current += 1;
+    const next = edits.current.then(() => whileBusy(work)).finally(() => (editing.current -= 1));
     edits.current = next.catch(() => {});
     return next;
   }
+  /** Waits for the saves still on their way: false when the last of those didn't work. */
+  const saved = async () => editing.current === 0 || (await edits.current) !== false;
 
   const putCharges = (charges: TableSession["charges"]) => ledger.PUT("/groups/{groupId}/table-sessions/{sessionId}/charges", { ...path, body: { charges } });
 
@@ -198,7 +207,7 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
       else {
         // An empty slip has no tip or service charge either; left on, the next photo couldn't fill it.
         tipMemory.forget(id);
-        if (latest.current.charges.length > 0) await send(() => putCharges([]));
+        if (latest.current.charges.length > 0) return (await send(() => putCharges([]))) !== null;
       }
       return true;
     });
@@ -289,22 +298,24 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
   const takeScan = () =>
     inTurn(async () => {
       const photo = latest.current.scan;
-      if (!photo) return;
+      if (!photo) return true;
       const before = tipOn(latest.current);
       const applied = await send(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/scans/{scanId}/apply", { params: { path: { groupId, sessionId: id, scanId: photo.id } } }));
-      if (!applied) return;
+      if (!applied) return false;
       answer(photo.id);
       // The photo's charges replaced the bill's. Its own tip wins; without one, the tip from before goes back on.
       if (photo.suggestedCharges?.some((c) => c.kind === "tip" && c.amountMinor > 0)) tipMemory.forget(id);
       else if (!tipMemory.get(id) && before > 0) tipMemory.set(id, { kind: "amount", minor: before });
-      await syncTip();
+      await syncTip(); // (the slip says so itself if this fails)
+      return true;
     });
 
   // ---- The split ----
   const lock = () =>
     whileBusy(async () => {
-      await claims.settled(); // a tap still on its way belongs in the split
-      await edits.current;
+      // A tap or a save still on its way belongs in the split. If one didn't work, the host sees that first.
+      const landed = [await claims.settled(), await saved()];
+      if (landed.includes(false)) return false;
       if (!someoneTapped(latest.current) || tipBehind(latest.current)) return false;
       return (await send(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/lock", path))) !== null;
     });
@@ -374,11 +385,11 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
   }
 
   const remembered = tipMemory.get(id);
-  const saved = tipOn(session);
+  const savedTip = tipOn(session);
   return {
     session: claims.session,
-    created, busy: pending > 0, uploading, waitedMs, error, setError, change, scan, saveItems,
-    tip: remembered ?? (saved > 0 ? { kind: "amount", minor: saved } : null),
+    created, fixed: created || maybe, busy: pending > 0, uploading, waitedMs, error, setError, change, scan, saveItems,
+    tip: remembered ?? (savedTip > 0 ? { kind: "amount", minor: savedTip } : null),
     setTip, retryTip: () => inTurn(syncTip),
     question: answered === undefined ? null : scanQuestion(claims.session, answered),
     takeScan, keepMine: () => session.scan && answer(session.scan.id),

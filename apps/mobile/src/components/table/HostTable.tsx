@@ -134,7 +134,7 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
           edits={edits}
           onLine={online ? onLine : undefined}
           appear
-          head={!empty && <SecondPhoto bill={bill} off={!online} />}
+          head={<SecondPhoto bill={bill} off={!online} />}
           tipRow={<TipRow tip={bill.tip} off={!online} onPick={(tip) => void bill.setTip(tip)} onOther={() => setPanel("tip")} />}
           tipName={behind ? undefined : tipName(bill.tip)}
         >
@@ -172,7 +172,7 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
   );
 }
 
-/** What's happening to a photo taken when the slip already had items on it. */
+/** What's happening to a photo taken when the slip already had items on it (they may have been taken off since). */
 function SecondPhoto({ bill, off }: { bill: HostBill; off: boolean }) {
   const styles = useStyles();
   const note = bill.question ?? scanNote(bill.session, bill.uploading);
@@ -188,7 +188,7 @@ function SecondPhoto({ bill, off }: { bill: HostBill; off: boolean }) {
             <Button title="Use them" variant="secondary" disabled={off || bill.busy} onPress={() => void bill.takeScan()} />
           </View>
           <View style={styles.grow}>
-            <Button title="Keep mine" variant="secondary" onPress={bill.keepMine} />
+            <Button title={bill.session.items.length > 0 ? "Keep mine" : "No thanks"} variant="secondary" onPress={bill.keepMine} />
           </View>
         </View>
       )}
