@@ -1,6 +1,7 @@
 """Turns what the model read into the event the ledger gets, in minor units of the bill's currency, and
 rejects it unless items plus charges come to the printed total (within 1%). In South Africa VAT is already
-in the prices, so tax is added as a charge only when that is what makes the receipt add up."""
+in the prices, so tax is added as a charge only when that is what makes the receipt add up. Discount lines come
+off the item above them; a bill has no lines below zero."""
 
 import re
 from decimal import Decimal, InvalidOperation
@@ -32,6 +33,40 @@ def parse_amount(text: str | None, exp: int) -> int | None:
     return int(value.scaleb(exp).to_integral_value())
 
 
+def parse_discount(text: str, exp: int) -> int | None:
+    """A printed minus amount ("-R15.98", "15.98-", "(15.98)") as a positive number of minor units, or None."""
+    s = re.sub(r"[\u2212\u2013]", "-", text)  # a real minus sign or a dash
+    s = re.sub(r"[^\d.,()-]", "", s)
+    if not (s.startswith("-") or s.endswith("-") or (s.startswith("(") and s.endswith(")"))):
+        return None
+    return parse_amount(s.strip("-()"), exp)
+
+
+def _take_off(items: list[pb.ParsedItem], discount: int) -> None:
+    """Takes a discount off the last item, and whatever is left of it off the ones before."""
+    for item in reversed(items):
+        cut = min(item.line_total_minor, discount)
+        item.line_total_minor -= cut
+        discount -= cut
+
+
+def _items(receipt: ExtractedReceipt, exp: int, take_off_discounts: bool) -> list[pb.ParsedItem]:
+    items: list[pb.ParsedItem] = []
+    for line in receipt.items:
+        discount = parse_discount(line.line_total, exp)
+        if discount is not None:
+            if take_off_discounts:
+                _take_off(items, discount)
+            continue
+        amount = parse_amount(line.line_total, exp)
+        if amount is None or not line.description.strip():
+            continue
+        items.append(
+            pb.ParsedItem(description=line.description.strip(), quantity=max(1, line.quantity), line_total_minor=amount)
+        )
+    return items
+
+
 def _agrees(subtotal: int, total: int) -> bool:
     return abs(subtotal - total) * 100 <= total
 
@@ -39,15 +74,7 @@ def _agrees(subtotal: int, total: int) -> bool:
 def to_parsed(receipt: ExtractedReceipt, currency: str) -> pb.ParsedReceipt | int:
     """The parsed receipt in the bill's currency, or a ScanFailure.Reason."""
     exp = exponent(currency)
-    items = []
-    for item in receipt.items:
-        amount = parse_amount(item.line_total, exp)
-        if amount is None or not item.description.strip():
-            continue
-        items.append(
-            pb.ParsedItem(description=item.description.strip(), quantity=max(1, item.quantity), line_total_minor=amount)
-        )
-    if not items:
+    if not _items(receipt, exp, take_off_discounts=False):
         return Reason.NO_ITEMS
 
     charges = [
@@ -59,12 +86,18 @@ def to_parsed(receipt: ExtractedReceipt, currency: str) -> pb.ParsedReceipt | in
     if total is None:
         return Reason.TOTALS_MISMATCH
 
-    subtotal = sum(i.line_total_minor for i in items) + sum(c.amount_minor for c in charges)
-    if not _agrees(subtotal, total):
-        tax = parse_amount(receipt.tax, exp)
-        if not tax or not _agrees(subtotal + tax, total):
-            return Reason.TOTALS_MISMATCH
-        charges.append(pb.ParsedCharge(kind="other", amount_minor=tax))
+    tax = parse_amount(receipt.tax, exp)
+    # Some slips print a saving that is already in the prices: those only add up with the discounts left alone.
+    for take_off_discounts in (True, False):
+        items = _items(receipt, exp, take_off_discounts)
+        subtotal = sum(i.line_total_minor for i in items) + sum(c.amount_minor for c in charges)
+        if _agrees(subtotal, total):
+            break
+        if tax and _agrees(subtotal + tax, total):
+            charges.append(pb.ParsedCharge(kind="other", amount_minor=tax))
+            break
+    else:
+        return Reason.TOTALS_MISMATCH
 
     return pb.ParsedReceipt(
         merchant=receipt.merchant.strip(),
