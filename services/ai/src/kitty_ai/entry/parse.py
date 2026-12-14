@@ -5,11 +5,11 @@ from datetime import date
 from typing import Protocol
 
 import httpx
-from google import genai
 from google.genai import errors, types
 from pydantic import ValidationError
 
 from kitty_ai.entry.schema import ParsedSentence
+from kitty_ai.gemini import gemini_client
 from kitty_ai.receipts.extract import ModelUnavailable, RateLimited, UnusableOutput
 from kitty_ai.settings import DEFAULT_GEMINI_MODEL, Settings
 
@@ -57,11 +57,11 @@ def _validated(raw: str | None) -> ParsedSentence:
 
 
 class GeminiParser:
-    # A stalled request must not hold the person waiting forever (the client's own default is no timeout).
+    # A stalled request must not hold the person waiting forever.
     TIMEOUT_MS = 30_000
 
     def __init__(self, api_key: str = "", model: str = DEFAULT_GEMINI_MODEL, client=None):
-        self._client = client or genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=self.TIMEOUT_MS))
+        self._client = client or gemini_client(api_key, self.TIMEOUT_MS)
         self._model = model
 
     def parse(self, text: str, today: date, default_currency: str | None) -> ParsedSentence:

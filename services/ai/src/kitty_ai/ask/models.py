@@ -5,11 +5,11 @@ ModelUnavailable."""
 import json
 
 import httpx
-from google import genai
 from google.genai import errors, types
 
 from kitty_ai.ask.agent import Called, ChatModel, Message, ModelTurn, Result, Step, ToolCall
 from kitty_ai.ask.tools import TOOLS, ToolSpec
+from kitty_ai.gemini import gemini_client
 from kitty_ai.receipts.extract import ModelUnavailable, RateLimited
 from kitty_ai.settings import DEFAULT_GEMINI_MODEL, Settings
 
@@ -42,11 +42,11 @@ def _gemini_contents(steps: list[Step]) -> list[types.Content]:
 
 
 class GeminiChat:
-    # A stalled request must not hold the person waiting forever (the client's own default is no timeout).
+    # A stalled request must not hold the person waiting forever.
     TIMEOUT_MS = 30_000
 
     def __init__(self, api_key: str = "", model: str = DEFAULT_GEMINI_MODEL, client=None):
-        self._client = client or genai.Client(api_key=api_key, http_options=types.HttpOptions(timeout=self.TIMEOUT_MS))
+        self._client = client or gemini_client(api_key, self.TIMEOUT_MS)
         self._model = model
 
     def turn(self, system: str, steps: list[Step], tools: list[ToolSpec] | None) -> ModelTurn:

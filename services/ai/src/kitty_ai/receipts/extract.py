@@ -7,10 +7,10 @@ from collections.abc import Callable
 from typing import Protocol
 
 import httpx
-from google import genai
 from google.genai import errors, types
 from pydantic import ValidationError
 
+from kitty_ai.gemini import gemini_client
 from kitty_ai.receipts.schema import ExtractedReceipt
 from kitty_ai.settings import DEFAULT_GEMINI_MODEL, Settings
 
@@ -51,7 +51,7 @@ def _validated(raw: str | None) -> ExtractedReceipt:
 
 
 class GeminiExtractor:
-    # A stalled request must not hold the reader forever (the client's own default is no timeout).
+    # A stalled request must not hold the reader forever.
     TIMEOUT_MS = 30_000
     # Free-tier Gemini often says "overloaded" within a second and answers the next try, so those are tried again at
     # once. Quota (429) and calls that used up the whole timeout (504) are left to the worker's longer waits.
@@ -64,10 +64,7 @@ class GeminiExtractor:
         client=None,
         sleep: Callable[[float], None] = time.sleep,
     ):
-        # Our own httpx client: left to itself the library uses httpx2, whose timeouts aren't httpx.TimeoutException.
-        self._client = client or genai.Client(
-            api_key=api_key, http_options=types.HttpOptions(timeout=self.TIMEOUT_MS, httpx_client=httpx.Client())
-        )
+        self._client = client or gemini_client(api_key, self.TIMEOUT_MS)
         self._model = model
         self._sleep = sleep
 

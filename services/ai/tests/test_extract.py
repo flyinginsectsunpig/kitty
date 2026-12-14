@@ -133,7 +133,7 @@ def test_gemini_client_has_a_request_timeout(monkeypatch):
         seen.update(kwargs)
         return SimpleNamespace(models=FakeModels())
 
-    monkeypatch.setattr("kitty_ai.receipts.extract.genai.Client", fake_client)
+    monkeypatch.setattr("kitty_ai.gemini.genai.Client", fake_client)
     GeminiExtractor(api_key="k")
     assert seen["api_key"] == "k"
     assert seen["http_options"].timeout == 30_000
