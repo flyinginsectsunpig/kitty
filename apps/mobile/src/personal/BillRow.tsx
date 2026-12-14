@@ -2,9 +2,10 @@ import type { BillLineDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
+import { Icon } from "../components/Icon";
 import { Card } from "../components/Screen";
 import { dayMonth } from "../lib/day-month";
-import { font, makeStyles, space } from "../theme";
+import { font, makeStyles, space, useColors } from "../theme";
 
 /**
  * One bill: a circle to tick it paid, its name and due date, and its amount ("~" while a varying bill's amount is still
@@ -19,6 +20,7 @@ export function BillRow({ bill: b, onToggle, disabled, counted = true, later = f
   later?: boolean;
 }) {
   const styles = useStyles();
+  const c = useColors();
   const readOnly = later || b.removed;
   const amount = b.paid ? formatMoney(b.actualMinor ?? b.expectedMinor, b.currency) : `${b.varies ? "~" : ""}${formatMoney(b.expectedMinor, b.currency)}`;
   return (
@@ -33,7 +35,13 @@ export function BillRow({ bill: b, onToggle, disabled, counted = true, later = f
             onPress={onToggle}
             hitSlop={12}
             style={[styles.circle, b.paid && styles.circlePaid]}
-          />
+          >
+            {b.paid && (
+              <View testID="tick" importantForAccessibility="no-hide-descendants">
+                <Icon name="check" color={c.card} size={20} />
+              </View>
+            )}
+          </Pressable>
         )}
         {b.removed ? (
           <View style={styles.grow}>
@@ -61,7 +69,7 @@ export function BillRow({ bill: b, onToggle, disabled, counted = true, later = f
 const useStyles = makeStyles((c) => ({
   row: { flexDirection: "row", alignItems: "center", gap: space.md },
   grow: { flex: 1, gap: space.xs },
-  circle: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: c.fieldBorder },
+  circle: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: c.fieldBorder, alignItems: "center", justifyContent: "center" },
   circlePaid: { backgroundColor: c.owed, borderColor: c.owed },
   name: { fontSize: font.base, fontWeight: "600", color: c.text },
   muted: { fontSize: font.sm, color: c.muted },

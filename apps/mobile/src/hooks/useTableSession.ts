@@ -13,9 +13,9 @@ const TERMINAL = new Set(["confirmed", "cancelled"]);
  * bill and re-fetches whenever the server announces a change, after a reconnect, when the app comes back to the
  * foreground and when the network returns (events may have been missed). Connecting and re-fetching retry with
  * back-off and never give up while the bill is open. Once the bill is confirmed or cancelled nothing more can change,
- * so it stops listening (battery).
+ * so it stops listening (battery). With `live` false (a bill not created yet) it never connects or fetches.
  */
-export function useTableSession(initial: TableSession, groupId: string) {
+export function useTableSession(initial: TableSession, groupId: string, live = true) {
   const ledger = useLedger();
   const [state, dispatch] = useReducer(tableReducer, initial, initialTableState);
   const sessionId = initial.id;
@@ -36,7 +36,7 @@ export function useTableSession(initial: TableSession, groupId: string) {
   }, [ledger, groupId, sessionId]);
 
   useEffect(() => {
-    if (ended) return;
+    if (ended || !live) return;
     const resync = () => dispatch({ type: "reconnected" });
     const stopLive = keepLive({
       fetchToken,
@@ -55,9 +55,9 @@ export function useTableSession(initial: TableSession, groupId: string) {
       foreground.remove();
       online.remove();
     };
-  }, [ended, fetchToken, sessionId]);
+  }, [ended, live, fetchToken, sessionId]);
 
-  const refreshNeeded = needsRefresh(state);
+  const refreshNeeded = live && needsRefresh(state);
   const { attempt } = state;
   const heldVersion = state.session.version;
   useEffect(() => {

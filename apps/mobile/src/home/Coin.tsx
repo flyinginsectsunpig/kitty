@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Pressable, Text, View } from "react-native";
-import Svg, { Circle } from "react-native-svg";
+import Svg from "react-native-svg";
 import { art } from "../mascot/art.generated";
 import { ArtPaths } from "../mascot/CatArt";
 import { font, makeStyles, space, useColors } from "../theme";
+import { CoinDisc } from "./CoinDisc";
 import { coinFaces, type Face } from "./faces";
 import type { PersonalTotals } from "../personal/totals";
 import type { Amount, CoinTotals } from "./totals";
-
-const RIM = 6; // the coin's edge and ring, in px
 
 /**
  * The home coin: what I owe on one side, what I'm owed on the other, with the cat peeking over the top. Tapping it
@@ -96,19 +95,20 @@ export function Coin({
         accessibilityLabel={label + hint}
         style={[styles.layer, { left: coin.left, top: coin.top, width: coin.size, height: coin.size }]}
       >
-        <Animated.View style={[styles.fill, { opacity: fade, transform: [{ scaleX: turn }] }]}>
-          <CoinFace face={face} size={coin.size} card={c.card} rim={c.border} ring={face.ring?.tone === "owes" ? c.owes : c.owed} />
-          <View style={styles.words}>
-            <Text style={styles.label}>{face.label}</Text>
-            <Text style={styles.amount} adjustsFontSizeToFit numberOfLines={1}>
-              {face.amount}
-            </Text>
-            {face.line && (
-              <Text style={[styles.line, face.lineTone === "owes" && styles.lineOwes]} numberOfLines={2}>
-                {face.line}
+        <Animated.View style={{ opacity: fade, transform: [{ scaleX: turn }] }}>
+          <CoinDisc size={coin.size} fraction={face.ring?.fraction ?? 0} ring={face.ring?.tone === "owes" ? c.owes : c.owed}>
+            <View style={styles.words}>
+              <Text style={styles.label}>{face.label}</Text>
+              <Text style={styles.amount} adjustsFontSizeToFit numberOfLines={1}>
+                {face.amount}
               </Text>
-            )}
-          </View>
+              {face.line && (
+                <Text style={[styles.line, face.lineTone === "owes" && styles.lineOwes]} numberOfLines={2}>
+                  {face.line}
+                </Text>
+              )}
+            </View>
+          </CoinDisc>
         </Animated.View>
       </Pressable>
       <Animated.View pointerEvents="none" style={[styles.layer, { opacity: asleep ? 1 : paws }]}>
@@ -121,34 +121,8 @@ export function Coin({
 /** What a screen reader says for a side: "You owe R 367,00, and €20,00." */
 const spoken = (f: Face) => `${[`${f.label} ${f.amount}`, f.line].filter(Boolean).join(", ")}.`;
 
-/** The coin itself: a card-coloured disc with a rim, and the ring filled to `face.ring.fraction`. */
-function CoinFace({ face, size, card, rim, ring }: { face: Face; size: number; card: string; rim: string; ring: string }) {
-  const r = size / 2 - RIM / 2;
-  const around = 2 * Math.PI * r;
-  const fraction = face.ring ? Math.min(1, Math.max(0, face.ring.fraction)) : 0;
-  return (
-    <Svg width={size} height={size} style={{ position: "absolute" }} accessible={false}>
-      <Circle cx={size / 2} cy={size / 2} r={r} fill={card} stroke={rim} strokeWidth={RIM} />
-      {fraction > 0 && (
-        <Circle
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke={ring}
-          strokeWidth={RIM}
-          strokeLinecap="round"
-          strokeDasharray={`${around * fraction} ${around}`}
-          transform={`rotate(-90 ${size / 2} ${size / 2})`}
-        />
-      )}
-    </Svg>
-  );
-}
-
 const useStyles = makeStyles((c) => ({
   layer: { position: "absolute", left: 0, top: 0 },
-  fill: { flex: 1, alignItems: "center", justifyContent: "center" },
   words: { alignItems: "center", gap: space.xs, paddingHorizontal: space.xl, paddingTop: space.lg },
   label: { fontSize: font.sm, color: c.muted },
   amount: { fontSize: font.title, fontWeight: "700", color: c.text }, // one number on its own: no tabular figures, which leave a gap before the comma

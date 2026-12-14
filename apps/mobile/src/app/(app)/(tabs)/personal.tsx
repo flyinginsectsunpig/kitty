@@ -17,11 +17,11 @@ import { CatArt } from "../../../mascot/CatArt";
 import { useOffline } from "../../../offline/OfflineProvider";
 import { BillRow } from "../../../personal/BillRow";
 import { personalTotals } from "../../../personal/totals";
+import { ordinal } from "../../../personal/payday";
 import { usePersonal } from "../../../personal/usePersonal";
 import { font, makeStyles, space } from "../../../theme";
 
 const promptKey = (userKey: string) => `kitty.personal.payPromptDismissed.${userKey}`;
-const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 
 /**
  * The Personal tab: this pay period's bills (rent, electricity, subscriptions) with a tick for paid, and your pay. Private
@@ -32,7 +32,7 @@ export default function PersonalScreen() {
   const router = useRouter();
   const ledger = useLedger();
   const { online, userKey, syncNow } = useOffline();
-  const { personal, groups, main } = usePersonal();
+  const { personal, groups, main, ready } = usePersonal();
   const pull = usePullToRefresh(() => syncNow().finally(() => Promise.all([personal.reload(), groups.reload()])));
   useReloadOnReturn(personal.reload); // back from adding, editing or paying a bill, or setting pay
   const [promptOff, setPromptOff] = useState(true);
@@ -110,7 +110,10 @@ export default function PersonalScreen() {
                 <Pressable accessibilityRole="link" accessibilityLabel={p.pay ? "Edit your pay" : "Add your pay"}>
                   <Card>
                     <View style={styles.between}>
-                      <Text style={styles.body}>Your pay</Text>
+                      <View>
+                        <Text style={styles.body}>Your pay</Text>
+                        {p.pay && ready && p.pay.currency !== main && <Text style={styles.muted}>{`Not counted: ${p.pay.currency}`}</Text>}
+                      </View>
                       <Text style={styles.muted}>{p.pay ? `${formatMoney(p.pay.payMinor, p.pay.currency)} on the ${ordinal(p.pay.payday)}` : "Not set"}</Text>
                     </View>
                   </Card>

@@ -1,4 +1,4 @@
-import { exponent, parseMoney, toDecimalString } from "@kitty/money";
+import { parseMoney } from "@kitty/money";
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
 import { Button } from "../components/Button";
@@ -6,6 +6,7 @@ import { Chips } from "../components/Chips";
 import { DateField } from "../components/DateField";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { TextField } from "../components/TextField";
+import { inBox } from "../lib/amount";
 import { font, makeStyles, space } from "../theme";
 
 /** What a bill form produces: everything the ledger needs except the id, currency and today. */
@@ -29,7 +30,7 @@ export function BillForm({ currency, initial, ready, offline = false, busy, erro
 }) {
   const styles = useStyles();
   const [name, setName] = useState(initial?.name ?? "");
-  const [amount, setAmount] = useState(initial ? toDecimalString(initial.expectedMinor, exponent(currency)) : "");
+  const [amount, setAmount] = useState(initial ? inBox(initial.expectedMinor, currency) : "");
   const [varies, setVaries] = useState(initial?.varies ?? false);
   const [repeat, setRepeat] = useState<"monthly" | "once">(initial?.repeat ?? "monthly");
   const [day, setDay] = useState(initial?.dayOfMonth ? String(initial.dayOfMonth) : "");

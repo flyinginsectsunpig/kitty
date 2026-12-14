@@ -72,9 +72,23 @@ function oweFace(t: CoinTotals, bills: number, limit: number | null, countBills:
   const split = bills > 0 ? (t.owe > 0 ? `${fmt(t.owe)} friends · ${fmt(bills)} bills` : `${fmt(bills)} in bills`) : null;
   const extras = extrasText(t.oweExtras);
   if (limit === null) return { ...base, line: joined([split, extras]), lineTone: "muted", setLimit: true, ring: null };
-  const counted = t.owe + (countBills ? bills : 0);
-  if (counted > limit) {
-    return { ...base, line: joined([split, extras, `${fmt(counted - limit)} over your limit`]), lineTone: "owes", setLimit: false, ring: { tone: "owes", fraction: 1 } };
-  }
-  return { ...base, line: joined([split, extras, `of your ${fmt(limit)} limit`]), lineTone: "muted", setLimit: false, ring: { tone: "owes", fraction: counted / limit } };
+  const { over, fraction } = against(limit, t.owe + (countBills ? bills : 0));
+  const ring = { tone: "owes" as const, fraction };
+  if (over > 0) return { ...base, line: joined([split, extras, `${fmt(over)} over your limit`]), lineTone: "owes", setLimit: false, ring };
+  return { ...base, line: joined([split, extras, `of your ${fmt(limit)} limit`]), lineTone: "muted", setLimit: false, ring };
+}
+
+/** How what counts toward a limit compares with it: how much over, how full the ring is, and the percentage, rounded down. */
+function against(limit: number, counted: number): { over: number; fraction: number; percent: number } {
+  return { over: Math.max(0, counted - limit), fraction: Math.min(1, counted / limit), percent: Math.floor((counted * 100) / limit) };
+}
+
+/** The limit screen's coin: Home's "You owe" and ring, with how much of the limit it is in the line. */
+export function owingFace(t: CoinTotals, limit: Amount | null, personal: PersonalTotals | null, countBills: boolean): { amount: string; line: string | null; over: boolean; fraction: number } {
+  const bills = personal?.unpaid ?? 0;
+  const limitMinor = limit && limit.currency === t.main ? limit.minor : null;
+  const { amount } = oweFace(t, bills, limitMinor, countBills);
+  if (limitMinor === null) return { amount, line: null, over: false, fraction: 0 };
+  const { over, fraction, percent } = against(limitMinor, t.owe + (countBills ? bills : 0));
+  return { amount, line: over > 0 ? `${formatMoney(over, t.main)} over your limit` : `${percent}% of your limit`, over: over > 0, fraction };
 }

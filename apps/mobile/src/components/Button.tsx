@@ -1,5 +1,6 @@
-import { ActivityIndicator, Pressable, Text } from "react-native";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import { font, makeStyles, radius, space, useColors } from "../theme";
+import { Icon, type IconName } from "./Icon";
 
 type Props = {
   title: string;
@@ -7,14 +8,17 @@ type Props = {
   variant?: "primary" | "secondary" | "danger";
   disabled?: boolean;
   busy?: boolean;
+  /** Drawn before the title. */
+  icon?: IconName;
   /** When the visible title alone is ambiguous ("Invite" on every row). */
   accessibilityLabel?: string;
 };
 
-export function Button({ title, onPress, variant = "primary", disabled = false, busy = false, accessibilityLabel }: Props) {
+export function Button({ title, onPress, variant = "primary", disabled = false, busy = false, icon, accessibilityLabel }: Props) {
   const styles = useStyles();
   const c = useColors();
   const off = disabled || busy;
+  const ink = { primary: c.onBrand, secondary: c.text, danger: c.owes }[variant];
   return (
     <Pressable
       accessibilityRole="button"
@@ -24,7 +28,14 @@ export function Button({ title, onPress, variant = "primary", disabled = false, 
       onPress={onPress}
       style={({ pressed }) => [styles.base, styles[variant], pressed && !off && styles.pressed, off && styles.off, off && variant === "primary" && styles.offPrimary]}
     >
-      {busy ? <ActivityIndicator color={variant === "primary" ? c.onBrand : c.text} /> : <Text style={[styles.text, variant === "primary" ? styles.onPrimary : variant === "danger" ? styles.onDanger : null]}>{title}</Text>}
+      {busy ? (
+        <ActivityIndicator color={ink} />
+      ) : (
+        <View style={styles.words}>
+          {icon && <Icon name={icon} color={ink} size={20} />}
+          <Text style={[styles.text, { color: ink }]}>{title}</Text>
+        </View>
+      )}
     </Pressable>
   );
 }
@@ -37,7 +48,6 @@ const useStyles = makeStyles((c) => ({
   pressed: { opacity: 0.85 },
   off: { opacity: 0.5 },
   offPrimary: { backgroundColor: c.brandDisabled }, // half-opacity orange is brown on a dark page
-  text: { fontSize: font.base, fontWeight: "600", color: c.text, textAlign: "center" },
-  onPrimary: { color: c.onBrand },
-  onDanger: { color: c.owes },
+  text: { fontSize: font.base, fontWeight: "600", textAlign: "center", flexShrink: 1 },
+  words: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: space.sm },
 }));

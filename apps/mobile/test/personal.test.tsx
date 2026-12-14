@@ -1,6 +1,7 @@
 import type { BillLineDto, PersonalDto } from "@kitty/api-client";
 import { formatMoney as fmt } from "@kitty/money";
-import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { router } from "expo-router";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { Alert, Text } from "react-native";
 import Personal from "../src/app/(app)/(tabs)/personal";
 import NewBill from "../src/app/(app)/bills/new";
@@ -8,6 +9,7 @@ import EditBill from "../src/app/(app)/bills/[id]";
 import Pay from "../src/app/(app)/pay";
 import PaidBill from "../src/app/(app)/bills/paid";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
+import { ordinal, paydayLine } from "../src/personal/payday";
 import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
 
@@ -228,3 +230,66 @@ test("if a new bill's save landed but its reply was lost, saving again updates i
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
 });
 
+
+test.each([[1, "1st"], [2, "2nd"], [3, "3rd"], [4, "4th"], [11, "11th"], [12, "12th"], [13, "13th"], [21, "21st"], [22, "22nd"], [23, "23rd"], [30, "30th"], [31, "31st"]])("%i is the %s", (n, words) =>
+  expect(ordinal(n)).toBe(words));
+
+test("the payday line says what happens in shorter months", () => {
+  expect(paydayLine(25)).toBe("Paid on the 25th of every month.");
+  expect(paydayLine(28)).toBe("Paid on the 28th of every month.");
+  for (const [day, words] of [[29, "29th"], [30, "30th"], [31, "31st"]] as const) expect(paydayLine(day)).toBe(`Paid on the ${words}, or the last day in shorter months.`);
+});
+
+const PAY = { payMinor: 600000, currency: "ZAR", payday: 25 };
+
+test("tapping a day in the grid sets payday", async () => {
+  const { client, calls } = ledger(personal([], PAY), { "PUT /me/pay": () => json(204) });
+  await renderApp(fullRoutes, client, "/pay");
+  expect(await screen.findByText("Paid on the 25th of every month.")).toBeTruthy();
+  expect(screen.getByRole("radio", { name: "25" }).props.accessibilityState).toMatchObject({ checked: true });
+  await fireEvent.press(screen.getByRole("radio", { name: "31" }));
+  expect(screen.getByText("Paid on the 31st, or the last day in shorter months.")).toBeTruthy();
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(calls.find((c) => c.method === "PUT")?.body).toEqual({ payMinor: 600000, currency: "ZAR", payday: 31 }));
+});
+
+test("a first pay needs an amount and a day", async () => {
+  const { client, calls } = ledger(personal([]), { "PUT /me/pay": () => json(204) });
+  await renderApp(fullRoutes, client, "/pay");
+  const box = await screen.findByLabelText("Monthly pay (ZAR)");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Enter your pay, above zero.")).toBeTruthy();
+  await fireEvent.changeText(box, "18000");
+  await fireEvent.press(screen.getByRole("button", { name: "Save" }));
+  expect(await screen.findByText("Tap the day you're paid on.")).toBeTruthy();
+  expect(calls.some((c) => c.method === "PUT")).toBe(false);
+  expect(screen.queryByRole("button", { name: "Remove pay" })).toBeNull();
+});
+
+test("pay opens with the amount written like everywhere else", async () => {
+  await renderApp(fullRoutes, ledger(personal([], PAY)).client, "/pay");
+  const box = await screen.findByLabelText("Monthly pay (ZAR)");
+  await waitFor(() => expect(box.props.value).toBe(fmt(600000, "ZAR")));
+  await fireEvent(box, "focus");
+  expect(screen.getByLabelText("Monthly pay (ZAR)").props.value).toBe("6000,00");
+});
+
+test("a bill's amount opens with a comma, when editing and when saying what it came to", async () => {
+  const rent = bill("Rent", 600000);
+  await renderApp(fullRoutes, ledger(personal([rent])).client, `/bills/${rent.id}`);
+  expect((await screen.findByLabelText("Amount")).props.value).toBe("6000,00");
+  await act(async () => router.replace({ pathname: "/bills/paid", params: { id: rent.id, dueOn: rent.dueOn, name: "Rent", expected: "80000", currency: "ZAR" } }));
+  expect((await screen.findByLabelText("Amount paid")).props.value).toBe("800,00");
+});
+
+test("a paid bill has a tick in its circle, an unpaid one doesn't", async () => {
+  await renderApp(routes, ledger(personal([bill("Rent", 600000), bill("Netflix", 19900, { paid: true, actualMinor: 19900 })])).client, "/personal");
+  expect(within(await screen.findByRole("checkbox", { name: "Netflix, paid" })).getByTestId("tick", { includeHiddenElements: true })).toBeTruthy();
+  expect(within(screen.getByRole("checkbox", { name: "Rent, unpaid" })).queryByTestId("tick", { includeHiddenElements: true })).toBeNull();
+});
+
+test("pay in another currency says it isn't counted", async () => {
+  await renderApp(routes, ledger(personal([bill("Rent", 600000)], { payMinor: 250000, currency: "EUR", payday: 25 })).client, "/personal");
+  expect(await screen.findByText(`${fmt(250000, "EUR")} on the 25th`)).toBeTruthy();
+  expect(await screen.findByText("Not counted: EUR")).toBeTruthy();
+});

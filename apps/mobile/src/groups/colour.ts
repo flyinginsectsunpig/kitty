@@ -31,3 +31,11 @@ export function bandColours(colour: GroupColour, mode: "light" | "dark"): BandCo
 export function useBand(groupId: string): BandColours {
   return bandColours(groupColour(groupId), useColorScheme() === "dark" ? "dark" : "light");
 }
+
+/** The colour of the screens that belong to no group (your pay, invites, notifications). */
+export const SKY = GROUP_COLOURS[0]!;
+
+/** The sky band's colours for the phone's light or dark setting. */
+export function useSky(): BandColours {
+  return bandColours(SKY, useColorScheme() === "dark" ? "dark" : "light");
+}

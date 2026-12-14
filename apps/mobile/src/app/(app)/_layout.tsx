@@ -7,6 +7,9 @@ import { fonts } from "../../theme";
 import { forgetDevice, registerDevice } from "../../notifications/registerDevice";
 import { useNotificationLinks } from "../../notifications/useNotificationLinks";
 
+/** Screens that draw their own coloured top, so they don't get the plain header. */
+const OWN_TOP = new Set(["(tabs)", "groups/[id]", "notifications", "limit", "pay", "join", "invite/[token]", "d/[id]"]);
+
 /** Everything except sign-in needs a session; a signed-out visitor is sent to sign in and brought back after. */
 export default function AppLayout() {
   const { status } = useAuth();
@@ -35,13 +38,7 @@ function SignedIn() {
     registerDevice(ledger).catch(() => {}); // tried again at the next start; the app works without push
     return beforeSignOut(() => forgetDevice(ledger));
   }, [ledger, beforeSignOut]);
-  // A group's screens have their own stack (and header, named after the group): no second header above it.
-  return (
-    <Stack screenOptions={{ headerTitleStyle: { fontFamily: fonts.bold } }}>
-      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      <Stack.Screen name="groups/[id]" options={{ headerShown: false }} />
-    </Stack>
-  );
+  return <Stack screenOptions={({ route }) => ({ headerTitleStyle: { fontFamily: fonts.bold }, headerShown: !OWN_TOP.has(route.name) })} />;
 }
 
 /** The current link, query included (a table QR link's ?g= says which group), without the route's own [params]. */

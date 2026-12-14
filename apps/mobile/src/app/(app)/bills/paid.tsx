@@ -1,4 +1,4 @@
-import { exponent, parseMoney, toDecimalString } from "@kitty/money";
+import { parseMoney } from "@kitty/money";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Text } from "react-native";
@@ -8,6 +8,7 @@ import { Screen } from "../../../components/Screen";
 import { TextField } from "../../../components/TextField";
 import { useAction } from "../../../hooks/useAction";
 import { useLedger } from "../../../ledger";
+import { inBox } from "../../../lib/amount";
 import { useOffline } from "../../../offline/OfflineProvider";
 import { font, makeStyles } from "../../../theme";
 
@@ -18,7 +19,7 @@ export default function PaidBillScreen() {
   const router = useRouter();
   const ledger = useLedger();
   const { online } = useOffline();
-  const [text, setText] = useState(toDecimalString(Number(expected), exponent(currency)));
+  const [text, setText] = useState(inBox(Number(expected), currency));
   const [invalid, setInvalid] = useState<string | null>(null);
   const actualMinor = parseMoney(text, currency);
   const pay = useAction(

@@ -25,10 +25,19 @@ const ICONS = {
   back: "M19 12H5M11 6l-6 6 6 6",
   close: "M6 6l12 12M18 6 6 18",
   chevron: "M9 6l6 6-6 6",
+  down: "M6 9l6 6 6-6",
+  camera: "M4 8h3.5L9 5.5h6L16.5 8H20v11H4zM12 10.5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
+  qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2M20 14v2M14 20h2M18 18h2v2",
   arrow: "M4 12h15M13 6l6 6-6 6",
   repeat: "M5 11V9.5A3.5 3.5 0 0 1 8.5 6H19M16 3l3 3-3 3M19 13v1.5a3.5 3.5 0 0 1-3.5 3.5H5M8 21l-3-3 3-3",
   person: "M12 4.5a4 4 0 1 1 0 8 4 4 0 0 1 0-8zM5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5",
   house: "M4 11l8-7 8 7M6 9.5V20h12V9.5",
+  bell: "M6 16v-5a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4",
+  limit: "M12 4a8 8 0 1 0 8 8M12 8v4l3 2",
+  pay: "M3 7h18v10H3zM12 9.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+  signOut: "M14 5H5v14h9M10 12h10M17 9l3 3-3 3",
+  minus: "M5 12h14",
+  paste: "M9 5H6v15h12V5h-3M9 3.5h6v3H9z",
   link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3A4 4 0 0 0 11 18.7l1-1",
 } as const;
 
@@ -38,17 +47,24 @@ export function Icon({ name, color, size = 22 }: { name: IconName; color: ColorV
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" accessible={false}>
       {name === "paw" ? (
-        <>
-          <Ellipse cx={5} cy={11} rx={2} ry={2.7} fill={color} />
-          <Ellipse cx={9.3} cy={6.5} rx={2.2} ry={3} fill={color} />
-          <Ellipse cx={14.7} cy={6.5} rx={2.2} ry={3} fill={color} />
-          <Ellipse cx={19} cy={11} rx={2} ry={2.7} fill={color} />
-          <Path d="M12 11.5c3 0 5.5 3 5.5 5.5 0 2-1.7 2.7-3.2 2.2-1.5-.5-3.1-.5-4.6 0-1.5.5-3.2-.2-3.2-2.2 0-2.5 2.5-5.5 5.5-5.5z" fill={color} />
-        </>
+        <PawPaths color={color} />
       ) : (
         <Path d={ICONS[name]} fill="none" stroke={color} strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" />
       )}
     </Svg>
+  );
+}
+
+/** A paw print in a 24 × 24 space, for drawing inside another Svg. */
+export function PawPaths({ color }: { color: ColorValue }) {
+  return (
+    <>
+      <Ellipse cx={5} cy={11} rx={2} ry={2.7} fill={color} />
+      <Ellipse cx={9.3} cy={6.5} rx={2.2} ry={3} fill={color} />
+      <Ellipse cx={14.7} cy={6.5} rx={2.2} ry={3} fill={color} />
+      <Ellipse cx={19} cy={11} rx={2} ry={2.7} fill={color} />
+      <Path d="M12 11.5c3 0 5.5 3 5.5 5.5 0 2-1.7 2.7-3.2 2.2-1.5-.5-3.1-.5-4.6 0-1.5.5-3.2-.2-3.2-2.2 0-2.5 2.5-5.5 5.5-5.5z" fill={color} />
+    </>
   );
 }
 

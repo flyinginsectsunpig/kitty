@@ -1,5 +1,6 @@
 import type { ExpenseWriteDto, RecurringWriteDto } from "@kitty/api-client";
 import { draftToForm, newExpenseForm } from "@kitty/core";
+import { supportedCurrencies } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo } from "react";
@@ -22,7 +23,7 @@ export default function NewExpenseScreen() {
   const ledger = useLedger();
   const router = useRouter();
   const { group, me } = useGroup();
-  const { draft, payer } = useLocalSearchParams<{ draft?: string; payer?: string }>();
+  const { draft, payer, title, currency } = useLocalSearchParams<{ draft?: string; payer?: string; title?: string; currency?: string }>();
   const initial = useMemo(() => {
     // Edit on a sentence's card: start from what was read (handed over in memory, once).
     const handed = draft === "1" ? takeDraft(group.id) : null;
@@ -33,9 +34,11 @@ export default function NewExpenseScreen() {
         // A currency Kitty doesn't support: start from an empty form rather than crash.
       }
     }
-    // payer: "Add the bill" after a roulette spin.
-    return newExpenseForm({ id: randomUUID(), today: today(), currency: group.baseCurrency, meId: me.id, memberIds: group.members.map((m) => m.id), payerId: payer });
-  }, [group, me.id, draft, payer]);
+    // payer: "Add the bill" after a roulette spin. All three: "Split it evenly" on an empty slip.
+    const known = currency && supportedCurrencies.includes(currency) ? currency : group.baseCurrency;
+    const form = newExpenseForm({ id: randomUUID(), today: today(), currency: known, meId: me.id, memberIds: group.members.map((m) => m.id), payerId: payer });
+    return title ? { ...form, description: title.slice(0, 120) } : form;
+  }, [group, me.id, draft, payer, title, currency]);
   const close = useCloseForm();
   const { online, enqueue } = useOffline();
   // No connection (or it drops mid-save): the expense is queued on the phone with this id and key, and syncs later
