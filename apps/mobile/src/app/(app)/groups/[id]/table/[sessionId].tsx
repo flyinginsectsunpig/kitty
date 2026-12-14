@@ -1,10 +1,14 @@
 import { errorMessage, isUuid } from "@kitty/core";
-import { Stack, useLocalSearchParams } from "expo-router";
+import { useLocalSearchParams } from "expo-router";
+import type { ReactNode } from "react";
 import { Text } from "react-native";
-import { LoadState, Screen } from "../../../../../components/Screen";
+import { BandPage } from "../../../../../components/BandPage";
+import { LoadState } from "../../../../../components/Screen";
 import { ClaimTable } from "../../../../../components/table/ClaimTable";
 import { HostTable } from "../../../../../components/table/HostTable";
 import { useGroup } from "../../../../../group/GroupContext";
+import { useBand } from "../../../../../groups/colour";
+import { useGoBack } from "../../../../../hooks/useGoBack";
 import { useLoad } from "../../../../../hooks/useLoad";
 import { useLedger } from "../../../../../ledger";
 import { font, makeStyles } from "../../../../../theme";
@@ -15,11 +19,21 @@ export default function TableScreen() {
   const { sessionId } = useLocalSearchParams<{ sessionId: string }>();
   if (!isUuid(sessionId))
     return (
-      <Screen>
+      <Plain>
         <Text style={styles.muted}>{errorMessage("not_found")}</Text>
-      </Screen>
+      </Plain>
     );
-  return <Loaded sessionId={sessionId} />;
+  return <Loaded key={sessionId} sessionId={sessionId} />;
+}
+
+/** The top on its own, for everything that isn't the bill. */
+function Plain({ children }: { children: ReactNode }) {
+  const { group } = useGroup();
+  return (
+    <BandPage band={useBand(group.id).band} title="Splitting the bill" onBack={useGoBack(`/groups/${group.id}`)}>
+      {children}
+    </BandPage>
+  );
 }
 
 function Loaded({ sessionId }: { sessionId: string }) {
@@ -36,11 +50,14 @@ function Loaded({ sessionId }: { sessionId: string }) {
     return { ...bill, data: { bill: bill.data, hosting: active.data.some((t) => t.id === sessionId && t.hostedByMe) } };
   }, [ledger, group.id, sessionId]);
 
+  if (state.data !== null && !state.notFound) {
+    const { bill, hosting } = state.data;
+    return hosting ? <HostTable initial={bill} groupId={group.id} /> : <ClaimTable initial={bill} groupId={group.id} />;
+  }
   return (
-    <>
-      <Stack.Screen options={{ title: "Split the bill" }} />
-      <LoadState state={state}>{({ bill, hosting }) => (hosting ? <HostTable initial={bill} groupId={group.id} /> : <ClaimTable initial={bill} groupId={group.id} />)}</LoadState>
-    </>
+    <Plain>
+      <LoadState state={state}>{() => null}</LoadState>
+    </Plain>
   );
 }
 

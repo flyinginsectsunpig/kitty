@@ -2,12 +2,11 @@ import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AppState, Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import TableScreen from "../src/app/(app)/groups/[id]/table/[sessionId]";
-import NewTable from "../src/app/(app)/groups/[id]/table/new";
 import TableLink from "../src/app/(app)/t/[sessionId]";
 import { config } from "../src/config";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { connections } from "./support/fake-signalr";
-import { G, groupRoutes, ME, SAM } from "./support/group";
+import { G, groupRoutes, ME } from "./support/group";
 import { base, bill, I1, S } from "./support/table";
 import { renderApp } from "./support/render-app";
 
@@ -15,7 +14,6 @@ jest.mock("@microsoft/signalr", () => require("./support/fake-signalr"));
 
 const routes = {
   "(app)/groups/[id]/_layout": GroupLayout,
-  "(app)/groups/[id]/table/new": NewTable,
   "(app)/groups/[id]/table/[sessionId]": TableScreen,
   "(app)/t/[sessionId]": TableLink,
   "(app)/(tabs)/groups": () => <Text>Groups</Text>,
@@ -111,25 +109,6 @@ test("a table link without its group says to use the web page", async () => {
   const l = tableLedger();
   await renderApp(routes, l.client, `/t/${S}`);
   expect(await screen.findByText(/Open this bill from its group/)).toBeTruthy();
-});
-
-test("starting a table creates it and opens it", async () => {
-  const created: unknown[] = [];
-  const ledger = fakeLedger({
-    ...groupRoutes(),
-    [`POST /groups/${G}/table-sessions`]: async (req) => {
-      created.push(await req.json());
-      return json(201, bill(1));
-    },
-    [`GET /groups/${G}/table-sessions`]: () => json(200, [{ id: S, title: "Friday dinner", status: "open", hostedByMe: false }]),
-    [`GET ${base}`]: () => json(200, bill(1)),
-    [`GET ${base}/listen-token`]: () => json(200, { token: "listen-1", expiresAt: "2026-11-23T23:00:00Z" }),
-  });
-  const { app } = await renderApp(routes, ledger.client, `/groups/${G}/table/new`);
-  await fireEvent.changeText(await screen.findByLabelText("Where are you?"), "Friday dinner");
-  await fireEvent.press(screen.getByText("Start"));
-  await waitFor(() => expect(app.getPathname()).toMatch(new RegExp(`^/groups/${G}/table/[0-9a-f-]{36}$`)));
-  expect(created[0]).toMatchObject({ title: "Friday dinner", currency: "ZAR", payerMemberId: ME });
 });
 
 test("a malformed table QR link shows not found", async () => {

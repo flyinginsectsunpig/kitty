@@ -27,7 +27,8 @@ export type HostBill = {
   setError: (e: string | null) => void;
   change: (d: Partial<Pick<TableSession, "title" | "currency">> & { payerMemberId?: string }) => void;
   scan: (from: "camera" | "library") => Promise<void>;
-  saveItems: (items: ItemWrite[]) => Promise<boolean>;
+  /** `next` is given the bill's items when its turn comes, so a photo that filled the slip meanwhile isn't overwritten. */
+  saveItems: (next: (items: ItemWrite[]) => ItemWrite[]) => Promise<boolean>;
   tip: TipChoice | null;
   setTip: (c: TipChoice) => Promise<boolean>;
   retryTip: () => Promise<boolean>;
@@ -183,7 +184,7 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
     }
   }
 
-  const saveItems = (items: ItemWrite[]) =>
+  const saveItems: HostBill["saveItems"] = (next) =>
     inTurn(async () => {
       setError(null);
       const problem = await ensureCreated();
@@ -191,6 +192,7 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
         setError(errorMessage(problem));
         return false;
       }
+      const items = next(latest.current.items.map((i) => ({ id: i.id, description: i.description, quantity: i.quantity, lineTotalMinor: i.lineTotalMinor })));
       if (!(await send(() => ledger.PUT("/groups/{groupId}/table-sessions/{sessionId}/items", { ...path, body: { items } })))) return false;
       if (items.length > 0) await syncTip();
       else {
@@ -203,8 +205,9 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
 
   function setTip(choice: TipChoice): Promise<boolean> {
     tipMemory.set(id, choice);
+    const saving = inTurn(syncTip); // before the redraw, so the slip never says the tip is behind when it's only on its way
     tipPicked();
-    return inTurn(syncTip);
+    return saving;
   }
 
   // ---- Photos ----

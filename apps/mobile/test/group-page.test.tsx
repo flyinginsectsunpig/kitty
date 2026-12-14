@@ -47,9 +47,9 @@ test("the four tabs draw their own top and don't slide; the other screens keep t
     expect(groupScreenOptions(form, "Flat 4B").headerShown).toBe(false);
     expect(groupScreenOptions(form, "Flat 4B").animation).toBeUndefined(); // a form slides in like any page
   }
-  for (const other of ["wrapped", "table/new"]) expect(groupScreenOptions(other, "Flat 4B")).toMatchObject({ title: "Flat 4B" });
+  for (const other of ["wrapped"]) expect(groupScreenOptions(other, "Flat 4B")).toMatchObject({ title: "Flat 4B" });
   expect(groupScreenOptions("wrapped", "Flat 4B").headerShown).toBeUndefined();
-  expect(groupScreenOptions("roulette", "Flat 4B").headerShown).toBe(false);
+  for (const own of ["roulette", "table/new", "table/[sessionId]"]) expect(groupScreenOptions(own, "Flat 4B").headerShown).toBe(false);
 });
 
 test("up to four faces, then how many more", async () => {

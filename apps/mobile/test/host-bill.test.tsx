@@ -78,7 +78,7 @@ describe("creating the bill", () => {
     const server = tableServer();
     await start(server);
     await run(() => hb.change({ title: "Braai", payerMemberId: SAM }));
-    expect(await run(() => hb.saveItems([steak]))).toBe(true);
+    expect(await run(() => hb.saveItems(() => [steak]))).toBe(true);
     expect(server.sent()).toEqual(["POST /", "PUT /items"]);
     expect(server.body("POST", "/table-sessions")).toEqual({ id: S, title: "Braai", currency: "ZAR", payerMemberId: SAM });
     expect(server.body("PUT", "/items")).toEqual({ items: [steak] });
@@ -92,7 +92,7 @@ describe("creating the bill", () => {
   test("a photo and an item at once create one bill", async () => {
     const server = tableServer();
     await start(server);
-    await run(() => Promise.all([hb.scan("camera"), hb.saveItems([steak])]));
+    await run(() => Promise.all([hb.scan("camera"), hb.saveItems(() => [steak])]));
     expect(server.sent().filter((c) => c === "POST /")).toHaveLength(1);
     expect(hb.session.items).toHaveLength(1);
   });
@@ -104,9 +104,9 @@ describe("creating the bill", () => {
       return dropped(null as never);
     });
     await start(server);
-    expect(await run(() => hb.saveItems([steak]))).toBe(false);
+    expect(await run(() => hb.saveItems(() => [steak]))).toBe(false);
     expect(hb).toMatchObject({ created: false, error: OFFLINE });
-    expect(await run(() => hb.saveItems([steak]))).toBe(true);
+    expect(await run(() => hb.saveItems(() => [steak]))).toBe(true);
     expect(server.sent()).toEqual(["POST /", "PUT /items"]);
     expect(hb.error).toBeNull();
   });
@@ -115,9 +115,9 @@ describe("creating the bill", () => {
     const server = tableServer();
     server.fail("POST", /table-sessions$/, refused);
     await start(server);
-    expect(await run(() => hb.saveItems([steak]))).toBe(false);
+    expect(await run(() => hb.saveItems(() => [steak]))).toBe(false);
     await run(() => hb.change({ title: "Braai" }));
-    expect(await run(() => hb.saveItems([steak]))).toBe(true);
+    expect(await run(() => hb.saveItems(() => [steak]))).toBe(true);
     const creates = server.calls.filter((c) => c.method === "POST" && c.path.endsWith("/table-sessions"));
     expect(creates.map((c) => [c.body.id, c.body.title])).toEqual([[S, "Sunday lunch"], [S, "Braai"]]);
   });
@@ -177,16 +177,24 @@ describe("the tip", () => {
     await start(server);
     expect(await run(() => hb.setTip(tenPercent))).toBe(true);
     expect(server.body("PUT", "/charges")).toEqual({ charges: [{ id: expect.any(String), kind: "tip", amountMinor: 1_500 }] });
-    await run(() => hb.saveItems([steak]));
+    await run(() => hb.saveItems(() => [steak]));
     expect(server.body("PUT", "/charges")).toEqual({ charges: [{ id: expect.any(String), kind: "tip", amountMinor: 2_000 }] });
     expect(hb.tip).toEqual(tenPercent);
+  });
+
+  test("each change is made to the newest items, not the ones it started from", async () => {
+    const server = tableServer(mine());
+    await start(server);
+    const add = (id: string) => hb.saveItems((items) => [...items, { ...steak, id }]);
+    await run(() => Promise.all([add("a1"), add("a2")]));
+    expect(server.state.bill!.items.map((i) => i.id)).toEqual([I1, I2, "a1", "a2"]);
   });
 
   test("an amount stays put", async () => {
     const server = tableServer(mine());
     await start(server);
     await run(() => hb.setTip({ kind: "amount", minor: 5_000 }));
-    await run(() => hb.saveItems([steak]));
+    await run(() => hb.saveItems(() => [steak]));
     expect(server.sent()).toEqual(["PUT /charges", "PUT /items"]);
   });
 
@@ -212,7 +220,7 @@ describe("the tip", () => {
     await start(server);
     await run(() => hb.setTip(tenPercent));
     server.fail("PUT", /\/charges$/, refused);
-    expect(await run(() => hb.saveItems([steak]))).toBe(true); // the items did save
+    expect(await run(() => hb.saveItems(() => [steak]))).toBe(true); // the items did save
     expect(tipBehind(hb.session)).toBe(true);
     expect(hb.error).toBeNull(); // the slip's own line says it
     expect(await run(() => hb.retryTip())).toBe(true);
@@ -223,7 +231,7 @@ describe("the tip", () => {
     const server = tableServer(mine({ charges: [service] }));
     await start(server);
     await run(() => hb.setTip(tenPercent));
-    await run(() => hb.saveItems([]));
+    await run(() => hb.saveItems(() => []));
     expect(server.state.bill).toMatchObject({ items: [], charges: [] });
     expect(hb.tip).toBeNull();
   });
@@ -434,7 +442,7 @@ describe("leaving", () => {
     const server = tableServer();
     server.fail("POST", /table-sessions$/, dropped);
     await start(server);
-    await run(() => hb.saveItems([steak]));
+    await run(() => hb.saveItems(() => [steak]));
     await run(() => hb.leave());
     expect(server.sent()).toEqual(["POST /", CANCEL]);
   });
