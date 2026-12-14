@@ -87,17 +87,20 @@ def to_parsed(receipt: ExtractedReceipt, currency: str) -> pb.ParsedReceipt | in
         return Reason.TOTALS_MISMATCH
 
     tax = parse_amount(receipt.tax, exp)
-    # Some slips print a saving that is already in the prices: those only add up with the discounts left alone.
+    # Some slips print a saving that is already in the prices: those add up best with the discounts left alone.
+    fits = []
     for take_off_discounts in (True, False):
         items = _items(receipt, exp, take_off_discounts)
         subtotal = sum(i.line_total_minor for i in items) + sum(c.amount_minor for c in charges)
         if _agrees(subtotal, total):
-            break
-        if tax and _agrees(subtotal + tax, total):
-            charges.append(pb.ParsedCharge(kind="other", amount_minor=tax))
-            break
-    else:
+            fits.append((abs(subtotal - total), 0, items))
+        elif tax and _agrees(subtotal + tax, total):
+            fits.append((abs(subtotal + tax - total), tax, items))
+    if not fits:
         return Reason.TOTALS_MISMATCH
+    _, added_tax, items = min(fits, key=lambda fit: fit[:2])  # the closest; level, the one without tax
+    if added_tax:
+        charges.append(pb.ParsedCharge(kind="other", amount_minor=added_tax))
 
     return pb.ParsedReceipt(
         merchant=receipt.merchant.strip(),

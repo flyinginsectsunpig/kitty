@@ -128,5 +128,21 @@ def test_a_discount_with_additive_tax():
     assert [(c.kind, c.amount_minor) for c in result.charges] == [("other", 800)]
 
 
+def test_a_small_saving_already_in_the_prices_is_left_alone():
+    items = [("Steak", 1, "995.00"), ("Wine", 1, "205.00"), ("YOU SAVED", 1, "-10.00")]
+    assert lines(to_parsed(receipt(items, "1200.00"), "ZAR")) == [("Steak", 99500), ("Wine", 20500)]
+
+
+def test_a_saving_about_the_size_of_the_vat_is_left_alone():
+    result = to_parsed(receipt([("Steak", 1, "100.00"), ("YOU SAVED", 1, "-13.00")], "100.00", tax="13.04"), "ZAR")
+    assert lines(result) == [("Steak", 10000)]
+    assert list(result.charges) == []
+
+
+def test_a_small_discount_that_is_not_in_the_prices_still_comes_off():
+    items = [("Steak", 1, "995.00"), ("Wine", 1, "205.00"), ("PROMO", 1, "-10.00")]
+    assert lines(to_parsed(receipt(items, "1190.00"), "ZAR")) == [("Steak", 99500), ("Wine", 19500)]
+
+
 def test_only_discounts_is_no_items():
     assert to_parsed(receipt([("SAVE", 1, "-5.00")], "0.00"), "ZAR") == Reason.NO_ITEMS
