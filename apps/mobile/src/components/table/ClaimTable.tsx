@@ -67,7 +67,12 @@ export function ClaimTable({ initial, groupId }: { initial: TableSession; groupI
       big={
         <View style={styles.big}>
           <Text style={styles.name}>{session.title}</Text>
-          {!over && <Text style={styles.paying}>{iPaid ? "You're paying." : `${payer} is paying.`} Tap everything you had.</Text>}
+          {!over && (
+            <Text style={styles.paying}>
+              {iPaid ? "You're paying." : `${payer} is paying.`}
+              {phase === "open" && " Tap everything you had."}
+            </Text>
+          )}
         </View>
       }
       footer={

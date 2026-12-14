@@ -1,8 +1,9 @@
-import { Text, TextInput, View, type TextInputProps } from "react-native";
+import type { Ref } from "react";
+import { Text, TextInput, View, type TextInputInstance, type TextInputProps } from "react-native";
 import { font, makeStyles, radius, space, useColors } from "../theme";
 
 /** A labelled text input; the label is also its accessibility label. */
-export function TextField({ label, ...input }: { label: string } & TextInputProps) {
+export function TextField({ label, ...input }: { label: string; ref?: Ref<TextInputInstance> } & TextInputProps) {
   const styles = useStyles();
   const c = useColors();
   return (

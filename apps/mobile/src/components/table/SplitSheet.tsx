@@ -55,11 +55,11 @@ function Shares({ bill }: { bill: HostBill }) {
   return (
     <>
       <View style={styles.people}>
-        {session.preview.map((p) => {
+        {session.preview.map((p, i) => {
           const matched = session.guests.filter((g) => g.mappedMemberId === p.id);
           const whose = p.id === me.id ? "you" : p.displayName;
           return (
-            <View key={p.id} style={styles.person}>
+            <View key={p.id} style={[styles.person, i > 0 && styles.line]}>
               <View style={styles.row}>
                 <Avatar name={p.displayName} size={36} />
                 <Text style={styles.name}>{p.id === me.id ? "You" : p.displayName}</Text>
@@ -114,7 +114,8 @@ function Match({ bill, id, name, current, onDone }: { bill: HostBill; id: string
 
 const useStyles = makeStyles((c) => ({
   people: { paddingHorizontal: space.lg, borderRadius: 20, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
-  person: { paddingVertical: space.md, gap: space.sm, borderBottomWidth: 1, borderColor: c.border },
+  person: { paddingVertical: space.md, gap: space.sm },
+  line: { borderTopWidth: 1, borderColor: c.border },
   row: { flexDirection: "row", alignItems: "center", gap: space.md },
   name: { flex: 1, fontSize: font.base, fontWeight: "600", color: c.text },
   amount: { fontSize: font.base, fontWeight: "600", color: c.text, fontVariant: ["tabular-nums"] },

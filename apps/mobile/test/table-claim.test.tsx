@@ -128,6 +128,7 @@ test("while the host looks at the split, taps are off and the amount is the serv
   await becomes(l, { status: "locked", items: items([zee], []), preview: [{ ...zee, amountMinor: 15000 }] });
   expect(await screen.findByText("The host is checking the split. Hang on.")).toBeTruthy();
   expect(screen.queryByRole("checkbox")).toBeNull();
+  expect(screen.getByText("Sam is paying.")).toBeTruthy(); // and not "Tap everything you had."
   expect(screen.getByText("Your share if this is confirmed")).toBeTruthy();
   expect(screen.getAllByText(money("R 150,00"))).toHaveLength(2); // the total, and your share
   expect(screen.getByText("Includes your part of what nobody took.")).toBeTruthy();

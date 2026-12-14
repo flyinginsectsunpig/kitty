@@ -107,7 +107,7 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
         {...top}
         big={
           <View style={styles.rounds}>
-            <RoundButton icon="camera" label="Scan slip" lit={stage.lit === "scan"} disabled={!online || reading} onPress={actions.scan} />
+            <RoundButton icon="camera" label="Scan slip" lit={stage.lit === "scan" && !reading} disabled={!online || reading} onPress={actions.scan} />
             <RoundButton icon="plus" label="Add item" lit={stage.lit === "add"} disabled={!online} onPress={actions.type} />
             <RoundButton icon="qr" label="Show code" lit={stage.lit === "code"} disabled={!online || empty} onPress={actions.code} />
           </View>
@@ -151,7 +151,7 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
         {bill.created && (
           <View style={styles.links}>
             {!empty && !stage.editing && <TextLink title={fixing ? "Done" : "Fix an item"} disabled={!online} onPress={() => setFixing(!fixing)} />}
-            <TextLink title="Cancel this bill" disabled={!online} onPress={askToCancel} />
+            <TextLink title="Cancel this bill" grey disabled={!online} onPress={askToCancel} />
           </View>
         )}
       </BandPage>

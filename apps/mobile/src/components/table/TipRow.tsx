@@ -1,7 +1,7 @@
 import { parsePercentToBasisPoints } from "@kitty/core";
 import { parseMoney } from "@kitty/money";
-import { useState } from "react";
-import { Pressable, Text, View } from "react-native";
+import { type RefObject, useRef, useState } from "react";
+import { Pressable, Text, type TextInputInstance, View } from "react-native";
 import type { TipChoice } from "../../table/tip";
 import { font, makeStyles, SNUG, space } from "../../theme";
 import { Button } from "../Button";
@@ -28,6 +28,9 @@ export function TipRow({ tip, off, onPick, onOther }: { tip: TipChoice | null; o
   ];
   return (
     <View style={styles.row} accessibilityRole="radiogroup" accessibilityLabel="Tip">
+      <Text style={styles.label} maxFontSizeMultiplier={SNUG} importantForAccessibility="no">
+        Tip
+      </Text>
       {choices.map((x) => (
         <Pressable
           key={x.text}
@@ -50,14 +53,15 @@ export function TipRow({ tip, off, onPick, onOther }: { tip: TipChoice | null; o
 
 /** Any other percentage or amount. */
 export function TipSheet({ open, currency, onClose, onSet }: { open: boolean; currency: string; onClose: () => void; onSet: (tip: TipChoice) => void }) {
+  const box = useRef<TextInputInstance>(null);
   return (
-    <Sheet title="Tip" open={open} onClose={onClose}>
-      <TipForm currency={currency} onSet={onSet} />
+    <Sheet title="Tip" open={open} onClose={onClose} typeIn={box}>
+      <TipForm box={box} currency={currency} onSet={onSet} />
     </Sheet>
   );
 }
 
-function TipForm({ currency, onSet }: { currency: string; onSet: (tip: TipChoice) => void }) {
+function TipForm({ box, currency, onSet }: { box: RefObject<TextInputInstance | null>; currency: string; onSet: (tip: TipChoice) => void }) {
   const [mode, setMode] = useState<"percent" | "amount">("percent");
   const [typed, setTyped] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +77,7 @@ function TipForm({ currency, onSet }: { currency: string; onSet: (tip: TipChoice
   return (
     <>
       <Chips label="Tip as" bare options={["percent", "amount"] as const} value={mode} onChange={setMode} render={(m) => (m === "percent" ? "%" : currency)} />
-      <TextField label="Your tip" value={typed} onChangeText={setTyped} keyboardType="decimal-pad" autoFocus placeholder={mode === "percent" ? "10" : "50,00"} onSubmitEditing={set} />
+      <TextField ref={box} label="Your tip" value={typed} onChangeText={setTyped} keyboardType="decimal-pad" placeholder={mode === "percent" ? "10" : "50,00"} onSubmitEditing={set} />
       <ErrorBanner message={error} />
       <Button title="Set the tip" onPress={set} />
     </>
@@ -81,8 +85,9 @@ function TipForm({ currency, onSet }: { currency: string; onSet: (tip: TipChoice
 }
 
 const useStyles = makeStyles((c) => ({
-  row: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", gap: 6 },
-  chip: { flexGrow: 1, minHeight: 40, minWidth: 44, paddingHorizontal: 10, alignItems: "center", justifyContent: "center", borderRadius: 20, borderWidth: 1, borderColor: c.fieldBorder },
+  row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs },
+  label: { flexGrow: 1, fontSize: 15, color: c.muted },
+  chip: { minHeight: 40, minWidth: 44, paddingHorizontal: space.sm, alignItems: "center", justifyContent: "center", borderRadius: 20, borderWidth: 1, borderColor: c.fieldBorder },
   on: { backgroundColor: c.text, borderColor: c.text },
   off: { opacity: 0.5 },
   text: { fontSize: font.sm, fontWeight: "600", color: c.text },

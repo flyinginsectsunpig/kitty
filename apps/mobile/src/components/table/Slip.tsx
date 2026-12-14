@@ -194,7 +194,7 @@ const useStyles = makeStyles((c) => ({
   mine: { backgroundColor: c.brand50 },
   pressed: { opacity: 0.6 },
   grow: { flex: 1, gap: 2 },
-  names: { flexDirection: "row" },
+  names: { flexDirection: "row", alignItems: "baseline" },
   name: { flexShrink: 1, fontSize: font.base, fontWeight: "600", color: c.text },
   count: { fontSize: font.base, color: c.muted },
   takers: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: space.xs },

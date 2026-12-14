@@ -1,8 +1,8 @@
 import type { TableSession } from "@kitty/core";
 import { exponent, parseMoney, toDecimalString } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
-import { useState } from "react";
-import { View } from "react-native";
+import { type RefObject, useRef, useState } from "react";
+import { type TextInputInstance, View } from "react-native";
 import type { HostBill, ItemWrite } from "../../table/useHostBill";
 import { makeStyles, space } from "../../theme";
 import { Button } from "../Button";
@@ -15,15 +15,21 @@ type Item = TableSession["items"][number];
 /** One line of the slip: typed in, fixed or taken off. It stays open, with what was typed, until that has saved. */
 export function ItemSheet({ item, bill, onClose }: { item: Item | "new" | null; bill: HostBill; onClose: () => void }) {
   const [added, setAdded] = useState(0); // a fresh, empty form after each "Add another"
+  const name = useRef<TextInputInstance>(null);
+  const close = () => {
+    setAdded(0);
+    onClose();
+  };
   const fixing = item !== null && item !== "new" ? item : null;
   return (
-    <Sheet title={fixing ? "Fix an item" : "Add an item"} open={item !== null} onClose={onClose}>
-      <ItemForm key={fixing?.id ?? added} item={fixing} bill={bill} onDone={onClose} onAnother={() => setAdded((n) => n + 1)} />
+    <Sheet title={fixing ? "Fix an item" : "Add an item"} open={item !== null} onClose={close} typeIn={fixing ? undefined : name}>
+      <ItemForm key={fixing?.id ?? added} item={fixing} bill={bill} nameBox={name} again={added > 0} onDone={close} onAnother={() => setAdded((n) => n + 1)} />
     </Sheet>
   );
 }
 
-function ItemForm({ item, bill, onDone, onAnother }: { item: Item | null; bill: HostBill; onDone: () => void; onAnother: () => void }) {
+type FormProps = { item: Item | null; bill: HostBill; nameBox: RefObject<TextInputInstance | null>; again: boolean; onDone: () => void; onAnother: () => void };
+function ItemForm({ item, bill, nameBox, again, onDone, onAnother }: FormProps) {
   const styles = useStyles();
   const { currency } = bill.session;
   const [id] = useState(() => item?.id ?? randomUUID()); // kept between tries, so a retry can't add it twice
@@ -53,7 +59,7 @@ function ItemForm({ item, bill, onDone, onAnother }: { item: Item | null; bill: 
   const many = Number(quantity);
   return (
     <>
-      <TextField label="Name" value={name} onChangeText={setName} maxLength={80} placeholder="Burger" autoFocus={!item} />
+      <TextField ref={nameBox} label="Name" value={name} onChangeText={setName} maxLength={80} placeholder="Burger" autoFocus={!item && again} />
       <View style={styles.row}>
         <View style={styles.many}>
           <TextField label="How many" value={quantity} onChangeText={setQuantity} keyboardType="number-pad" selectTextOnFocus />

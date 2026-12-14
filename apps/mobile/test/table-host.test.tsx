@@ -207,7 +207,7 @@ describe("the tip", () => {
   test("a saved tip nobody remembers shows as Other, with its amount", async () => {
     await openSlip(tableServer(mine({ charges: [{ id: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1", kind: "tip", amountMinor: 1500 }] })));
     expect(chip("Other tip").props.accessibilityState.selected).toBe(true);
-    expect(screen.getByText("Tip")).toBeTruthy();
+    expect(screen.getAllByText("Tip")).toHaveLength(2); // beside the choices, and beside the amount
     expect(screen.getByText(money("R 15,00"))).toBeTruthy();
   });
 
