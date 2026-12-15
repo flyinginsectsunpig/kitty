@@ -1,8 +1,9 @@
 "use server";
 
-import type { ExpenseWriteDto, RecurringWriteDto } from "@kitty/api-client";
+import type { ExpensePageDto, ExpenseWriteDto, RecurringWriteDto } from "@kitty/api-client";
 import { redirect } from "next/navigation";
-import { getLedger, problemCode } from "@/lib/ledger";
+import { getLedger, problemCode, unwrap } from "@/lib/ledger";
+import { paidBy } from "@/lib/paid-by";
 
 function field(form: FormData, name: string): string {
   const value = form.get(name);
@@ -198,4 +199,11 @@ export async function remindMember(form: FormData) {
   });
   if (error) withError(`/groups/${groupId}/settle`, error);
   redirect(`/groups/${groupId}/settle?reminded=1`);
+}
+
+/** The next page of the expense list, for "Older expenses": everything, or only what one member paid. */
+export async function moreExpenses(groupId: string, cursor: string, by: string | null): Promise<ExpensePageDto> {
+  const ledger = await getLedger();
+  const load = async (c?: string) => unwrap(await ledger.GET("/groups/{groupId}/expenses", { params: { path: { groupId }, query: { cursor: c, limit: by ? 100 : 30 } } }));
+  return by ? paidBy(load, by, cursor) : load(cursor);
 }

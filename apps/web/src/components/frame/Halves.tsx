@@ -13,13 +13,15 @@ import { Message, type FrameMessage } from "./Message";
  *
  * It asks the server for nothing, so a client component can draw it too: pages get `user` from `currentUser()`.
  */
-export function Halves({ colour, user, left, title, back, message = null, children }: {
+export function Halves({ colour, user, left, title, back, tabs, message = null, children }: {
   colour: ColourName;
   user: User | null;
   left: ReactNode;
   title?: string;
   /** Where the arrow before the title goes. */
   back?: string;
+  /** Links between pages: on a phone under the title, on a wide screen level with the account button. */
+  tabs?: ReactNode;
   message?: FrameMessage | null;
   children: ReactNode;
 }) {
@@ -29,6 +31,9 @@ export function Halves({ colour, user, left, title, back, message = null, childr
 
       <header className="flex items-center justify-between bg-(--band) px-4 transition-colors duration-200 wide:contents">
         <HomeLink user={user} className="wide:sticky wide:top-(--short) wide:z-10 wide:col-start-1 wide:row-start-1 wide:ml-7 wide:self-start wide:justify-self-start" />
+        {tabs && (
+          <div className="hidden wide:z-30 wide:col-start-2 wide:row-start-1 wide:ml-[max(32px,(100%-900px)/2)] wide:mt-[14px] wide:block wide:self-start wide:justify-self-start">{tabs}</div>
+        )}
         {user && (
           // Level with the right edge of what's under it.
           <div className="wide:z-30 wide:col-start-2 wide:row-start-1 wide:mt-[18px] wide:mr-[max(32px,(100%-900px)/2)] wide:self-start wide:justify-self-end">
@@ -55,6 +60,7 @@ export function Halves({ colour, user, left, title, back, message = null, childr
               <h1 className="line-clamp-2 min-w-0 text-[22px] leading-[1.2] font-bold tracking-[-.02em] wrap-anywhere wide:text-[length:calc(26*var(--u))]">{title}</h1>
             </div>
           )}
+          {tabs && <div className="mt-2 wide:hidden">{tabs}</div>}
           {left}
         </div>
 

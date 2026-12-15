@@ -1,10 +1,9 @@
 import { editExpenseForm } from "@kitty/core";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { ExpenseForm } from "@/components/ExpenseForm";
-import { PlainPage } from "@/components/frame/PlainPage";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
-import { deleteExpense, fetchRate, saveExpense } from "../../../actions";
+import { deleteExpense, fetchRate, saveExpense } from "../../../../actions";
 
 export default async function EditExpensePage({
   params,
@@ -31,19 +30,21 @@ export default async function EditExpensePage({
 
   if (expense.split.method === "itemized") {
     return (
-      <PlainPage title={expense.description} back={`/groups/${id}`} group={group}>
+      <div className="space-y-4">
+<h2 className="text-xl font-bold wrap-anywhere">{expense.description}</h2>
         <ErrorBanner code={error} />
         <p className="card text-sm text-stone-600 dark:text-stone-400">
           This bill was split item by item at the table, so it can&apos;t be edited here. To change it, delete it and split
           the bill again.
         </p>
         {deleteForm}
-      </PlainPage>
+      </div>
     );
   }
 
   return (
-    <PlainPage title="Edit expense" back={`/groups/${id}`} group={group}>
+    <div className="space-y-4">
+<h2 className="text-xl font-bold wrap-anywhere">Edit expense</h2>
       <ErrorBanner code={error} />
       <ExpenseForm
         groupId={id}
@@ -57,6 +58,6 @@ export default async function EditExpensePage({
         initial={editExpenseForm(expense, group.members.map((m) => m.id), me.id)}
       />
       {deleteForm}
-    </PlainPage>
+    </div>
   );
 }

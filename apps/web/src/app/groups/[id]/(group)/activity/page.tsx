@@ -1,6 +1,4 @@
 import { activityLine, activityText, loadActivity } from "@kitty/core";
-import { PlainPage } from "@/components/frame/PlainPage";
-import { GroupTabs } from "@/components/GroupNav";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
 
@@ -13,8 +11,7 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
   );
 
   return (
-    <PlainPage title={group.name} back="/groups" group={group}>
-      <GroupTabs groupId={id} active="/activity" />
+    <div className="space-y-4">
       <ol className="card divide-y divide-stone-100 p-0 dark:divide-stone-800">
         {feed.map((a) => {
           const line = activityLine(a, people);
@@ -30,6 +27,6 @@ export default async function ActivityPage({ params }: { params: Promise<{ id: s
           );
         })}
       </ol>
-    </PlainPage>
+    </div>
   );
 }
