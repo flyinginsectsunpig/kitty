@@ -77,6 +77,9 @@ test("Paid shows at most 20, each with Delete", () => {
   expect(words(markup)).toContain("Paid");
   expect(words(markup)).toContain("Sam paid you R 50,00 · 1 Dec · for: Groceries");
   expect(draw()).not.toContain("Delete payment");
+  // Delete only asks: the question and its answers come after it is pressed.
+  expect(markup).not.toContain("Keep it");
+  expect(markup).not.toContain("Its items go back on the list.");
 });
 
 test("all square, or nothing to settle yet", () => {

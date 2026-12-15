@@ -24,7 +24,7 @@ import { ConfirmInline } from "@/components/ui/ConfirmInline";
 import { Face } from "@/components/ui/Face";
 import { Icon } from "@/components/ui/Icon";
 import { useSave } from "@/hooks/useSave";
-import { leftOver, levelShares, withShares } from "@/lib/level";
+import { evenPercent, keepTyped, leftOver, levelShares, withShares } from "@/lib/level";
 import { notes } from "@/lib/moments";
 
 type Member = { id: string; displayName: string };
@@ -95,6 +95,8 @@ export function ExpenseForm({
   const [typed, setTyped] = useState<Record<string, number>>(() => typedOf(initial));
   const [raw, setRaw] = useState<{ id: string; text: string } | null>(null);
   const [more, setMore] = useState(false);
+  // Once saved, Save stays off until the page has changed.
+  const [sent, setSent] = useState(false);
   useEffect(() => {
     if (!fromDraft) return;
     try {
@@ -145,13 +147,13 @@ export function ExpenseForm({
   const includedIds = state.participants.filter((p) => p.included).map((p) => p.memberId);
 
   // What each person gets: the levelled shares, or the ledger's own preview for percent and shares.
-  const shares = useMemo(() => {
+  const preview = useMemo(() => {
     if (!way) return levelShares(amountMinor ?? 0, includedIds, typed);
     if ("error" in dto || dto.split.method === "itemized") return null;
-    const preview = previewSplit(dto.amountMinor, dto.split.method, dto.split.participants.map((p) => ({ memberId: p.memberId, value: p.value ?? null })));
-    return "error" in preview ? null : preview;
+    return previewSplit(dto.amountMinor, dto.split.method, dto.split.participants.map((p) => ({ memberId: p.memberId, value: p.value ?? null })));
     // includedIds is derived from state.
   }, [way, amountMinor, state.participants, typed, dto]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shares = preview && !("error" in preview) ? preview : null;
   const shareOf = (id: string) => shares?.find((s) => s.memberId === id)?.minor;
 
   const typedAny = !way && includedIds.some((id) => typed[id] !== undefined);
@@ -161,22 +163,28 @@ export function ExpenseForm({
     left > 0 ? `${formatMoney(left, state.currency)} still to split`
     : left < 0 ? `${formatMoney(-left, state.currency)} too much`
     : "error" in dto ? dto.error
-    : way && shares === null ? splitProblemMessage("split_sum_mismatch") : null;
+    : preview && "error" in preview ? splitProblemMessage(preview.error) : null;
   const blocked = left !== 0 || "error" in dto || (way !== null && shares === null);
 
   const set = <K extends keyof ExpenseFormState>(key: K, value: ExpenseFormState[K]) => setState((s) => ({ ...s, [key]: value }));
   const setPerson = (memberId: string, patch: Partial<ExpenseFormState["participants"][number]>) =>
     setState((s) => ({ ...s, participants: s.participants.map((p) => (p.memberId === memberId ? { ...p, ...patch } : p)) }));
   const toggle = (memberId: string) => {
-    setState((s) => ({ ...s, participants: s.participants.map((p) => (p.memberId === memberId ? { ...p, included: !p.included } : p)) }));
+    setState((s) => {
+      const now = s.participants.map((p) => (p.memberId === memberId ? { ...p, included: !p.included } : p));
+      const back = now.find((p) => p.memberId === memberId)!.included;
+      // Someone put back in shares mode needs a real value: 1 share, or their part of the even percent split.
+      const value = s.method === "shares" ? "1" : s.method === "percent" ? (evenPercent(now.filter((p) => p.included).map((p) => p.memberId))[memberId] ?? "") : "";
+      return { ...s, participants: now.map((p) => (p.memberId === memberId ? { ...p, value: back ? value : "" } : p)) };
+    });
     setTyped(({ [memberId]: _gone, ...rest }) => rest);
   };
   const pickWay = (next: SplitMethod) => {
     setTyped({});
     setState((s) => {
       const ins = s.participants.filter((p) => p.included).map((p) => p.memberId);
-      const even = next === "percent" ? previewSplit(10_000, "equal", ins.map((memberId) => ({ memberId, value: null }))) : null;
-      const value = (id: string) => (next === "shares" ? "1" : Array.isArray(even) ? inBox(even.find((e) => e.memberId === id)?.minor ?? 0, "ZAR") : "");
+      const even = next === "percent" ? evenPercent(ins) : {};
+      const value = (id: string) => (next === "shares" ? "1" : (even[id] ?? ""));
       return { ...s, method: next, participants: s.participants.map((p) => ({ ...p, value: p.included ? value(p.memberId) : "" })) };
     });
   };
@@ -216,7 +224,7 @@ export function ExpenseForm({
 
   async function submit(e: { preventDefault(): void }) {
     e.preventDefault();
-    if (blocked || "error" in dto) return;
+    if (blocked || sent || "error" in dto) return;
     const recurring = repeat !== "none";
     const done = await save(async (key, signal) => {
       const form = new FormData();
@@ -238,7 +246,10 @@ export function ExpenseForm({
       return { ok: true as const, data: true };
     });
     // Replace, so Back doesn't bring back a filled-in form that would save again as new.
-    if (done) router.replace(`/groups/${groupId}`);
+    if (done) {
+      setSent(true);
+      router.replace(`/groups/${groupId}`);
+    }
   }
 
   async function run(op: "delete" | "pause" | "resume" | "stop") {
@@ -385,7 +396,7 @@ export function ExpenseForm({
             )}
             <Field id="currency" label="Currency">
               <select id="currency" className="box" value={state.currency}
-                onChange={(e) => { setTyped({}); setState((s) => ({ ...s, currency: e.target.value, fxRate: "" })); }}>
+                onChange={(e) => { const next = e.target.value; setTyped((t) => keepTyped(t, state.currency, next)); setState((s) => ({ ...s, currency: next, fxRate: "" })); }}>
                 {supportedCurrencies.map((c) => <option key={c}>{c}</option>)}
               </select>
             </Field>
@@ -401,7 +412,7 @@ export function ExpenseForm({
       {(touched && mistake) || error || change.error ? (
         <p role="alert" className="text-sm text-(--owes)">{(touched && mistake) || error || change.error}</p>
       ) : null}
-      <button type="submit" className="go w-full" disabled={blocked || busy}>
+      <button type="submit" className="go w-full" disabled={blocked || busy || sent}>
         {fromDraft ? "Check and save" : kind === "new" ? "Save expense" : "Save changes"}
         {total ? <> · <span className="tabular-nums">{total}</span></> : null}
       </button>

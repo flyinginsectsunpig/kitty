@@ -89,17 +89,20 @@ test("the payer comes from the form's start, and a draft says what it is", () =>
   expect(words(draw())).not.toContain("AI assistant");
 });
 
-test("editing has Delete, repeating has Pause or Resume and Stop repeating, nothing asks before pressing", () => {
+test("editing has Delete, repeating has Pause or Resume and Stop repeating, and the two that delete only ask once pressed", () => {
   const edit = words(draw({ kind: "edit", initial: editExpenseForm(saved({}), ids, "me"), saved: saved({}) }));
   expect(edit).toContain("Save changes");
-  expect(edit).toContain("Delete expense");
+  expect(edit.match(/Delete expense/g)).toHaveLength(1); // the button; "Delete this expense?" and Keep it come only after pressing
+  expect(edit).not.toContain("Delete this expense?");
+  expect(edit).not.toContain("Keep it");
   expect(words(draw())).not.toContain("Delete expense");
   const schedule = { id: "s1", version: 1, description: "Rent", category: "rent", currency: "ZAR", amountMinor: 100000, frequency: "monthly", nextOn: "2027-01-01", lastAddedOn: "2026-12-01", endsOn: null, paused: false,
     payers: [{ memberId: "me", amountMinor: 100000 }], split: { method: "equal", participants: ids.map((memberId) => ({ memberId, value: null })) } };
   const { form, frequency, endsOn } = recurringForm(schedule as never, ids, "me");
   const repeating = words(draw({ kind: "schedule", initial: form, repeat: { initial: frequency, endsOn, dateLocked: true, required: true }, paused: false }));
   expect(repeating).toContain("Pause");
-  expect(repeating).toContain("Stop repeating");
+  expect(repeating.match(/Stop repeating/g)).toHaveLength(1);
+  expect(repeating).not.toContain("Keep it");
   expect(repeating).toContain("It has already added expenses, so the start date stays.");
   expect(words(draw({ kind: "schedule", initial: form, repeat: { initial: frequency, endsOn, required: true }, paused: true }))).toContain("Resume");
 });

@@ -12,6 +12,7 @@ import { Icon } from "@/components/ui/Icon";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useSave } from "@/hooks/useSave";
 import { useWide } from "@/hooks/useWide";
+import { convertedLine } from "@/lib/converted";
 import { notes } from "@/lib/moments";
 import { useScene } from "./scene-context";
 
@@ -41,7 +42,7 @@ type Props = {
 const STAMPED_MS = { cat: 3300, paw: 1700, still: 700 };
 
 export function SettleCards(props: Props) {
-  const { groupId, meId, balances, recent, names, canRemind } = props;
+  const { groupId, meId, baseCurrency, balances, recent, names, canRemind } = props;
   const { data } = useScene();
   const wide = useWide();
   const still = useReducedMotion();
@@ -55,11 +56,13 @@ export function SettleCards(props: Props) {
   const cards = payCards(balances, meId, paid);
   const nameOf = (id: string) => names[id] ?? "Someone";
   // One Remind per person: the first payment in the list that they owe me, when they have an account.
-  const reminded = new Set<string>();
+  // A stamped card keeps its Remind (unseen) and doesn't use up the person's, so nothing changes height while it's stamped.
+  const reminded = { shown: new Set<string>(), stamped: new Set<string>() };
   const remindOn = (c: PayCard) => {
     const t = c.transfer;
-    if (c.stamped || t.toMemberId !== meId || !canRemind[t.fromMemberId] || reminded.has(t.fromMemberId)) return false;
-    reminded.add(t.fromMemberId);
+    const seen = c.stamped ? reminded.stamped : reminded.shown;
+    if (t.toMemberId !== meId || !canRemind[t.fromMemberId] || seen.has(t.fromMemberId)) return false;
+    seen.add(t.fromMemberId);
     return true;
   };
 
@@ -73,8 +76,8 @@ export function SettleCards(props: Props) {
     timers.current.add(timer);
   }
 
-  const converted = balances.converted;
-  const myConverted = converted?.members.find((m) => m.memberId === meId)?.netMinor ?? 0;
+  // On a wide screen the same line is under the table.
+  const convertedText = wide ? null : convertedLine(balances, baseCurrency, meId);
 
   return (
     <div className="space-y-6">
@@ -100,11 +103,7 @@ export function SettleCards(props: Props) {
         </>
       )}
 
-      {converted && balances.currencies.length > 1 && (
-        <p className="text-sm text-(--muted)">
-          About {converted.currency} in total{myConverted !== 0 && `: you ${myConverted > 0 ? "get back" : "owe"} about ${formatMoney(Math.abs(myConverted), converted.currency)}`}.
-        </p>
-      )}
+      {convertedText && <p className="text-sm text-(--muted)">{convertedText}</p>}
 
       {recent.length > 0 && (
         <section className="space-y-3">
@@ -167,10 +166,12 @@ function PayCardView({ card, at, groupId, meId, baseCurrency, open, details, nam
   }
 
   return (
-    <li id={`pay-${transferKey(t, 0)}`} className={`panel relative overflow-hidden p-[18px] ${mine ? "wide:col-span-2" : ""}`}>
-      <div inert={card.stamped} className="space-y-3">
-        <h4 className="text-base font-semibold">{from} {mine ? "pay" : "pays"} {to}</h4>
-        <p className="text-[28px] leading-none font-bold tabular-nums">{formatMoney(t.amountMinor, t.currency)}</p>
+    <li id={`pay-${transferKey(t, 0)}`} className={`panel relative flex flex-col gap-3 overflow-hidden p-[18px] ${mine ? "wide:col-span-2" : ""}`}>
+      <h4 className="text-base font-semibold">{from} {mine ? "pay" : "pays"} {to}</h4>
+      <p className="text-[28px] leading-none font-bold tabular-nums">{formatMoney(t.amountMinor, t.currency)}</p>
+      {/* Once stamped the rest is still there but unseen, so the card keeps its height and its neighbours stay put. */}
+      <div className="relative flex-1">
+      <div inert={card.stamped} className={`space-y-3 ${card.stamped ? "invisible" : ""}`}>
         {t.toMemberId !== meId &&
           (text ? (
             <div className="flex items-start gap-3 rounded-xl bg-(--subtle) px-3 py-2.5">
@@ -199,13 +200,14 @@ function PayCardView({ card, at, groupId, meId, baseCurrency, open, details, nam
         )}
       </div>
       {card.stamped && (
-        <div className="absolute inset-x-0 bottom-0 flex h-[110px] items-center justify-center bg-(--card)" role="status">
+        <div className="absolute inset-0 flex items-center justify-center" role="status">
           <span aria-hidden="true" className="paw-stamp text-(--muted)"><Icon name="paw" size={56} /></span>
           <span className="ink-stamp inline-flex rotate-[-6deg] items-center gap-2 rounded-[11px] border-[3px] border-(--owed) bg-(--card) py-1 pr-3.5 pl-2.5 text-[22px] font-bold text-(--owed)">
             <Icon name="paw" size={20} />Paid
           </span>
         </div>
       )}
+      </div>
     </li>
   );
 }

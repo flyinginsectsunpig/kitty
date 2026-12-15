@@ -18,6 +18,7 @@ import { Icon } from "@/components/ui/Icon";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useWide } from "@/hooks/useWide";
 import { notes, steps } from "@/lib/moments";
+import { convertedLine } from "@/lib/converted";
 import { balanceTag, seating } from "@/lib/seating";
 import { sceneReducer, type SceneData } from "@/lib/scene";
 import { SceneContext, type Scene, type TableOver } from "./scene-context";
@@ -169,8 +170,7 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
   );
   const popped = state.playing?.moment?.kind === "expense" && standing.kind === "nothing";
   const debts = debtRows({ balances, meId, nameOf, standing });
-  const converted = balances.converted;
-  const myConverted = converted?.members.find((m) => m.memberId === meId)?.netMinor ?? 0;
+  const convertedText = convertedLine(balances, group.baseCurrency, meId);
 
   const links = (
     <div className="grid grid-cols-3 gap-2">
@@ -198,12 +198,7 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
           cat={standing.kind === "nothing" && !popped ? "box" : standing.kind === "allSquare" ? "asleep" : "awake"}
           lookAt={lookId}
         />
-        {converted && (
-          <p className="on-table shrink-0 text-center text-xs text-(--muted)">
-            About {converted.currency} in total{myConverted !== 0 && `: you ${myConverted > 0 ? "get back" : "owe"} about ${formatMoney(Math.abs(myConverted), converted.currency)}`}.
-            {converted.excludedCount > 0 && ` ${converted.excludedCount} older ${converted.excludedCount === 1 ? "expense has" : "expenses have"} no rate yet.`}
-          </p>
-        )}
+        {convertedText && <p className="on-table shrink-0 text-center text-xs text-(--muted)">{convertedText}</p>}
         <div className="max-h-[42%] shrink-0 space-y-2 overflow-y-auto">
           {wide && tell}
           {links}

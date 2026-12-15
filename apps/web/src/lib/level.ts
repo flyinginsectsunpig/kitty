@@ -35,3 +35,20 @@ export function withShares(state: ExpenseFormState, typed: Record<string, number
     participants: state.participants.map((p) => ({ ...p, value: p.included ? inBox(shares.find((s) => s.memberId === p.memberId)!.minor, state.currency) : "" })),
   };
 }
+
+/** Typed shares in another currency: kept when each is still a valid amount there (same digits), otherwise all dropped. */
+export function keepTyped(typed: Record<string, number>, from: string, to: string): Record<string, number> {
+  const kept: Record<string, number> = {};
+  for (const [id, minor] of Object.entries(typed)) {
+    const again = parseMoney(inBox(minor, from), to);
+    if (again === null) return {};
+    kept[id] = again;
+  }
+  return kept;
+}
+
+/** The even split as percent text for the people in, adding up to 100 ("33,34", "33,33", "33,33"). */
+export function evenPercent(ids: string[]): Record<string, string> {
+  const split = previewSplit(10_000, "equal", ids.map((memberId) => ({ memberId, value: null })));
+  return Object.fromEntries((Array.isArray(split) ? split : []).map((s) => [s.memberId, inBox(s.minor, "ZAR")])); // two decimals
+}
