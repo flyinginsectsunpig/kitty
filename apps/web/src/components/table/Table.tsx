@@ -55,7 +55,12 @@ export function Table({ seats, fold, middle, cat, lookAt, ref }: {
   const scales = { "--k": scaleOf(size), "--t": grownBy(scaleOf(size)) } as CSSProperties;
   return (
     <div ref={root} className="mx-auto flex h-[320px] w-full max-w-[460px] items-center justify-center wide:h-auto wide:min-h-0 wide:max-w-none wide:flex-1">
-      <div ref={stage} className={`relative isolate flex-none ${space ? "" : "invisible"}`} style={{ ...scales, width: size.w, height: size.h }}>
+      {/* Until its size is known it takes no space: at a guessed size it would stick out on a phone. */}
+      <div
+        ref={stage}
+        className={`relative isolate flex-none ${space ? "" : "invisible overflow-hidden"}`}
+        style={{ ...scales, width: space ? size.w : 0, height: space ? size.h : 0 }}
+      >
         <TableCat pose={cat} size={size} lookAt={lookAt === null ? null : at(lookAt)} />
         <div className="absolute z-[2] rounded-full bg-(--table) shadow-[inset_0_-11px_0_rgba(0,0,0,.07)] transition-colors duration-200" style={{ left: size.ox, top: size.oy, width: size.ow, height: size.oh }}>
           <div className="absolute inset-x-3 top-3 bottom-[23px] rounded-full border-2 border-dashed border-(--accent) opacity-32" />

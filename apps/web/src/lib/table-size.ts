@@ -136,5 +136,6 @@ export function wordSpace(spots: Spot[], size: TableSize): { tags: number[]; mid
   const heights = Array.from({ length: 11 }, (_, i) => design + ((lowest - design) * i) / 10);
   const best = heights.map(at).reduce((a, b) => (b.width > a.width + 1 ? b : a));
   for (const { i, width } of best.most) tags[i] = width;
-  return { tags, middle: { y: best.y, width: best.width } };
+  // With more seats than there's room for some would get less than none, which as a limit on their width is no limit.
+  return { tags: tags.map((width) => Math.max(0, width)), middle: { y: best.y, width: best.width } };
 }

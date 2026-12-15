@@ -115,6 +115,9 @@ test("with two currencies in the middle each figure is smaller; a long line is c
   expect(renderToStaticMarkup(<Title>{LONG}</Title>)).not.toContain("truncate");
 });
 
-test("it can't be seen until it knows its size", () => {
-  expect(draw()).toContain("invisible");
+test("it can't be seen until it knows its size, and takes no space, or a narrow phone could scroll sideways", () => {
+  const stage = /<div class="([^"]*\binvisible\b[^"]*)" style="([^"]*)"/.exec(draw())!;
+  expect(stage[1]).toContain("overflow-hidden");
+  expect(stage[2]).toMatch(/(^|;)width:0(;|$)/);
+  expect(stage[2]).toMatch(/(^|;)height:0(;|$)/);
 });

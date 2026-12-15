@@ -66,3 +66,9 @@ for (const [w, h, least] of [...STAGES.map((s) => [...s, 5] as const), [288, 320
       expect(middle.width).toBeGreaterThanOrEqual(MIDDLE_LEAST);
     }
   });
+
+test("with more seats than there's room for, the space for words is never less than none", () => {
+  const size = tableSize(288, 320, 12);
+  expect(size.room).toBeLessThan(12);
+  for (const width of wordSpace(seatSpots(12, size), size).tags) expect(width).toBeGreaterThanOrEqual(0);
+});
