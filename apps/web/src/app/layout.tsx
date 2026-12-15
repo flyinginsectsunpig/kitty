@@ -12,6 +12,9 @@ const jakarta = localFont({
   ],
 });
 
+// Every page, whatever it asks for first: they show someone's own things, and the build has neither a person nor a ledger.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Kitty — split shared costs",
   description: "Free, unlimited expense splitting for friends, roommates and trips.",
