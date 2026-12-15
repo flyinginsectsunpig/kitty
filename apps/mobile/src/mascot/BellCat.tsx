@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { Animated, Easing, StyleSheet, View } from "react-native";
 import { useReduceMotion } from "../hooks/useReduceMotion";
-import { art } from "./art.generated";
+import { art } from "@kitty/core/art";
 import { artHeight, CatArt } from "./CatArt";
 
 export const RING_MS = 700;

@@ -1,6 +1,6 @@
 import { StyleSheet, Text, View } from "react-native";
 import Svg from "react-native-svg";
-import { art } from "../mascot/art.generated";
+import { art } from "@kitty/core/art";
 import { ArtPaths, FISH, FISH_LINE } from "../mascot/CatArt";
 import { fonts, SNUG } from "../theme";
 import { OUT, type FishColour } from "./fish";

@@ -1,7 +1,7 @@
 import { StyleSheet, Text, View } from "react-native";
 import Svg, { Circle } from "react-native-svg";
 import { fonts } from "../theme";
-import { art } from "./art.generated";
+import { art } from "@kitty/core/art";
 import { ArtPaths, artHeight } from "./CatArt";
 
 const RIM = 0.19; // the coin's edge, in the drawing's own units

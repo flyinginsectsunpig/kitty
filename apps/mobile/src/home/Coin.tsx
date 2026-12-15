@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Pressable, Text, View } from "react-native";
 import Svg from "react-native-svg";
 import type { Amount, CoinTotals } from "@kitty/core";
-import { art } from "../mascot/art.generated";
+import { art } from "@kitty/core/art";
 import { ArtPaths } from "../mascot/CatArt";
 import { font, makeStyles, space, useColors } from "../theme";
 import { CoinDisc } from "./CoinDisc";

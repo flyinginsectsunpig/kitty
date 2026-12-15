@@ -1,8 +1,5 @@
 import Svg, { G, Path } from "react-native-svg";
-import { art } from "./art.generated";
-import type { ArtLayer } from "./types";
-
-export type CatLayer = keyof typeof art;
+import { art, boxHeight, drawnViewBox, type ArtLayer, type CatLayer } from "@kitty/core/art";
 
 /** The drawn fish's own colours, for `tint` to swap. */
 export const FISH = "#fed7aa";
@@ -27,36 +24,9 @@ export function ArtPaths({ layer, tint = {} }: { layer: ArtLayer; tint?: Record<
   );
 }
 
-/** The height a viewBox takes at `width`, keeping its proportions. */
-export function boxHeight(viewBox: string, width: number): number {
-  const [, , w, h] = viewBox.split(" ").map(Number);
-  return (width * h!) / w!;
-}
-
 /** The height a layer takes at `width`, keeping its proportions. */
 export function artHeight(layer: ArtLayer, width: number): number {
   return boxHeight(layer.viewBox, width);
-}
-
-/**
- * A viewBox around just what a layer draws, padded by half its widest stroke. A layer's own viewBox is the whole
- * coin scene (the asleep cat's is mostly the coin below it), which is too tall for the cat on its own. The paths are
- * absolute M/C/Z only, so their numbers are x,y pairs, and a curve stays inside its control points.
- */
-export function drawnViewBox(layer: ArtLayer): string {
-  const xs: number[] = [];
-  const ys: number[] = [];
-  for (const p of layer.paths) {
-    const n = p.d.match(/-?\d*\.?\d+/g)!.map(Number);
-    for (let i = 0; i + 1 < n.length; i += 2) {
-      xs.push(n[i]!);
-      ys.push(n[i + 1]!);
-    }
-  }
-  const pad = Math.max(0, ...layer.paths.map((p) => p.width ?? 0)) / 2;
-  const x = Math.min(...xs) - pad;
-  const y = Math.min(...ys) - pad;
-  return `${x} ${y} ${Math.max(...xs) + pad - x} ${Math.max(...ys) + pad - y}`;
 }
 
 /**
