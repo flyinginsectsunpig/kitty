@@ -3,7 +3,8 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { ExpenseForm } from "@/components/ExpenseForm";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
-import { changeRecurring, fetchRate, saveRecurring } from "../../../actions";
+import { fetchRate } from "../../../actions";
+import { changeRecurringThenGo, saveRecurringThenGo } from "../../../redirecting";
 
 export default async function RecurringPage({
   params,
@@ -19,7 +20,7 @@ export default async function RecurringPage({
   const { form, frequency, endsOn } = recurringForm(schedule, group.members.map((m) => m.id), me.id);
 
   const op = (name: "pause" | "resume" | "delete", label: string, className: string) => (
-    <form action={changeRecurring}>
+    <form action={changeRecurringThenGo}>
       <input type="hidden" name="groupId" value={id} />
       <input type="hidden" name="scheduleId" value={scheduleId} />
       <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />
@@ -39,7 +40,7 @@ export default async function RecurringPage({
         groupId={id}
         members={group.members.map((m) => ({ id: m.id, displayName: m.id === me.id ? "You" : m.displayName }))}
         idempotencyKey={crypto.randomUUID()}
-        action={saveRecurring}
+        action={saveRecurringThenGo}
         submitLabel="Save changes"
         groupCurrency={group.baseCurrency}
         fetchRate={fetchRate}

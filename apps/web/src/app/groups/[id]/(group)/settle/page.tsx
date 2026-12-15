@@ -7,7 +7,8 @@ import { ForeignSettleFields } from "@/components/ForeignSettleFields";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
-import { deleteSettlement, fetchRate, recordSettlement, remindMember } from "../../actions";
+import { fetchRate } from "../../actions";
+import { deleteSettlementThenGo, recordSettlementThenGo, remindMemberThenGo } from "../../redirecting";
 
 export default async function SettlePage({
   params,
@@ -93,7 +94,7 @@ export default async function SettlePage({
                     ) : (
                       <p className="text-xs text-stone-500">{nameOf(t.toMemberId)} hasn&apos;t added payment details yet.</p>
                     ))}
-                  <form action={recordSettlement}>
+                  <form action={recordSettlementThenGo}>
                     <input type="hidden" name="groupId" value={id} />
                     <input type="hidden" name="settlementId" value={crypto.randomUUID()} />
                     <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />
@@ -116,7 +117,7 @@ export default async function SettlePage({
                   </form>
                   {/* Someone who owes you: one Remind per person (their first payment to you in the list). */}
                   {t.toMemberId === me.id && firstOwedTo.get(t.fromMemberId) === t && (
-                    <form action={remindMember}>
+                    <form action={remindMemberThenGo}>
                       <input type="hidden" name="groupId" value={id} />
                       <input type="hidden" name="memberId" value={t.fromMemberId} />
                       <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />
@@ -147,7 +148,7 @@ export default async function SettlePage({
                     {dayMonth(r.date)}
                     {what && ` · for: ${what}`}
                   </p>
-                  <form action={deleteSettlement}>
+                  <form action={deleteSettlementThenGo}>
                     <input type="hidden" name="groupId" value={id} />
                     <input type="hidden" name="settlementId" value={p.id} />
                     <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />

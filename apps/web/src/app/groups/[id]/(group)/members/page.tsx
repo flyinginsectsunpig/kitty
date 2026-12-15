@@ -1,7 +1,7 @@
 import { CopyButton } from "@/components/CopyButton";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { loadGroup } from "@/lib/group-context";
-import { addPlaceholder, createInvite, updateMyDetails } from "../../actions";
+import { addPlaceholderThenGo, createInviteThenGo, updateMyDetailsThenGo } from "../../redirecting";
 
 export default async function MembersPage({
   params,
@@ -40,7 +40,7 @@ export default async function MembersPage({
               {m.isPlaceholder && <p className="text-xs text-stone-500">Not on Kitty yet</p>}
             </div>
             {m.isPlaceholder && (
-              <form action={createInvite}>
+              <form action={createInviteThenGo}>
                 <input type="hidden" name="groupId" value={id} />
                 <input type="hidden" name="memberId" value={m.id} />
                 <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />
@@ -52,7 +52,7 @@ export default async function MembersPage({
       </ul>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        <form action={addPlaceholder} className="card space-y-3">
+        <form action={addPlaceholderThenGo} className="card space-y-3">
           <input type="hidden" name="groupId" value={id} />
           <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />
           <label htmlFor="displayName" className="label">Add someone by name</label>
@@ -60,7 +60,7 @@ export default async function MembersPage({
           <p className="text-xs text-stone-500">They can join later and take over everything recorded for them.</p>
           <button className="btn-secondary w-full">Add person</button>
         </form>
-        <form action={createInvite} className="card flex flex-col justify-between gap-3">
+        <form action={createInviteThenGo} className="card flex flex-col justify-between gap-3">
           <input type="hidden" name="groupId" value={id} />
           <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />
           <div>
@@ -71,7 +71,7 @@ export default async function MembersPage({
         </form>
       </div>
 
-      <form action={updateMyDetails} className="card space-y-3">
+      <form action={updateMyDetailsThenGo} className="card space-y-3">
         <input type="hidden" name="groupId" value={id} />
         <input type="hidden" name="memberId" value={me.id} />
         <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />

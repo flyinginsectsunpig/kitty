@@ -72,7 +72,7 @@ test("Settle up and Add the first expense are links", () => {
 
 const exp = (id: string, on: string, over: Partial<ExpenseDto> = {}) =>
   ({ id, description: id, category: "food", currency: "ZAR", amountMinor: 32000, occurredOn: on, payers: [{ memberId: "sam" }], shares: [{ memberId: "me", amountMinor: 16000 }, { memberId: "sam", amountMinor: 16000 }], convertedAmountMinor: null, ...over }) as unknown as ExpenseDto;
-const scene = { data: {} as SceneData, point: () => {}, table: () => {}, look: () => {}, say: () => {} };
+const scene = { data: {} as SceneData, point: () => {}, table: () => {}, look: () => {}, say: () => {}, hold: () => {}, release: () => {} };
 const list = (items: ExpenseDto[], more: Partial<Parameters<typeof ExpenseList>[0]> = {}) =>
   renderToStaticMarkup(
     <SceneContext.Provider value={scene}><ExpenseList groupId="g1" meId="me" baseCurrency="ZAR" today="2026-12-15" names={names} items={items} nextCursor={null} tables={[]} recurring={[]} by={null} {...more} /></SceneContext.Provider>,

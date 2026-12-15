@@ -2,7 +2,8 @@ import { newExpenseForm } from "@kitty/core";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { ExpenseForm } from "@/components/ExpenseForm";
 import { loadGroup } from "@/lib/group-context";
-import { fetchRate, saveExpense } from "../../../actions";
+import { fetchRate } from "../../../actions";
+import { saveExpenseThenGo } from "../../../redirecting";
 
 export default async function NewExpensePage({
   params,
@@ -24,7 +25,7 @@ export default async function NewExpensePage({
         groupId={id}
         members={group.members.map((m) => ({ id: m.id, displayName: m.id === me.id ? "You" : m.displayName }))}
         idempotencyKey={crypto.randomUUID()}
-        action={saveExpense}
+        action={saveExpenseThenGo}
         submitLabel="Save expense"
         groupCurrency={group.baseCurrency}
         fetchRate={fetchRate}

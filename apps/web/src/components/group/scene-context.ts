@@ -13,6 +13,9 @@ export type Scene = {
   /** Whom the cat looks at. */
   look(memberId: string | null): void;
   say(message: string, tone?: "good" | "bad"): void;
+  /** While a save is on its way: the table keeps what it shows, so a new balance can't come before the cat has dealt it. Each hold needs its release. */
+  hold(): void;
+  release(): void;
 };
 
 export const SceneContext = createContext<Scene | null>(null);

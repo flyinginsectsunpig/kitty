@@ -1,4 +1,4 @@
-export type FrameMessage = { text: string; tone: "good" | "bad" };
+export type FrameMessage = { text: string; tone: "good" | "bad"; /** For a screen reader only, after the text. */ spoken?: string };
 
 /**
  * What just happened, or what went wrong and has no better place: at the top of the left half, or the top of a phone,
@@ -7,7 +7,7 @@ export type FrameMessage = { text: string; tone: "good" | "bad" };
  */
 export function Message({ message }: { message: FrameMessage | null }) {
   const words = (
-    <p className={`rounded-xl px-4 py-2.5 font-semibold shadow-[0_4px_16px_rgba(0,0,0,.16)] ${message?.tone === "bad" ? "bg-(--card) text-(--owes)" : "bg-(--text) text-(--bg)"}`}>{message?.text}</p>
+    <p className={`rounded-xl px-4 py-2.5 font-semibold shadow-[0_4px_16px_rgba(0,0,0,.16)] ${message?.tone === "bad" ? "bg-(--card) text-(--owes)" : "bg-(--text) text-(--bg)"}`}>{message?.text}{message?.spoken && <span className="sr-only"> {message.spoken}</span>}</p>
   );
   const place = "flex justify-center pr-[68px] pl-[84px] wide:pr-7 wide:pl-[116px]"; // beside "Kitty", and your account on a phone
   return (

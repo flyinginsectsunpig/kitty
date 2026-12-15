@@ -4,19 +4,22 @@ import { debtRows, groupColour, standing as standingOf, type Standing } from "@k
 import { formatMoney } from "@kitty/money";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Fragment, useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Halves } from "@/components/frame/Halves";
 import type { User } from "@/components/frame/AccountMenu";
 import type { FrameMessage } from "@/components/frame/Message";
 import { PlainEntry } from "@/components/PlainEntry";
 import { Figure, Line, Title } from "@/components/table/Middle";
 import type { SeatView } from "@/components/table/Seat";
+import { play } from "@/components/table/moments";
 import { Table, type TableHandle } from "@/components/table/Table";
 import { Face } from "@/components/ui/Face";
 import { Icon } from "@/components/ui/Icon";
+import { useReducedMotion } from "@/hooks/useReducedMotion";
 import { useWide } from "@/hooks/useWide";
+import { notes, steps } from "@/lib/moments";
 import { balanceTag, seating } from "@/lib/seating";
-import type { SceneData } from "@/lib/scene";
+import { sceneReducer, type SceneData } from "@/lib/scene";
 import { SceneContext, type Scene } from "./scene-context";
 import { Tabs } from "./Tabs";
 
@@ -46,10 +49,14 @@ export function AnswerMiddle({ groupId, standing }: { groupId: string; standing:
 }
 
 /** The group's pages in one frame: the table on the left, which stays while the tabs change, and the page on the right. */
-export function GroupScene({ data, user, children }: { data: SceneData; user: User | null; children: ReactNode }) {
+export function GroupScene({ data: latest, user, children }: { data: SceneData; user: User | null; children: ReactNode }) {
+  // What's shown can be older than what the server last said, while a save is on its way or the cat acts it out.
+  const [state, dispatch] = useReducer(sceneReducer, latest, (d) => ({ shown: d, latest: d, holds: 0, playing: null }));
+  const data = state.shown;
   const { group, meId, balances, hasExpenses } = data;
   const router = useRouter();
   const wide = useWide();
+  const still = useReducedMotion();
   const [room, setRoom] = useState(5);
   const [open, setOpen] = useState(false);
   const [pointing, setPointing] = useState<{ shares: Map<string, number>; currency: string } | null>(null);
@@ -59,20 +66,60 @@ export function GroupScene({ data, user, children }: { data: SceneData; user: Us
   const clearMessage = useRef<ReturnType<typeof setTimeout>>(undefined);
   const handle = useRef<TableHandle | null>(null);
 
+  const show = useCallback((text: string, tone: "good" | "bad" = "good", spoken?: string) => {
+    clearTimeout(clearMessage.current);
+    setMessage({ text, tone, spoken });
+    clearMessage.current = setTimeout(() => setMessage(null), MESSAGE_FOR_MS);
+  }, []);
+
   const scene = useMemo<Scene>(
     () => ({
       data,
       point: (shares, currency = group.baseCurrency) => setPointing(shares ? { shares: new Map(shares.map((s) => [s.memberId, s.minor])), currency } : null),
       table: setOver,
       look: setLookId,
-      say: (text, tone = "good") => {
-        clearTimeout(clearMessage.current);
-        setMessage({ text, tone });
-        clearMessage.current = setTimeout(() => setMessage(null), MESSAGE_FOR_MS);
-      },
+      say: (text, tone) => show(text, tone),
+      hold: () => dispatch({ type: "hold" }),
+      release: () => dispatch({ type: "release" }),
     }),
-    [data, group.baseCurrency],
+    [data, group.baseCurrency, show],
   );
+
+  useEffect(() => dispatch({ type: "data", data: latest }), [latest]);
+
+  // What a save left for this group: it plays, however it got here.
+  useEffect(() => {
+    const take = () => {
+      const note = notes.take(group.id);
+      if (note) dispatch({ type: "play", note });
+    };
+    take();
+    return notes.subscribe(take);
+  }, [group.id]);
+
+  // Acting a note out. It starts once the figures it ends on have arrived (or a moment has passed without them), says its message
+  // with the new balance, and however it ends, the latest figures show.
+  const now = useRef({ state, wide, show });
+  now.current = { state, wide, show };
+  useEffect(() => {
+    const note = state.playing;
+    if (!note) return;
+    const stop = new AbortController();
+    const before = now.current.state.shown;
+    void (async () => {
+      for (let waited = 0; waited < 600 && now.current.state.latest === before && !stop.signal.aborted; waited += 60) await new Promise((r) => setTimeout(r, 60));
+      if (stop.signal.aborted) return;
+      const after = now.current.state.latest;
+      const [was, is] = [before, after].map((d) => standingOf({ balances: d.balances, baseCurrency: d.group.baseCurrency, meId: d.meId, nameOf: (id) => d.group.members.find((m) => m.id === id)?.displayName ?? "Someone", hasExpenses: d.hasExpenses }));
+      now.current.show(note.message, "good", is!.spoken);
+      if (note.moment && now.current.wide && handle.current) await play(handle.current, steps(note.moment, was!.kind, is!.kind), note.moment, stop.signal, setLookId);
+    })()
+      .catch(() => undefined)
+      .finally(() => {
+        if (!stop.signal.aborted) dispatch({ type: "done" });
+      });
+    return () => stop.abort();
+  }, [state.playing]);
 
   const names = useMemo(() => new Map(group.members.map((m) => [m.id, m.displayName])), [group.members]);
   const nameOf = useCallback((id: string) => names.get(id) ?? "Someone", [names]);
@@ -101,7 +148,12 @@ export function GroupScene({ data, user, children }: { data: SceneData; user: Us
         ? { count: 0, label: "fewer" as const, onClick: () => setOpen(false) }
         : null;
 
-  const middle = over?.middle ?? <AnswerMiddle groupId={group.id} standing={standing} />;
+  // Before anything is dealt, the words fade out, so a slip never lies over a figure.
+  const dealing = Boolean(state.playing?.moment) && wide && !still;
+  const middle = (
+    <div className={`transition-opacity duration-200 ${dealing ? "opacity-0" : ""}`}>{over?.middle ?? <AnswerMiddle groupId={group.id} standing={standing} />}</div>
+  );
+  const popped = state.playing?.moment?.kind === "expense" && standing.kind === "nothing";
   const debts = debtRows({ balances, meId, nameOf, standing });
   const converted = balances.converted;
   const myConverted = converted?.members.find((m) => m.memberId === meId)?.netMinor ?? 0;
@@ -129,7 +181,7 @@ export function GroupScene({ data, user, children }: { data: SceneData; user: Us
           seats={seats}
           fold={fold}
           middle={middle}
-          cat={standing.kind === "nothing" ? "box" : standing.kind === "allSquare" ? "asleep" : "awake"}
+          cat={standing.kind === "nothing" && !popped ? "box" : standing.kind === "allSquare" ? "asleep" : "awake"}
           lookAt={lookId}
         />
         {converted && (

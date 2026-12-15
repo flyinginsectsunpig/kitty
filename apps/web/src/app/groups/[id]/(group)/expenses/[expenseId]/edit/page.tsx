@@ -3,7 +3,8 @@ import { ErrorBanner } from "@/components/ErrorBanner";
 import { ExpenseForm } from "@/components/ExpenseForm";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
-import { deleteExpense, fetchRate, saveExpense } from "../../../../actions";
+import { fetchRate } from "../../../../actions";
+import { deleteExpenseThenGo, saveExpenseThenGo } from "../../../../redirecting";
 
 export default async function EditExpensePage({
   params,
@@ -20,7 +21,7 @@ export default async function EditExpensePage({
   );
 
   const deleteForm = (
-    <form action={deleteExpense}>
+    <form action={deleteExpenseThenGo}>
       <input type="hidden" name="groupId" value={id} />
       <input type="hidden" name="expenseId" value={expense.id} />
       <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />
@@ -50,7 +51,7 @@ export default async function EditExpensePage({
         groupId={id}
         members={group.members.map((m) => ({ id: m.id, displayName: m.id === me.id ? "You" : m.displayName }))}
         idempotencyKey={crypto.randomUUID()}
-        action={saveExpense}
+        action={saveExpenseThenGo}
         submitLabel="Save changes"
         groupCurrency={group.baseCurrency}
         fetchRate={fetchRate}
