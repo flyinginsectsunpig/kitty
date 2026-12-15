@@ -4,7 +4,7 @@ import type { ExpenseDto, RecurringDto, ActiveTableDto } from "@kitty/api-client
 import { byDay, describeSchedule, expenseAmounts, ICONS, type IconName } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { moreExpenses } from "@/app/groups/[id]/actions";
 import { Icon } from "@/components/ui/Icon";
 import { useScene } from "./scene-context";
@@ -27,6 +27,8 @@ export function ExpenseList({ groupId, meId, baseCurrency, today, names, items, 
   const [shown, setShown] = useState({ items, nextCursor });
   const [loading, setLoading] = useState(false);
   const { point } = useScene();
+  // Going away, for any reason, takes the shares off the seats.
+  useEffect(() => () => point(null), [point]);
   const here = `/groups/${groupId}`;
   const suffix = (cursor: string) => `${by ? `by=${encodeURIComponent(by.id)}&` : ""}cursor=${encodeURIComponent(cursor)}`;
 

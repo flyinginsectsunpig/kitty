@@ -72,17 +72,23 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
     clearMessage.current = setTimeout(() => setMessage(null), MESSAGE_FOR_MS);
   }, []);
 
+  const baseCurrency = group.baseCurrency;
+  const point = useCallback<Scene["point"]>(
+    (shares, currency = baseCurrency) => setPointing(shares ? { shares: new Map(shares.map((s) => [s.memberId, s.minor])), currency } : null),
+    [baseCurrency],
+  );
+
   const scene = useMemo<Scene>(
     () => ({
       data,
-      point: (shares, currency = group.baseCurrency) => setPointing(shares ? { shares: new Map(shares.map((s) => [s.memberId, s.minor])), currency } : null),
+      point,
       table: setOver,
       look: setLookId,
       say: (text, tone) => show(text, tone),
       hold: () => dispatch({ type: "hold" }),
       release: () => dispatch({ type: "release" }),
     }),
-    [data, group.baseCurrency, show],
+    [data, point, show],
   );
 
   useEffect(() => dispatch({ type: "data", data: latest }), [latest]);
@@ -203,13 +209,13 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
       <Halves colour={groupColour(group).name} user={user} title={group.name} back="/groups" tabs={<Tabs groupId={group.id} />} message={message} left={left}>
         {!wide && (
           <div className="mb-4 space-y-4">
-            <section className="panel space-y-2">
+            <section className="panel p-0">
               {debts.length === 0 ? (
-                <p className="text-(--muted)">{standing.kind === "nothing" ? "Nothing to settle yet." : "Nobody owes anybody anything."}</p>
+                <p className="px-4 py-3 text-(--muted)">{standing.kind === "nothing" ? "Nothing to settle yet." : "Nobody owes anybody anything."}</p>
               ) : (
                 <ul className="divide-y divide-(--line)">
                   {debts.map((d) => (
-                    <li key={d.key} className="flex items-center gap-3 py-2">
+                    <li key={d.key} className="flex items-center gap-3 px-4 py-3">
                       <Face name={d.name} size={28} />
                       <span className="min-w-0 flex-1 truncate">{d.text}</span>
                       <span className="shrink-0 font-semibold tabular-nums">{d.amount}</span>
