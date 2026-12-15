@@ -215,7 +215,8 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
   return (
     <SceneContext.Provider value={scene}>
       <Halves colour={groupColour(group).name} user={user} title={group.name} back="/groups" tabs={<Tabs groupId={group.id} />} message={message} left={left}>
-        {!wide && (
+        {/* A form has the page to itself on a phone. */}
+        {!wide && !over && (
           <div className="mb-4 space-y-4">
             <section className="panel p-0">
               {debts.length === 0 ? (
