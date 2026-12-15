@@ -30,18 +30,3 @@ export async function updateMyDetailsThenGo(form: FormData) {
   const members = `/groups/${field(form, "groupId")}/members`;
   return to(members, await actions.updateMyDetails(form), `${members}?saved=1`);
 }
-
-export async function recordSettlementThenGo(form: FormData) {
-  const settle = `/groups/${field(form, "groupId")}/settle`;
-  return to(settle, await actions.recordSettlement(form), `${settle}?settled=1`);
-}
-
-export async function deleteSettlementThenGo(form: FormData) {
-  const settle = `/groups/${field(form, "groupId")}/settle`;
-  return to(settle, await actions.deleteSettlement(form), `${settle}?deleted=1`);
-}
-
-export async function remindMemberThenGo(form: FormData) {
-  const settle = `/groups/${field(form, "groupId")}/settle`;
-  return to(settle, await actions.remindMember(form), `${settle}?reminded=1`);
-}

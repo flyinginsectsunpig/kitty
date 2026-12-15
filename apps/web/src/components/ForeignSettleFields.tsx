@@ -43,11 +43,11 @@ export function ForeignSettleFields({ groupId, currency, groupCurrency, amountMi
     <div className="space-y-2 text-sm">
       <input type="hidden" name="fxRate" value={sent} />
       <label className="flex items-center gap-2">
-        <input type="checkbox" name="paidInGroupCurrency" className="size-4 accent-brand-600" checked={inGroupCurrency}
+        <input type="checkbox" name="paidInGroupCurrency" className="size-4 accent-[#ea580c]" checked={inGroupCurrency}
           onChange={(e) => setInGroupCurrency(e.target.checked)} />
         <span>Pay in {groupCurrency} instead</span>
       </label>
-      <p className="text-stone-600 dark:text-stone-400">
+      <p className="text-(--muted)">
         {ecb ? describeRate({ from: currency, to: groupCurrency, rate: ecb.rate, rateDate: ecb.rateDate, source: "ecb" })
           : quote === "failed" ? "Couldn't get today's ECB rate. Enter the rate you used."
           : "Getting today's rate…"}
@@ -59,8 +59,8 @@ export function ForeignSettleFields({ groupId, currency, groupCurrency, amountMi
       )}
       {showRateBox && (
         <div>
-          <label htmlFor={`rate-${currency}`} className="label">Rate (1 {currency} in {groupCurrency})</label>
-          <input id={`rate-${currency}`} inputMode="decimal" className="field" placeholder={ecb?.rate ?? "e.g. 19.5"}
+          <label htmlFor={`rate-${currency}`} className="mb-1 block text-sm font-semibold text-(--muted)">Rate (1 {currency} in {groupCurrency})</label>
+          <input id={`rate-${currency}`} inputMode="decimal" className="box" placeholder={ecb?.rate ?? "e.g. 19.5"}
             value={typed} onChange={(e) => setTyped(e.target.value)} />
         </div>
       )}

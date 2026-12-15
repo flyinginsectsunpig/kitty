@@ -62,6 +62,7 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
   const [pointing, setPointing] = useState<{ shares: Map<string, number>; currency: string } | null>(null);
   const [over, setOver] = useState<TableOver | null>(null);
   const [lookId, setLookId] = useState<string | null>(null);
+  const [coin, setCoin] = useState<string | null>(null);
   const [message, setMessage] = useState<FrameMessage | null>(null);
   const clearMessage = useRef<ReturnType<typeof setTimeout>>(undefined);
   const handle = useRef<TableHandle | null>(null);
@@ -105,8 +106,8 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
 
   // Acting a note out. It starts once the figures it ends on have arrived (or a moment has passed without them), says its message
   // with the new balance, and however it ends, the latest figures show.
-  const now = useRef({ state, wide, show });
-  now.current = { state, wide, show };
+  const now = useRef({ state, wide, show, still });
+  now.current = { state, wide, show, still };
   useEffect(() => {
     const note = state.playing;
     if (!note) return;
@@ -119,9 +120,15 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
       const [was, is] = [before, after].map((d) => standingOf({ balances: d.balances, baseCurrency: d.group.baseCurrency, meId: d.meId, nameOf: (id) => d.group.members.find((m) => m.id === id)?.displayName ?? "Someone", hasExpenses: d.hasExpenses }));
       now.current.show(note.message, "good", is!.spoken);
       if (note.moment && now.current.wide && handle.current) await play(handle.current, steps(note.moment, was!.kind, is!.kind), note.moment, stop.signal, setLookId);
+      // A phone has no table: a coin drops onto the answer in the colour band.
+      else if (note.moment?.kind === "expense" && !now.current.wide && !now.current.still) {
+        setCoin(formatMoney(note.moment.shares.reduce((sum, s) => sum + s.minor, 0), note.moment.currency));
+        await new Promise((r) => setTimeout(r, 1000));
+      }
     })()
       .catch(() => undefined)
       .finally(() => {
+        setCoin(null);
         if (!stop.signal.aborted) dispatch({ type: "done" });
       });
     return () => stop.abort();
@@ -177,7 +184,7 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
   const left = (
     <>
       <div className="wide:hidden">
-        <Phone standing={standing} groupId={group.id} />
+        <Phone standing={standing} groupId={group.id} coin={coin} />
       </div>
       <div className="hidden min-h-0 flex-1 flex-col gap-2 wide:flex">
         <Table
@@ -236,10 +243,15 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
 }
 
 /** The answer on the colour of a phone's top, in place of the table. */
-function Phone({ standing, groupId }: { standing: Standing; groupId: string }) {
+function Phone({ standing, groupId, coin }: { standing: Standing; groupId: string; coin: string | null }) {
   const { lines, title, under, kind } = standing;
   return (
-    <div className="mt-3 space-y-1">
+    <div className="relative mt-3 space-y-1">
+      {coin && (
+        <span aria-hidden="true" className="coin-drop absolute top-0 right-0 flex size-16 items-center justify-center rounded-full border-[5px] border-[#ea580c] bg-(--card) text-xs font-bold tabular-nums">
+          {coin}
+        </span>
+      )}
       {lines.map((l) => (
         <div key={`${l.label}${l.amount}`}>
           <p className="text-sm font-semibold text-(--muted)">{l.label}</p>

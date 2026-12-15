@@ -181,3 +181,47 @@
     outline-offset: 0;
   }
 }
+
+/* Recording a payment: the paw comes down over the card and leaves "Paid". With reduced motion "Paid" is simply there. */
+@keyframes paw-down {
+  0% { transform: translateY(-150px); opacity: 1; }
+  45% { transform: translateY(0); opacity: 1; }
+  70% { transform: translateY(0) scale(0.9); opacity: 1; }
+  100% { transform: translateY(0) scale(0.9); opacity: 0; }
+}
+
+@keyframes ink-in {
+  0%, 45% { opacity: 0; }
+  55%, 100% { opacity: 1; }
+}
+
+.paw-stamp {
+  position: absolute;
+  animation: paw-down 0.8s both;
+}
+
+.ink-stamp {
+  animation: ink-in 0.8s both;
+}
+
+/* After saving an expense on a phone, a coin drops onto the answer. */
+@keyframes coin-drop {
+  0% { transform: translateY(-48px) scale(1); opacity: 0; }
+  25% { opacity: 1; }
+  70% { transform: translateY(0) scale(1); opacity: 1; }
+  100% { transform: translateY(6px) scale(0.3); opacity: 0; }
+}
+
+.coin-drop {
+  animation: coin-drop 1s ease-in both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paw-stamp, .coin-drop {
+    display: none;
+  }
+
+  .ink-stamp {
+    animation: none;
+  }
+}
