@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, Pressable, Text, View } from "react-native";
 import Svg from "react-native-svg";
+import type { Amount, CoinTotals } from "@kitty/core";
 import { art } from "../mascot/art.generated";
 import { ArtPaths } from "../mascot/CatArt";
 import { font, makeStyles, space, useColors } from "../theme";
 import { CoinDisc } from "./CoinDisc";
 import { coinFaces, type Face } from "./faces";
 import type { PersonalTotals } from "../personal/totals";
-import type { Amount, CoinTotals } from "./totals";
 
 /**
  * The home coin: what I owe on one side, what I'm owed on the other, with the cat peeking over the top. Tapping it

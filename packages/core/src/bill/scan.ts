@@ -1,4 +1,4 @@
-import type { TableSession } from "@kitty/core";
+import type { TableSession } from "../table-state";
 import { formatMoney } from "@kitty/money";
 import { someoneTapped } from "./stage";
 

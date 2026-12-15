@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 import { Animated, type LayoutRectangle } from "react-native";
+import type { StandingKind } from "@kitty/core";
 import { artHeight, CatArt, drawnViewBox, type CatLayer } from "../mascot/CatArt";
 import { art } from "../mascot/art.generated";
-import type { StandingKind } from "./standing";
 
 export type CatKind = "tail" | "palm" | "box" | "asleep";
 

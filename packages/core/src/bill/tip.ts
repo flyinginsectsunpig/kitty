@@ -1,4 +1,4 @@
-import type { TableSession } from "@kitty/core";
+import type { TableSession } from "../table-state";
 
 export type TipChoice = { kind: "percent"; basisPoints: number } | { kind: "amount"; minor: number };
 type Charge = TableSession["charges"][number];

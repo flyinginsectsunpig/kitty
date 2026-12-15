@@ -1,27 +1,5 @@
 import type { LedgerClient } from "@kitty/api-client";
-import {
-  afterParse,
-  applyPick,
-  askMessages,
-  canSave,
-  countingBoth,
-  coverLines,
-  coverNote,
-  draftMoney,
-  draftShares,
-  draftToForm,
-  errorMessage,
-  routeFirst,
-  tickedOf,
-  toExpenseWriteDto,
-  toSettlementWriteDto,
-  toggleCover,
-  withCounterpart,
-  type DraftIssue,
-  type OpenItem,
-  type PlainDraft,
-  type Turn,
-} from "@kitty/core";
+import { afterParse, applyPick, askMessages, canSave, countingBoth, coverLines, coverNote, draftMoney, draftShares, draftToForm, errorMessage, routeFirst, tickedOf, toExpenseWriteDto, toSettlementWriteDto, toggleCover, withCounterpart, type DraftIssue, type OpenItem, type PlainDraft, type Turn, dayMonth } from "@kitty/core";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { Text, TextInput, View } from "react-native";
@@ -29,7 +7,6 @@ import { useAi } from "../ai";
 import { useAction } from "../hooks/useAction";
 import { noteSaved } from "../groups/justSaved";
 import { useLedger } from "../ledger";
-import { dayMonth } from "../lib/day-month";
 import { handOverDraft } from "../plain-entry/handOver";
 import { font, makeStyles, radius, space, useColors } from "../theme";
 import { Button } from "./Button";

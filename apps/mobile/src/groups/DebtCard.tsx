@@ -1,10 +1,10 @@
 import { Link } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import type { DebtRow, Standing } from "@kitty/core";
 import { Avatar } from "../components/Avatar";
 import { Button } from "../components/Button";
 import { font, makeStyles, space } from "../theme";
-import type { DebtRow, Standing } from "./standing";
 
 const SHOWN = 4;
 

@@ -2,13 +2,13 @@ import type { Schemas } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { useCallback, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
+import { dayMonth } from "@kitty/core";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Icon } from "../components/Icon";
 import { useGroup } from "../group/GroupContext";
 import { useAction } from "../hooks/useAction";
 import { useLedger } from "../ledger";
-import { dayMonth } from "../lib/day-month";
 import { font, makeStyles, space, useColors } from "../theme";
 import { ListCard, SectionTitle } from "./ListCard";
 

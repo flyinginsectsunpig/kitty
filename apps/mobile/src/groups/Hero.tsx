@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Animated, StyleSheet, Text, View, type LayoutChangeEvent } from "react-native";
+import type { Standing } from "@kitty/core";
 import { font, makeStyles, space } from "../theme";
 import type { BandColours } from "./colour";
 import { catFor, catMouth, catRoom, GroupCat } from "./GroupCat";
-import type { Standing } from "./standing";
 
 const BIG = 44;
 const SMALLEST = 24; // a long amount shrinks to this, and no further

@@ -1,4 +1,4 @@
-import { describeSchedule } from "@kitty/core";
+import { describeSchedule, byDay, debtRows, standing, localToday } from "@kitty/core";
 import { Link, useFocusEffect } from "expo-router";
 import { useCallback, useEffect } from "react";
 import { AccessibilityInfo, Text, View } from "react-native";
@@ -10,14 +10,12 @@ import { WaitingToSync } from "../../../../components/WaitingToSync";
 import { useGroup } from "../../../../group/GroupContext";
 import { BottomBar } from "../../../../groups/BottomBar";
 import { useBand } from "../../../../groups/colour";
-import { byDay } from "../../../../groups/days";
 import { DebtCard } from "../../../../groups/DebtCard";
 import { ExpenseRow } from "../../../../groups/ExpenseRow";
 import { GroupPage } from "../../../../groups/GroupPage";
 import { Hero } from "../../../../groups/Hero";
 import { LinkRow, ListCard, SectionTitle } from "../../../../groups/ListCard";
 import { RoundActions } from "../../../../groups/RoundActions";
-import { debtRows, standing } from "../../../../groups/standing";
 import { useTellKitty } from "../../../../groups/TellKitty";
 import { EXPENSE_PAGE, useExpensePages } from "../../../../groups/useExpensePages";
 import { useSavedMoment } from "../../../../groups/useSavedMoment";
@@ -26,7 +24,6 @@ import { usePullToRefresh } from "../../../../hooks/usePullToRefresh";
 import { useReduceMotion } from "../../../../hooks/useReduceMotion";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
-import { localToday } from "../../../../lib/day-month";
 import { useOffline } from "../../../../offline/OfflineProvider";
 import { font, makeStyles, space } from "../../../../theme";
 
@@ -35,7 +32,7 @@ export default function GroupOverview() {
   const ledger = useLedger();
   const { group, me, nameOf } = useGroup();
   const groupId = group.id;
-  const band = useBand(groupId);
+  const band = useBand(group);
   const { online, pendingFor, syncNow } = useOffline();
   const path = { params: { path: { groupId } } };
   const state = useCachedLoad(`group-home:${groupId}`, async () => {
@@ -114,7 +111,7 @@ export default function GroupOverview() {
     >
       {data && mine && <DebtCard standing={mine} rows={debtRows({ balances: data.balances, meId: me.id, nameOf, standing: mine })} groupId={groupId} online={online} />}
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
-      <WaitingToSync items={waiting} litId={moment.litId} />
+      <WaitingToSync items={waiting} group={group} litId={moment.litId} />
       <RoundActions groupId={groupId} online={online} />
       <LoadState state={{ ...state, data }}>
         {({ tables, recurring }) => (

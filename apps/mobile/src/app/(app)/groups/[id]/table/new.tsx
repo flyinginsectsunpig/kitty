@@ -1,8 +1,8 @@
 import { randomUUID } from "expo-crypto";
 import { useState } from "react";
+import { mealName } from "@kitty/core";
 import { HostTable } from "../../../../../components/table/HostTable";
 import { useGroup } from "../../../../../group/GroupContext";
-import { mealName } from "../../../../../table/name";
 import { draftBill } from "../../../../../table/useHostBill";
 
 /** An empty slip, ready for a photo. It stays on this address once the bill exists, so nothing in progress is lost. */

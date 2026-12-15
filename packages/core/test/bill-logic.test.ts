@@ -1,13 +1,41 @@
-import type { TableSession } from "@kitty/core";
-import { SLOW_SCAN_MS } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
-import { loadAnswered, saveAnswered } from "../src/table/keptScan";
-import { mealName } from "../src/table/name";
-import { scanNote, scanQuestion } from "../src/table/scan";
-import { hostStage } from "../src/table/stage";
-import { billTotal, tipBehind, tipMemory, tipMinor, tipOn, withTip } from "../src/table/tip";
-import { SAM } from "./support/group";
-import { bill, I2, S } from "./support/table";
+import { afterEach, describe, expect, test } from "vitest";
+import { mealName } from "../src/bill/name";
+import { scanNote, scanQuestion } from "../src/bill/scan";
+import { hostStage } from "../src/bill/stage";
+import { billTotal, tipBehind, tipMemory, tipMinor, tipOn, withTip } from "../src/bill/tip";
+import { SLOW_SCAN_MS } from "../src/receipt-upload";
+import type { TableSession } from "../src/table-state";
+
+// The same bill the app's tests use (apps/mobile/test/support/table.ts): Sam hosts, Zee is the viewer.
+const ME = "22222222-2222-4222-8222-222222222222";
+const SAM = "33333333-3333-4333-8333-333333333333";
+const S = "66666666-6666-4666-8666-666666666666";
+const I1 = "77777777-7777-4777-8777-777777777771";
+const I2 = "77777777-7777-4777-8777-777777777772";
+
+function bill(version: number, over: Partial<TableSession> = {}): TableSession {
+  return {
+    id: S,
+    title: "Friday dinner",
+    currency: "ZAR",
+    status: "open",
+    version,
+    payerMemberId: SAM,
+    payerDisplayName: "Sam",
+    expenseId: null,
+    viewer: { kind: "member", id: ME },
+    items: [
+      { id: I1, description: "Burger", quantity: 1, lineTotalMinor: 9000, claimants: [] },
+      { id: I2, description: "Chips", quantity: 2, lineTotalMinor: 6000, claimants: [] },
+    ],
+    charges: [],
+    guests: [],
+    preview: [],
+    scan: null,
+    ...over,
+  };
+}
 
 const still = { uploading: false, waitedMs: 0, codeShown: false };
 const zar = (minor: number) => formatMoney(minor, "ZAR");
@@ -172,11 +200,5 @@ describe("a second photo's question", () => {
     expect(scanQuestion(bill(1, { scan: scan({ status: "failed" }) }), null)).toBeNull();
     expect(scanQuestion(bill(1, { scan: scan({ status: "parsed" }) }), null)).toBeNull();
     expect(scanQuestion(bill(1), null)).toBeNull();
-  });
-
-  test("Keep mine is remembered per bill", async () => {
-    await saveAnswered(S, "scan-1");
-    expect(await loadAnswered(S)).toBe("scan-1");
-    expect(await loadAnswered(I2)).toBeNull();
   });
 });

@@ -74,7 +74,7 @@ export default function NewExpenseScreen() {
   );
 
   return (
-    <ExpenseForm groupId={group.id} title="Add an expense" onClose={close} members={formPeople(group, me.id)} initial={initial} submitLabel="Save expense"
+    <ExpenseForm group={group} title="Add an expense" onClose={close} members={formPeople(group, me.id)} initial={initial} submitLabel="Save expense"
       save={save} onSaved={() => router.dismissTo(`/groups/${group.id}`)} groupCurrency={group.baseCurrency} fetchRate={fetchRate}
       saveRecurring={saveRecurring} repeat={{ initial: "none", endsOn: "" }} />
   );

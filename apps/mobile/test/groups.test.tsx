@@ -1,8 +1,8 @@
 import { act, fireEvent, screen, testRouter, waitFor, within } from "expo-router/testing-library";
 import { StyleSheet, Text } from "react-native";
+import { groupColour } from "@kitty/core";
 import GroupsIndex from "../src/app/(app)/(tabs)/groups";
 import NewGroup from "../src/app/(app)/groups/new";
-import { groupColour } from "../src/groups/colour";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
@@ -43,7 +43,7 @@ test("a group's tile wears the group's colour", async () => {
   const { client } = fakeLedger({ "GET /groups": () => json(200, [{ id: "g1", name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [] }]) });
   await renderApp(routes, client, "/groups");
   const tile = await screen.findByTestId("group-tile", { includeHiddenElements: true });
-  expect(StyleSheet.flatten(tile.props.style).backgroundColor).toBe(groupColour("g1").light.band);
+  expect(StyleSheet.flatten(tile.props.style).backgroundColor).toBe(groupColour({ id: "g1" }).light.band);
 });
 
 test("empty list shows No groups yet", async () => {
@@ -88,7 +88,7 @@ test("a new group already wears its colour", async () => {
   await fireEvent.changeText(screen.getByLabelText("Name"), "Book club");
   await fireEvent.press(screen.getByText("Create group"));
   await waitFor(() => expect(calls).toHaveLength(1));
-  expect(backgroundColor).toBe(groupColour(calls[0]!.body.id).light.band);
+  expect(backgroundColor).toBe(groupColour({ id: calls[0]!.body.id }).light.band);
 });
 
 test("× leaves New group for the groups, even when a link opened it", async () => {

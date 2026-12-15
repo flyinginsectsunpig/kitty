@@ -1,8 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { formatMoney as fmt } from "@kitty/money";
+import type { CoinTotals } from "@kitty/core";
 import { owingFace } from "../src/home/faces";
 import { limitStep, stepped } from "../src/home/limitSteps";
-import type { CoinTotals } from "../src/home/totals";
 import { clearLimit, loadCountBills, loadLimit, saveCountBills, saveLimit } from "../src/home/limit";
 
 test("save then load returns the same limit", async () => {

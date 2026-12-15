@@ -2,9 +2,9 @@ import type { BillLineDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
+import { dayMonth } from "@kitty/core";
 import { Icon } from "../components/Icon";
 import { Card } from "../components/Screen";
-import { dayMonth } from "../lib/day-month";
 import { font, makeStyles, space, useColors } from "../theme";
 
 /**

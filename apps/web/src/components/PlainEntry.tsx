@@ -7,6 +7,7 @@ import {
   canSave,
   coverLines,
   coverNote,
+  dayMonth,
   draftMoney,
   draftShares,
   routeFirst,
@@ -29,7 +30,6 @@ import {
   savePayment,
   sendReminder,
 } from "@/app/plain-entry/actions";
-import { dayMonth } from "@/lib/day-month";
 import { ErrorBanner } from "./ErrorBanner";
 
 /** Errors after which a retry should replay the same request (same key): it may not have finished, or never arrived. */

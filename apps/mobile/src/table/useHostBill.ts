@@ -1,5 +1,5 @@
 import type { LedgerProblem } from "@kitty/api-client";
-import { errorMessage, SLOW_SCAN_MS, uploadReceipt, type TableSession } from "@kitty/core";
+import { errorMessage, SLOW_SCAN_MS, uploadReceipt, type TableSession, scanQuestion, someoneTapped, itemsTotal, tipBehind, tipMemory, tipMinor, tipOn, withTip, type TipChoice } from "@kitty/core";
 import { randomUUID } from "expo-crypto";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -9,9 +9,6 @@ import { useTableSession } from "../hooks/useTableSession";
 import { useLedger } from "../ledger";
 import { preparePhoto } from "../lib/photo";
 import { loadAnswered, saveAnswered } from "./keptScan";
-import { scanQuestion } from "./scan";
-import { someoneTapped } from "./stage";
-import { itemsTotal, tipBehind, tipMemory, tipMinor, tipOn, withTip, type TipChoice } from "./tip";
 import { useClaims } from "./useClaims";
 
 export const CAMERA_DENIED = "Allow camera access in Settings, or choose a photo instead.";

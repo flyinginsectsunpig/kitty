@@ -1,16 +1,14 @@
-import { activityLine, loadActivity, type ActivityIcon, type ActivityLine } from "@kitty/core";
+import { activityLine, loadActivity, type ActivityIcon, type ActivityLine, byDay, clockTime, localToday } from "@kitty/core";
 import { Text, View } from "react-native";
 import { Avatar } from "../../../../components/Avatar";
 import { Icon, type IconName } from "../../../../components/Icon";
 import { Card, LoadState } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
-import { byDay } from "../../../../groups/days";
 import { GroupPage } from "../../../../groups/GroupPage";
 import { ListCard } from "../../../../groups/ListCard";
 import { useLoad } from "../../../../hooks/useLoad";
 import { usePullToRefresh } from "../../../../hooks/usePullToRefresh";
 import { useLedger } from "../../../../ledger";
-import { clockTime, localToday } from "../../../../lib/day-month";
 import { font, makeStyles, space, useColors } from "../../../../theme";
 
 const ICONS: Record<ActivityIcon, IconName> = {

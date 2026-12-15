@@ -1,6 +1,6 @@
 import { formatMoney as fmt } from "@kitty/money";
+import type { CoinTotals } from "@kitty/core";
 import { coinFaces } from "../src/home/faces";
-import type { CoinTotals } from "../src/home/totals";
 
 const totals = (t: Partial<CoinTotals>): CoinTotals => ({ main: "ZAR", owe: 0, owed: 0, oweExtras: [], owedExtras: [], owedGroups: 0, groupCount: 2, ...t });
 const R1000 = { currency: "ZAR", minor: 100000 };
@@ -56,7 +56,7 @@ test("the owed side doesn't say across 0 groups", () => {
 });
 
 describe("with bills and pay", () => {
-  const { dayMonth } = require("../src/lib/day-month");
+  const { dayMonth } = require("@kitty/core");
   const P = (p: Partial<import("../src/personal/totals").PersonalTotals>) => ({ unpaid: 0, committed: 0, pay: null, periodEnd: "2026-12-24", otherCurrency: 0, ...p });
 
   test("You owe adds unpaid bills and says which part is which", () => {

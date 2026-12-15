@@ -1,11 +1,11 @@
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useRef } from "react";
 import { Alert, Text } from "react-native";
+import { localToday } from "@kitty/core";
 import { LoadState, Screen } from "../../../components/Screen";
 import { useAction } from "../../../hooks/useAction";
 import { useLedger } from "../../../ledger";
 import { useOffline } from "../../../offline/OfflineProvider";
-import { localToday } from "../../../lib/day-month";
 import { BillForm, type BillFields } from "../../../personal/BillForm";
 import { usePersonal } from "../../../personal/usePersonal";
 

@@ -1,6 +1,7 @@
 import { parseMoney } from "@kitty/money";
 import { useEffect, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { coinTotals, inBox } from "@kitty/core";
 import { AmountInput } from "../../components/AmountInput";
 import { BandPage } from "../../components/BandPage";
 import { Button } from "../../components/Button";
@@ -14,9 +15,7 @@ import { CoinDisc } from "../../home/CoinDisc";
 import { owingFace } from "../../home/faces";
 import { useOwingLimit } from "../../home/limit";
 import { stepped } from "../../home/limitSteps";
-import { coinTotals } from "../../home/totals";
 import { useGoBack } from "../../hooks/useGoBack";
-import { inBox } from "../../lib/amount";
 import { personalTotals } from "../../personal/totals";
 import { usePersonal } from "../../personal/usePersonal";
 import { font, makeStyles, space, useColors } from "../../theme";

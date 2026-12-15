@@ -1,4 +1,5 @@
-import { friendlyDay } from "../src/lib/day-month";
+import { expect, test } from "vitest";
+import { friendlyDay } from "../src/dates";
 
 const today = "2026-11-30";
 

@@ -35,7 +35,7 @@ export default function EditExpenseScreen() {
 function Plain({ children }: { children: ReactNode }) {
   const { group } = useGroup();
   return (
-    <FormPage groupId={group.id} title={TITLE} onClose={useCloseForm()}>
+    <FormPage group={group} title={TITLE} onClose={useCloseForm()}>
       {children}
     </FormPage>
   );
@@ -105,7 +105,7 @@ function Editor({ expense }: { expense: ExpenseDto }) {
 
   return (
     <ExpenseForm
-      groupId={group.id}
+      group={group}
       title={TITLE}
       onClose={close}
       members={formPeople(group, me.id)}

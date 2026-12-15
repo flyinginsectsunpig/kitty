@@ -1,5 +1,6 @@
-import { scanStatusMessage, SLOW_SCAN_MS, type TableSession } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
+import { scanStatusMessage, SLOW_SCAN_MS } from "../receipt-upload";
+import type { TableSession } from "../table-state";
 import { billTotal, tipBehind } from "./tip";
 
 export type Stage = {

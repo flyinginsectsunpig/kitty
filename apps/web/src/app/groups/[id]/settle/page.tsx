@@ -1,4 +1,4 @@
-import type { OpenItem } from "@kitty/core";
+import { dayMonth, type OpenItem } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { ConfirmButton } from "@/components/ConfirmButton";
 import { CopyButton } from "@/components/CopyButton";
@@ -6,7 +6,6 @@ import { CoversPicker } from "@/components/CoversPicker";
 import { ForeignSettleFields } from "@/components/ForeignSettleFields";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { GroupNav } from "@/components/GroupNav";
-import { dayMonth } from "@/lib/day-month";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
 import { deleteSettlement, fetchRate, recordSettlement, remindMember } from "../actions";

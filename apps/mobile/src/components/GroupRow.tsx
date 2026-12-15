@@ -9,7 +9,7 @@ import { Card } from "./Screen";
 /** One group in a list (the Groups tab, Home's top groups): its name, size and my balance, opening the group. */
 export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
   const styles = useStyles();
-  const band = useBand(g.id);
+  const band = useBand(g);
   const people = `${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`;
   const balances =
     g.myNet.length === 0

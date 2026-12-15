@@ -1,4 +1,4 @@
-import type { TableSession } from "@kitty/core";
+import { hostStage, scanNote, type TableSession, tipBehind } from "@kitty/core";
 import { useNavigation, useRouter } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Alert, Text, View } from "react-native";
@@ -6,9 +6,6 @@ import { useGroup } from "../../group/GroupContext";
 import { useBand } from "../../groups/colour";
 import { useGoBack } from "../../hooks/useGoBack";
 import { useOffline } from "../../offline/OfflineProvider";
-import { scanNote } from "../../table/scan";
-import { hostStage } from "../../table/stage";
-import { tipBehind } from "../../table/tip";
 import { useHostBill, type HostBill } from "../../table/useHostBill";
 import { font, makeStyles, space, useColors } from "../../theme";
 import { BandPage } from "../BandPage";
@@ -33,7 +30,7 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
   const styles = useStyles();
   const c = useColors();
   const router = useRouter();
-  const { me } = useGroup();
+  const { me, group } = useGroup();
   const { online } = useOffline();
   const bill = useHostBill(initial, groupId);
   const { session } = bill;
@@ -85,7 +82,7 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
       { text: "Cancel the bill", style: "destructive", onPress: () => void bill.cancel().then((done) => done && toGroup()) },
     ]);
 
-  const band = useBand(groupId).band;
+  const band = useBand(group).band;
   const onBack = useGoBack(`/groups/${groupId}`);
   const top = { band, onBack, title: <BillName bill={bill} />, right: <Payer bill={bill} onPress={() => setPanel("options")} /> };
   if (session.status === "confirmed")

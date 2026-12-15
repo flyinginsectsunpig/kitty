@@ -1,5 +1,6 @@
 import type { BalancesDto } from "@kitty/api-client";
-import { debtRows, standing } from "../src/groups/standing";
+import { expect, test } from "vitest";
+import { debtRows, standing } from "../src/group/standing";
 
 const names: Record<string, string> = { me: "Zee", sipho: "Sipho", sam: "Sam", lerato: "Lerato" };
 const nameOf = (id: string) => names[id]!;

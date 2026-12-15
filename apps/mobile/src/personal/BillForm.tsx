@@ -1,12 +1,12 @@
 import { parseMoney } from "@kitty/money";
 import { useState } from "react";
 import { Switch, Text, View } from "react-native";
+import { inBox } from "@kitty/core";
 import { Button } from "../components/Button";
 import { Chips } from "../components/Chips";
 import { DateField } from "../components/DateField";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { TextField } from "../components/TextField";
-import { inBox } from "../lib/amount";
 import { font, makeStyles, space } from "../theme";
 
 /** What a bill form produces: everything the ledger needs except the id, currency and today. */

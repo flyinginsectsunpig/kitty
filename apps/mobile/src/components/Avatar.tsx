@@ -1,5 +1,5 @@
 import { Text, useColorScheme, View } from "react-native";
-import { hashOf } from "../lib/hash";
+import { hashOf } from "@kitty/core";
 import { makeStyles, useColors } from "../theme";
 
 // Warm tints that sit with the orange brand; a name always gets the same one. Dark mode: the letter keeps its colour

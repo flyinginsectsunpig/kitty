@@ -1,4 +1,4 @@
-import { friendlyDay } from "../lib/day-month";
+import { friendlyDay } from "../dates";
 
 export type Day<T> = { day: string; title: string; items: T[] };
 

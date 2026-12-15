@@ -1,8 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
+import type { Amount } from "@kitty/core";
 import { useOffline } from "../offline/OfflineProvider";
-import type { Amount } from "./totals";
 
 /**
  * "I don't want to owe more than R1,000": a personal setting kept on this phone, per signed-in user, so another account

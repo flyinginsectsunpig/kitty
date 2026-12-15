@@ -31,10 +31,10 @@ export default function NewGroupScreen() {
     <>
       <Stack.Screen options={{ headerShown: false }} />
       <FormPage
-        groupId={id}
+        group={{ id }}
         title="New group"
         onClose={() => (router.canGoBack() ? router.back() : router.replace("/groups"))}
-        big={<BigInput groupId={id} label="Name" value={name} onChangeText={setName} maxLength={60} placeholder="Name" autoFocus />}
+        big={<BigInput group={{ id }} label="Name" value={name} onChangeText={setName} maxLength={60} placeholder="Name" autoFocus />}
         footer={
           <>
             <ErrorBanner message={create.error} />

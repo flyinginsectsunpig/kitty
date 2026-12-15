@@ -1,12 +1,12 @@
 import { render, screen } from "@testing-library/react-native";
 import { StyleSheet } from "react-native";
+import type { Standing } from "@kitty/core";
 import { Avatar } from "../src/components/Avatar";
 import { Button } from "../src/components/Button";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
 import { DebtCard } from "../src/groups/DebtCard";
-import type { Standing } from "../src/groups/standing";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes } from "./support/group";
 import { renderApp } from "./support/render-app";

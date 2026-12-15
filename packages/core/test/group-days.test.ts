@@ -1,4 +1,5 @@
-import { byDay } from "../src/groups/days";
+import { expect, test } from "vitest";
+import { byDay } from "../src/group/days";
 
 const e = (id: string, day: string) => ({ id, day });
 const group = (items: { id: string; day: string }[]) => byDay(items, (i) => i.day, "2026-12-12").map((d) => [d.title, d.items.map((i) => i.id)]);

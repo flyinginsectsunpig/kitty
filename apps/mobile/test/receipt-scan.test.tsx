@@ -1,7 +1,6 @@
-import type { TableSession } from "@kitty/core";
+import { type TableSession, tipMemory } from "@kitty/core";
 import { act, screen, waitFor } from "expo-router/testing-library";
 import * as ImagePicker from "expo-image-picker";
-import { tipMemory } from "../src/table/tip";
 import { connections } from "./support/fake-signalr";
 import { ME, SAM } from "./support/group";
 import { isOff, openSlip, press, type } from "./support/host";

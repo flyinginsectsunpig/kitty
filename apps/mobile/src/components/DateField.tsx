@@ -1,6 +1,6 @@
 import { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
 import { Pressable, Text, View } from "react-native";
-import { dayMonth, friendlyDay, localToday } from "../lib/day-month";
+import { dayMonth, friendlyDay, localToday } from "@kitty/core";
 import { font, makeStyles, radius, space, useColors } from "../theme";
 import { Icon } from "./Icon";
 

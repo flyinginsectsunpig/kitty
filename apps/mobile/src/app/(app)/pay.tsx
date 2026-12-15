@@ -1,6 +1,7 @@
 import { parseMoney } from "@kitty/money";
 import { useCallback, useEffect, useState } from "react";
 import { Pressable, Text, View } from "react-native";
+import { inBox } from "@kitty/core";
 import { AmountInput } from "../../components/AmountInput";
 import { BandPage } from "../../components/BandPage";
 import { Button } from "../../components/Button";
@@ -11,7 +12,6 @@ import { useSky } from "../../groups/colour";
 import { useAction } from "../../hooks/useAction";
 import { useGoBack } from "../../hooks/useGoBack";
 import { useLedger } from "../../ledger";
-import { inBox } from "../../lib/amount";
 import { useOffline } from "../../offline/OfflineProvider";
 import { paydayLine } from "../../personal/payday";
 import { usePersonal } from "../../personal/usePersonal";

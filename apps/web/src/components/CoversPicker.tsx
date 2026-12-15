@@ -1,8 +1,7 @@
 "use client";
 
-import { allocateCovers, coverLines, coverNote, draftMoney, type OpenItem } from "@kitty/core";
+import { allocateCovers, coverLines, coverNote, dayMonth, draftMoney, type OpenItem } from "@kitty/core";
 import { useState } from "react";
-import { dayMonth } from "@/lib/day-month";
 
 /**
  * Settle up's "What it covers": the open items from the payer to the receiver, none ticked. The ticked items are sent

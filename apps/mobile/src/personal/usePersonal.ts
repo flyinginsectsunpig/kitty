@@ -1,7 +1,6 @@
-import { coinTotals } from "../home/totals";
+import { coinTotals, localToday } from "@kitty/core";
 import { useCachedLoad } from "../hooks/useCachedLoad";
 import { useLedger } from "../ledger";
-import { localToday } from "../lib/day-month";
 
 /**
  * The Personal tab's data: this period's bills and pay (kept for offline like the groups list), plus the main

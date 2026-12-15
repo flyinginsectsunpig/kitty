@@ -1,5 +1,6 @@
 import type { BalancesDto } from "@kitty/api-client";
-import { sortedTransfers, transferKey, type Transfer } from "../src/groups/transfers";
+import { expect, test } from "vitest";
+import { sortedTransfers, transferKey, type Transfer } from "../src/group/transfers";
 
 const t = (fromMemberId: string, toMemberId: string, amountMinor: number) => ({ fromMemberId, toMemberId, amountMinor });
 const balances = {

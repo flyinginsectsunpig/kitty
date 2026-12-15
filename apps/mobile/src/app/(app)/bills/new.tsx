@@ -1,4 +1,5 @@
 import { randomUUID } from "expo-crypto";
+import { localToday } from "@kitty/core";
 import type { LedgerResult } from "../../../hooks/useAction";
 import { Stack, useRouter } from "expo-router";
 import { useCallback, useRef } from "react";
@@ -6,7 +7,6 @@ import { Screen } from "../../../components/Screen";
 import { useAction } from "../../../hooks/useAction";
 import { useLedger } from "../../../ledger";
 import { useOffline } from "../../../offline/OfflineProvider";
-import { localToday } from "../../../lib/day-month";
 import { BillForm, type BillFields } from "../../../personal/BillForm";
 import { usePersonal } from "../../../personal/usePersonal";
 

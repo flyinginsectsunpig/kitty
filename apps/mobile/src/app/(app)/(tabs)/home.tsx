@@ -1,6 +1,7 @@
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { coinTotals, localToday } from "@kitty/core";
 import { OfflineNote } from "../../../components/OfflineNote";
 import { LoadState, Screen } from "../../../components/Screen";
 import { WaitingToSync } from "../../../components/WaitingToSync";
@@ -9,14 +10,12 @@ import { coinFaces } from "../../../home/faces";
 import { greeting } from "../../../home/greeting";
 import { TellKitty, TopGroups, Welcome } from "../../../home/HomeParts";
 import { useOwingLimit } from "../../../home/limit";
-import { coinTotals } from "../../../home/totals";
 import { useCachedLoad } from "../../../hooks/useCachedLoad";
 import { useLoad } from "../../../hooks/useLoad";
 import { usePullToRefresh } from "../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { useOffline } from "../../../offline/OfflineProvider";
-import { localToday } from "../../../lib/day-month";
 import { personalTotals } from "../../../personal/totals";
 import { font, makeStyles, space } from "../../../theme";
 

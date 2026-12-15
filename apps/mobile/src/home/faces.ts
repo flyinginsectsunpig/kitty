@@ -1,7 +1,6 @@
 import { formatMoney } from "@kitty/money";
-import { dayMonth } from "../lib/day-month";
+import { dayMonth, type Amount, type CoinTotals } from "@kitty/core";
 import type { PersonalTotals } from "../personal/totals";
-import type { Amount, CoinTotals } from "./totals";
 
 /** One side of the home coin: the words and the ring round its edge. */
 export type Face = {

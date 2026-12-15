@@ -1,11 +1,11 @@
 import { act, fireEvent, screen, within } from "expo-router/testing-library";
 import { router } from "expo-router";
 import { Alert, ScrollView, StyleSheet, Text } from "react-native";
+import { groupColour } from "@kitty/core";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import EditExpense from "../src/app/(app)/groups/[id]/expenses/[expenseId]";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
 import { sizeToFit } from "../src/components/FormPage";
-import { groupColour } from "../src/groups/colour";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { G, groupRoutes, ME, SAM } from "./support/group";
 import { fakeKeyboard } from "./support/keyboard";
@@ -375,7 +375,7 @@ test("the × closes the form without saving", async () => {
 test("the top wears the group's colour", async () => {
   const { client } = fakeLedger(groupRoutes());
   await renderApp(routes, client, `/groups/${G}/expenses/new`);
-  expect(await screen.findByTestId("form-band")).toHaveStyle({ backgroundColor: groupColour(G).light.band });
+  expect(await screen.findByTestId("form-band")).toHaveStyle({ backgroundColor: groupColour({ id: G }).light.band });
 });
 
 test("on a new expense, Save stays on screen below the scrolling form", async () => {

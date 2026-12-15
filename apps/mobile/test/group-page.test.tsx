@@ -2,10 +2,10 @@ import type { MemberDto } from "@kitty/api-client";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { StyleSheet, Text } from "react-native";
+import { groupColour } from "@kitty/core";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import Members from "../src/app/(app)/groups/[id]/members";
-import { groupColour } from "../src/groups/colour";
 import { groupScreenOptions } from "../src/groups/screenOptions";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { G, group, groupRoutes } from "./support/group";
@@ -38,7 +38,7 @@ const people = (n: number): MemberDto[] =>
 test("the top shows the group's name on its colour", async () => {
   await open("/members");
   expect(await screen.findByRole("header", { name: "Flat 4B" })).toBeTruthy();
-  expect(StyleSheet.flatten(screen.getByTestId("group-band").props.style).backgroundColor).toBe(groupColour(G).light.band);
+  expect(StyleSheet.flatten(screen.getByTestId("group-band").props.style).backgroundColor).toBe(groupColour({ id: G }).light.band);
 });
 
 test("the four tabs draw their own top and don't slide; the other screens keep the plain header", () => {

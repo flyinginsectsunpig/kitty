@@ -2,13 +2,13 @@ import { parseMoney } from "@kitty/money";
 import { Stack, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useState } from "react";
 import { Text } from "react-native";
+import { inBox } from "@kitty/core";
 import { Button } from "../../../components/Button";
 import { ErrorBanner } from "../../../components/ErrorBanner";
 import { Screen } from "../../../components/Screen";
 import { TextField } from "../../../components/TextField";
 import { useAction } from "../../../hooks/useAction";
 import { useLedger } from "../../../ledger";
-import { inBox } from "../../../lib/amount";
 import { useOffline } from "../../../offline/OfflineProvider";
 import { font, makeStyles } from "../../../theme";
 

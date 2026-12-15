@@ -21,12 +21,12 @@ type Phase = "open" | "locked" | "settled" | "cancelled" | "closed";
 export function ClaimTable({ initial, groupId }: { initial: TableSession; groupId: string }) {
   const styles = useStyles();
   const router = useRouter();
-  const { me } = useGroup();
+  const { me, group } = useGroup();
   const live = useTableSession(initial, groupId);
   const { closed } = live;
   const [error, setError] = useState<string | null>(null);
   const { session, claim } = useClaims({ groupId, session: live.session, myName: me.displayName, apply: live.apply, refresh: live.refresh, onError: setError });
-  const band = useBand(groupId).band;
+  const band = useBand(group).band;
   const onBack = useGoBack(`/groups/${groupId}`);
 
   const meId = session.viewer.id;

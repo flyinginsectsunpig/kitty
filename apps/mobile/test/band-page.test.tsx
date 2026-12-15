@@ -2,11 +2,11 @@ import { router, type Href } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import { StyleSheet, Text } from "react-native";
+import { inBox } from "@kitty/core";
 import { BandPage } from "../src/components/BandPage";
 import { RoundButton } from "../src/components/RoundButton";
 import { Sheet } from "../src/components/Sheet";
 import { useGoBack } from "../src/hooks/useGoBack";
-import { inBox } from "../src/lib/amount";
 import { fakeKeyboard } from "./support/keyboard";
 
 const show = (node: ReactNode) => renderRouter({ index: () => <>{node}</> }, { initialUrl: "/" });

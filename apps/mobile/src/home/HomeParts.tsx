@@ -1,13 +1,13 @@
 import type { GroupSummaryDto } from "@kitty/api-client";
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
+import { coinTotals } from "@kitty/core";
 import { Button } from "../components/Button";
 import { GroupRow } from "../components/GroupRow";
 import { PlainEntry } from "../components/PlainEntry";
 import { font, makeStyles, space } from "../theme";
 import { Coin } from "./Coin";
 import type { PersonalTotals } from "../personal/totals";
-import { coinTotals } from "./totals";
 
 /** The AI box, introduced: without a title and an example, a new user sees an unexplained text field. */
 export function TellKitty({ offline, onChanged }: { offline: boolean; onChanged: () => void }) {

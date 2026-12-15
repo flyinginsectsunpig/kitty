@@ -1,5 +1,6 @@
 import type { GroupSummaryDto } from "@kitty/api-client";
-import { coinTotals } from "../src/home/totals";
+import { expect, test } from "vitest";
+import { coinTotals } from "../src/group/totals";
 
 let n = 0;
 /** A group summary in `base`, with my net in each [currency, netMinor] given. */

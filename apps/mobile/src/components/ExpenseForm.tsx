@@ -69,8 +69,8 @@ const withCommas = (form: ExpenseFormState): ExpenseFormState => ({
  * bottom. The same id and Idempotency-Key are kept until the save succeeds, so a retry after a dropped connection can't
  * create a second expense.
  */
-export function ExpenseForm({ groupId, title, onClose, note, after, members, initial, submitLabel, save, saveRecurring, onSaved, groupCurrency, fetchRate, saved, repeat: repeatOptions }: {
-  groupId: string;
+export function ExpenseForm({ group, title, onClose, note, after, members, initial, submitLabel, save, saveRecurring, onSaved, groupCurrency, fetchRate, saved, repeat: repeatOptions }: {
+  group: { id: string; colour?: string | null };
   title: string;
   onClose: () => void;
   /** Said under the amount. */
@@ -92,7 +92,7 @@ export function ExpenseForm({ groupId, title, onClose, note, after, members, ini
 }) {
   const styles = useStyles();
   const c = useColors();
-  const band = useBand(groupId);
+  const band = useBand(group);
   const [state, setState] = useState<ExpenseFormState>(() => withCommas(initial));
   const [startEmpty] = useState(initial.amount === "");
   const [repeat, setRepeat] = useState<Repeat>(repeatOptions?.initial ?? "none");
@@ -163,7 +163,7 @@ export function ExpenseForm({ groupId, title, onClose, note, after, members, ini
   const money = (
     <>
       <View style={styles.amount}>
-        <BigInput groupId={groupId} label="Amount" prefix={symbolOf(state.currency)} beside={PILL + space.md} value={state.amount} onChangeText={(v) => set("amount", v)}
+        <BigInput group={group} label="Amount" prefix={symbolOf(state.currency)} beside={PILL + space.md} value={state.amount} onChangeText={(v) => set("amount", v)}
           keyboardType="decimal-pad" placeholder={exponent(state.currency) === 0 ? "0" : "0,00"} autoFocus={startEmpty} />
         <Pressable
           accessibilityRole="button"
@@ -336,7 +336,7 @@ export function ExpenseForm({ groupId, title, onClose, note, after, members, ini
 
   return (
     <FormPage
-      groupId={groupId}
+      group={group}
       title={title}
       onClose={onClose}
       big={money}
