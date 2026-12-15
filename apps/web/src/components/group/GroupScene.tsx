@@ -20,7 +20,7 @@ import { useWide } from "@/hooks/useWide";
 import { notes, steps } from "@/lib/moments";
 import { balanceTag, seating } from "@/lib/seating";
 import { sceneReducer, type SceneData } from "@/lib/scene";
-import { SceneContext, type Scene } from "./scene-context";
+import { SceneContext, type Scene, type TableOver } from "./scene-context";
 import { Tabs } from "./Tabs";
 
 const MESSAGE_FOR_MS = 6000;
@@ -60,7 +60,7 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
   const [room, setRoom] = useState(5);
   const [open, setOpen] = useState(false);
   const [pointing, setPointing] = useState<{ shares: Map<string, number>; currency: string } | null>(null);
-  const [over, setOver] = useState<{ middle: ReactNode; all: boolean } | null>(null);
+  const [over, setOver] = useState<TableOver | null>(null);
   const [lookId, setLookId] = useState<string | null>(null);
   const [message, setMessage] = useState<FrameMessage | null>(null);
   const clearMessage = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -142,7 +142,8 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
     return {
       id,
       name: nameOf(id),
-      off: pointing ? share === undefined : undefined,
+      off: over?.toggle ? !over.included?.includes(id) : pointing ? share === undefined : undefined,
+      onClick: over?.toggle ? () => over.toggle!(id) : undefined,
       tag: pointing ? (share === undefined ? undefined : { text: formatMoney(share, pointing.currency), tone: "plain" as const }) : balanceTag({ balances, memberId: id, meId, baseCurrency: group.baseCurrency }),
     };
   });

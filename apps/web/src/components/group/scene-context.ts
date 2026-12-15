@@ -3,13 +3,15 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { SceneData } from "@/lib/scene";
 
+export type TableOver = { middle: ReactNode; all: boolean; included?: string[]; toggle?: (memberId: string) => void };
+
 export type Scene = {
   /** What's shown now. */
   data: SceneData;
   /** Pointing at an expense: each person's share on their seat. Null stops. */
   point(shares: { memberId: string; minor: number }[] | null, currency?: string): void;
   /** A form takes the middle of the table over; `all` seats everyone. Null gives it back. */
-  table(over: { middle: ReactNode; all: boolean } | null): void;
+  table(over: TableOver | null): void;
   /** Whom the cat looks at. */
   look(memberId: string | null): void;
   say(message: string, tone?: "good" | "bad"): void;
