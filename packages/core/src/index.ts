@@ -17,6 +17,8 @@ export * from "./plain-entry";
 export * from "./ask";
 export * from "./amount";
 export * from "./dates";
+export * from "./face";
+export * from "./icons";
 export * from "./group/colour";
 export * from "./group/days";
 export * from "./group/hash";
