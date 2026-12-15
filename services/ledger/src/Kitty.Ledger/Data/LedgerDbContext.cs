@@ -48,6 +48,7 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
         {
             e.Property(g => g.Name).HasMaxLength(60);
             e.Property(g => g.BaseCurrency).HasMaxLength(3).IsFixedLength();
+            e.Property(g => g.Colour).HasMaxLength(10);
             e.HasMany(g => g.Members).WithOne().HasForeignKey(m => m.GroupId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<User>().WithMany().HasForeignKey(g => g.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
         });

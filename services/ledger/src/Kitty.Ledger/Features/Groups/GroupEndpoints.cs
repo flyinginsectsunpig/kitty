@@ -34,11 +34,12 @@ public static class GroupEndpoints
         if (name.Length is < 1 or > 60) return ApiError.Validation("name must be 1–60 characters.");
         if (!Currencies.IsSupported(body.BaseCurrency ?? ""))
             return ApiError.BadRequest(ErrorCodes.CurrencyUnsupported, $"'{body.BaseCurrency}' is not a supported currency.");
+        if (body.Colour is not null && !GroupColours.All.Contains(body.Colour)) return ColourRefused();
         if (await db.Groups.AnyAsync(g => g.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
 
         var user = await currentUser.GetAsync(ct);
         var now = clock.GetUtcNow();
-        var group = new Group { Id = body.Id, Name = name, BaseCurrency = body.BaseCurrency!, CreatedByUserId = user.Id, CreatedAt = now };
+        var group = new Group { Id = body.Id, Name = name, BaseCurrency = body.BaseCurrency!, Colour = body.Colour, CreatedByUserId = user.Id, CreatedAt = now };
         var member = new Member
         {
             Id = Guid.NewGuid(), GroupId = group.Id, UserId = user.Id, JoinedAt = now,
@@ -59,7 +60,7 @@ public static class GroupEndpoints
         var groups = await db.Groups
             .Where(g => g.Members.Any(m => m.UserId == user.Id))
             .OrderBy(g => g.Name)
-            .Select(g => new { g.Id, g.Name, g.BaseCurrency, g.CreatedAt, MemberCount = g.Members.Count })
+            .Select(g => new { g.Id, g.Name, g.BaseCurrency, g.Colour, g.CreatedAt, MemberCount = g.Members.Count })
             .ToListAsync(ct);
 
         var myMembers = await db.Members.Where(m => m.UserId == user.Id).ToDictionaryAsync(m => m.GroupId, m => m.Id, ct);
@@ -71,7 +72,7 @@ public static class GroupEndpoints
                 .Select(kv => new NetDto(kv.Key, kv.Value.GetValueOrDefault(myMembers[g.Id])))
                 .Where(n => n.NetMinor != 0)
                 .ToList();
-            summaries.Add(new GroupSummaryDto(g.Id, g.Name, g.BaseCurrency.Trim(), g.MemberCount, myNet, g.CreatedAt));
+            summaries.Add(new GroupSummaryDto(g.Id, g.Name, g.BaseCurrency.Trim(), g.MemberCount, myNet, g.CreatedAt, g.Colour));
         }
         return Results.Ok(summaries);
     }
@@ -85,15 +86,28 @@ public static class GroupEndpoints
     private static async Task<IResult> UpdateAsync(Guid groupId, UpdateGroupDto body, HttpContext http, LedgerDbContext db,
         AuditWriter audit, CancellationToken ct)
     {
-        var name = body.Name?.Trim() ?? "";
-        if (name.Length is < 1 or > 60) return ApiError.Validation("name must be 1–60 characters.");
+        if (body.Name is null && body.Colour is null) return ApiError.Validation("Send a name, a colour, or both.");
+        var name = body.Name?.Trim();
+        if (name is not null && name.Length is < 1 or > 60) return ApiError.Validation("name must be 1–60 characters.");
+        if (body.Colour is not null && !GroupColours.All.Contains(body.Colour)) return ColourRefused();
 
         var caller = GroupMemberFilter.CallerMember(http);
         var group = await db.Groups.Include(g => g.Members).SingleAsync(g => g.Id == groupId, ct);
-        var before = new { group.Name };
-        group.Name = name;
-        audit.Record(caller.User.Id, group.Id, EntityType, group.Id, AuditActions.Updated, before, new { group.Name });
-        await db.SaveChangesAsync(ct);
+        var nameChanged = name is not null && name != group.Name;
+        var colourChanged = body.Colour is not null && body.Colour != group.Colour;
+        // Same values as before: nothing to save, nothing to tell Activity.
+        if (nameChanged || colourChanged)
+        {
+            // Only what was sent and changed goes in the snapshots, so Activity can say just that.
+            var before = new Dictionary<string, string?>();
+            var after = new Dictionary<string, string?>();
+            if (nameChanged) { before["name"] = group.Name; after["name"] = name; group.Name = name!; }
+            if (colourChanged) { before["colour"] = group.Colour; after["colour"] = body.Colour; group.Colour = body.Colour; }
+            audit.Record(caller.User.Id, group.Id, EntityType, group.Id, AuditActions.Updated, before, after);
+            await db.SaveChangesAsync(ct);
+        }
         return Results.Ok(group.ToDto(group.Members));
     }
+
+    private static IResult ColourRefused() => ApiError.Validation($"colour must be one of: {string.Join(", ", GroupColours.All.Order())}.");
 }

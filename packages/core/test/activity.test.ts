@@ -104,6 +104,15 @@ test("repeating expenses: set up, changed, stopped", () => {
   expect(text(entry("recurring", "deleted", { before: rent }))).toBe("Zee stopped the repeating expense Rent, R 12 000,00");
 });
 
+test("the group: a new colour is said, and a rename that came with one is still a rename", () => {
+  const sipho = { actorDisplayName: "Sipho", actorUserId: "user-sipho" };
+  expect(text(entry("group", "updated", { before: { colour: "teal" }, after: { colour: "pink" } }, sipho))).toBe("Sipho changed the group's colour");
+  expect(text(entry("group", "updated", { before: { colour: "teal" }, after: { colour: "pink" } }), as("user-zee"))).toBe("You changed the group's colour");
+  expect(text(entry("group", "updated", { before: { name: "Flat", colour: "teal" }, after: { name: "Cape Town", colour: "pink" } }, sipho))).toBe(
+    "Sipho renamed the group to Cape Town",
+  );
+});
+
 test("the group: started, renamed", () => {
   expect(text(entry("group", "created", { after: { name: "Flat", baseCurrency: "ZAR" } }), as("user-zee"))).toBe("You started the group");
   expect(text(entry("group", "updated", { before: { name: "Flt" }, after: { name: "Flat" } }), as("user-zee"))).toBe("You renamed the group to Flat");

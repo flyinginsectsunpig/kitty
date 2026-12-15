@@ -969,6 +969,7 @@ export interface components {
             id: string;
             name: string;
             baseCurrency: string;
+            colour?: null | string;
         };
         CreateInviteDto: {
             /** Format: uuid */
@@ -1071,6 +1072,7 @@ export interface components {
             name: string;
             baseCurrency: string;
             members: components["schemas"]["MemberDto"][];
+            colour: null | string;
         };
         GroupSummaryDto: {
             /** Format: uuid */
@@ -1082,6 +1084,7 @@ export interface components {
             myNet: components["schemas"]["NetDto"][];
             /** Format: date-time */
             createdAt: string;
+            colour: null | string;
         };
         GuestJoinDto: {
             /** Format: uuid */
@@ -1570,7 +1573,8 @@ export interface components {
             today: string;
         };
         UpdateGroupDto: {
-            name: string;
+            name?: null | string;
+            colour?: null | string;
         };
         UpdateMeDto: {
             displayName: string;

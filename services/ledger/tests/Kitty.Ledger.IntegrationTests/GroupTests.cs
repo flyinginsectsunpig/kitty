@@ -130,4 +130,116 @@ public class GroupTests(LedgerApiFactory factory)
             .Select(a => a.EntityType + ":" + a.Action).ToListAsync(Ct);
         Assert.Equal(["group:created", "member:created", "member:created", "group:updated"], actions);
     }
+
+    private static async Task<GroupDto> CreateWithColourAsync(HttpClient c, string? colour)
+    {
+        var r = await c.PostJsonAsync("/groups", new { id = Guid.NewGuid(), name = "Flat", baseCurrency = "ZAR", colour });
+        r.EnsureSuccessStatusCode();
+        return await r.ReadAsync<GroupDto>();
+    }
+
+    private async Task<List<GroupSummaryDto>> ListAsync(HttpClient c) => (await c.GetFromJsonAsync<List<GroupSummaryDto>>("/groups", Ct))!;
+
+    [Fact]
+    public async Task A_group_keeps_the_colour_it_was_made_with()
+    {
+        var c = factory.NewUser();
+        var made = await CreateWithColourAsync(c, "teal");
+        Assert.Equal("teal", made.Colour);
+        Assert.Equal("teal", (await c.GetFromJsonAsync<GroupDto>($"/groups/{made.Id}", Ct))!.Colour);
+        Assert.Equal("teal", Assert.Single(await ListAsync(c)).Colour);
+    }
+
+    [Fact]
+    public async Task A_group_made_without_a_colour_has_none()
+    {
+        var c = factory.NewUser();
+        var g = await c.CreateGroupAsync(); // the old app's request: id, name, baseCurrency
+        Assert.Null(g.Colour);
+        Assert.Null((await c.GetFromJsonAsync<GroupDto>($"/groups/{g.Id}", Ct))!.Colour);
+        Assert.Null(Assert.Single(await ListAsync(c)).Colour);
+    }
+
+    [Fact]
+    public async Task The_colour_changes_without_the_name()
+    {
+        var c = factory.NewUser();
+        var g = await CreateWithColourAsync(c, "teal");
+        var r = await c.PatchJsonAsync($"/groups/{g.Id}", new { colour = "pink" });
+        r.EnsureSuccessStatusCode();
+        var updated = await r.ReadAsync<GroupDto>();
+        Assert.Equal("Flat", updated.Name);
+        Assert.Equal("pink", updated.Colour);
+        Assert.Equal("pink", Assert.Single(await ListAsync(c)).Colour);
+    }
+
+    [Fact]
+    public async Task Renaming_keeps_the_colour()
+    {
+        var c = factory.NewUser();
+        var g = await CreateWithColourAsync(c, "teal");
+        var r = await c.PatchJsonAsync($"/groups/{g.Id}", new { name = "New" }); // the old app sends only the name
+        var updated = await r.ReadAsync<GroupDto>();
+        Assert.Equal("New", updated.Name);
+        Assert.Equal("teal", updated.Colour);
+    }
+
+    [Theory, InlineData("red"), InlineData("SKY"), InlineData("")]
+    public async Task Any_other_colour_is_refused(string colour)
+    {
+        var c = factory.NewUser();
+        var post = await c.PostJsonAsync("/groups", new { id = Guid.NewGuid(), name = "X", baseCurrency = "ZAR", colour });
+        Assert.Equal(HttpStatusCode.BadRequest, post.StatusCode);
+        Assert.Equal("validation_failed", await post.ReadCodeAsync());
+        Assert.Empty(await ListAsync(c));
+
+        var g = await CreateWithColourAsync(c, "teal");
+        var patch = await c.PatchJsonAsync($"/groups/{g.Id}", new { name = "Changed", colour });
+        Assert.Equal(HttpStatusCode.BadRequest, patch.StatusCode);
+        Assert.Equal("validation_failed", await patch.ReadCodeAsync());
+        var after = (await c.GetFromJsonAsync<GroupDto>($"/groups/{g.Id}", Ct))!;
+        Assert.Equal(("Flat", "teal"), (after.Name, after.Colour));
+    }
+
+    [Fact]
+    public async Task Changing_nothing_is_refused()
+    {
+        var c = factory.NewUser();
+        var g = await c.CreateGroupAsync();
+        var r = await c.PatchJsonAsync($"/groups/{g.Id}", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        Assert.Equal("validation_failed", await r.ReadCodeAsync());
+    }
+
+    [Fact]
+    public async Task Sending_the_values_it_already_has_changes_nothing_and_writes_no_activity()
+    {
+        var c = factory.NewUser();
+        var g = await CreateWithColourAsync(c, "teal");
+        var r = await c.PatchJsonAsync($"/groups/{g.Id}", new { name = "Flat", colour = "teal" });
+        r.EnsureSuccessStatusCode();
+        Assert.Equal("teal", (await r.ReadAsync<GroupDto>()).Colour);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
+        Assert.Empty(await db.AuditEntries.Where(a => a.GroupId == g.Id && a.EntityType == "group" && a.Action == "updated").ToListAsync(Ct));
+    }
+
+    // The column is jsonb, which adds spaces.
+    private static string Compact(string? json) => System.Text.Json.JsonSerializer.Serialize(System.Text.Json.JsonDocument.Parse(json!).RootElement);
+
+    [Fact]
+    public async Task The_activity_says_only_what_changed()
+    {
+        var c = factory.NewUser();
+        var g = await CreateWithColourAsync(c, "teal");
+        (await c.PatchJsonAsync($"/groups/{g.Id}", new { colour = "pink" })).EnsureSuccessStatusCode();
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
+        var entry = await db.AuditEntries.Where(a => a.GroupId == g.Id && a.EntityType == "group").OrderByDescending(a => a.At).FirstAsync(Ct);
+        Assert.Equal("updated", entry.Action);
+        Assert.Equal("""{"colour":"teal"}""", Compact(entry.Before));
+        Assert.Equal("""{"colour":"pink"}""", Compact(entry.After));
+    }
 }

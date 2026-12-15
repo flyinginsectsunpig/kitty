@@ -18,6 +18,8 @@ public sealed class Group
     public Guid Id { get; set; }
     public required string Name { get; set; }
     public required string BaseCurrency { get; set; }
+    /// <summary>One of GroupColours.All, or null when nobody chose (clients work one out from the id).</summary>
+    public string? Colour { get; set; }
     public Guid CreatedByUserId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public List<Member> Members { get; set; } = [];

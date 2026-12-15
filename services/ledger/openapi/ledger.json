@@ -3068,6 +3068,12 @@
           },
           "baseCurrency": {
             "type": "string"
+          },
+          "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3433,7 +3439,8 @@
           "id",
           "name",
           "baseCurrency",
-          "members"
+          "members",
+          "colour"
         ],
         "type": "object",
         "properties": {
@@ -3452,6 +3459,12 @@
             "items": {
               "$ref": "#/components/schemas/MemberDto"
             }
+          },
+          "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3462,7 +3475,8 @@
           "baseCurrency",
           "memberCount",
           "myNet",
-          "createdAt"
+          "createdAt",
+          "colour"
         ],
         "type": "object",
         "properties": {
@@ -3489,6 +3503,12 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -5280,13 +5300,19 @@
         }
       },
       "UpdateGroupDto": {
-        "required": [
-          "name"
-        ],
         "type": "object",
         "properties": {
           "name": {
-            "type": "string"
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
