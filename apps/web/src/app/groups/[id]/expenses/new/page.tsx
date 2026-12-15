@@ -1,6 +1,7 @@
 import { newExpenseForm } from "@kitty/core";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { ExpenseForm } from "@/components/ExpenseForm";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { loadGroup } from "@/lib/group-context";
 import { fetchRate, saveExpense } from "../../actions";
 
@@ -16,8 +17,7 @@ export default async function NewExpensePage({
   const { group, me } = await loadGroup(id);
 
   return (
-    <section className="space-y-4">
-      <h1 className="text-2xl font-bold">Add an expense</h1>
+    <PlainPage title="Add an expense" back={`/groups/${id}`} group={group}>
       <p className="text-sm text-stone-500">{group.name}</p>
       <ErrorBanner code={error} />
       <ExpenseForm
@@ -39,6 +39,6 @@ export default async function NewExpensePage({
           payerId: payer, // "Add the bill" after a roulette spin
         })}
       />
-    </section>
+    </PlainPage>
   );
 }

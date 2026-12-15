@@ -1,7 +1,8 @@
 import { describeSchedule, expenseAmounts } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import Link from "next/link";
-import { GroupNav } from "@/components/GroupNav";
+import { PlainPage } from "@/components/frame/PlainPage";
+import { GroupTabs } from "@/components/GroupNav";
 import { PlainEntry } from "@/components/PlainEntry";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
@@ -24,8 +25,8 @@ export default async function GroupPage({
   ]);
 
   return (
-    <section className="space-y-6">
-      <GroupNav groupId={id} groupName={group.name} active="" />
+    <PlainPage title={group.name} back="/groups" group={group}>
+      <GroupTabs groupId={id} active="" />
 
       <PlainEntry groupId={id} />
 
@@ -163,6 +164,6 @@ export default async function GroupPage({
           </Link>
         )}
       </div>
-    </section>
+    </PlainPage>
   );
 }

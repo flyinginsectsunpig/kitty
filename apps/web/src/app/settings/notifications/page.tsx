@@ -1,6 +1,6 @@
 import { NOTIFICATION_ROWS } from "@kitty/core";
-import Link from "next/link";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { getLedger, unwrap } from "@/lib/ledger";
 import { saveNotifications } from "./actions";
 
@@ -14,11 +14,7 @@ export default async function NotificationsPage({
   const settings = unwrap(await ledger.GET("/me/notifications"));
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Notifications</h1>
-        <Link href="/groups" className="text-sm text-brand-600 hover:underline">Back to groups</Link>
-      </div>
+    <PlainPage title="Notifications" back="/groups">
       <ErrorBanner code={error} />
       {saved && <p role="status" className="text-sm text-owed">Saved.</p>}
       <form action={saveNotifications} className="card space-y-4">
@@ -65,6 +61,6 @@ export default async function NotificationsPage({
         )}
         <button className="btn-primary w-full">Save</button>
       </form>
-    </section>
+    </PlainPage>
   );
 }

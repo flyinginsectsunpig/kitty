@@ -1,13 +1,13 @@
 import { supportedCurrencies } from "@kitty/money";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { createGroup } from "../actions";
 
 export default async function NewGroupPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const { error } = await searchParams;
 
   return (
-    <section className="space-y-4">
-      <h1 className="text-2xl font-bold">New group</h1>
+    <PlainPage title="New group" back="/groups">
       <ErrorBanner code={error} />
       <form action={createGroup} className="card space-y-4">
         <input type="hidden" name="groupId" value={crypto.randomUUID()} />
@@ -26,6 +26,6 @@ export default async function NewGroupPage({ searchParams }: { searchParams: Pro
         </div>
         <button className="btn-primary w-full">Create group</button>
       </form>
-    </section>
+    </PlainPage>
   );
 }

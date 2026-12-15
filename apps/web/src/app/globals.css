@@ -1,5 +1,8 @@
 @import "tailwindcss";
 
+/* A screen with room for two halves. 860 px and narrower is a phone's layout. useWide() asks the same question. */
+@custom-variant wide (@media (width > 860px));
+
 @theme {
   --color-brand-50: #fff7ed;
   --color-brand-100: #ffedd5;
@@ -39,4 +42,142 @@
 
 @utility label {
   @apply mb-1 block text-sm font-medium text-stone-700 dark:text-stone-300;
+}
+
+/*
+ * The new look. Everything above is the old one, which Wrapped keeps: don't change it. Colours are variables, so a class
+ * names what a thing is (`text-(--muted)`) and light, dark and a group's colour follow by themselves.
+ */
+
+:root {
+  --bg: #fafaf9; /* the page */
+  --card: #ffffff;
+  --line: #e7e5e4; /* round a card, between rows */
+  --field: #d6d3d1; /* round something to type in or press */
+  --subtle: #f5f5f4; /* a quiet fill on a card */
+  --box: rgba(255, 255, 255, 0.6); /* a box on a group's colour */
+  --text: #1c1917;
+  --muted: #57534e;
+  --faint: #78716c; /* hints in an empty field */
+  --link: #c2410c; /* on a card or the page; on a group's colour use --accent */
+  --owes: #b91c1c;
+  --owed: #166534;
+}
+
+[data-colour="sky"] { --band: #e0f2fe; --accent: #0369a1; --table: #b9e0f7; }
+[data-colour="violet"] { --band: #ede9fe; --accent: #6d28d9; --table: #d3caf9; }
+[data-colour="pink"] { --band: #fce7f3; --accent: #be185d; --table: #f6c9e0; }
+[data-colour="indigo"] { --band: #e0e7ff; --accent: #4338ca; --table: #c3cdfb; }
+[data-colour="teal"] { --band: #d3f4f1; --accent: #0f766e; --table: #a5e3dd; }
+
+/* Words straight on the table, which is a stronger colour than the band: the quiet grey and the red are too faint there. */
+.on-table { --muted: #44403c; --owes: #991b1b; }
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0a09;
+    --card: #1c1917;
+    --line: #292524;
+    --field: #44403c;
+    --subtle: #292524;
+    --box: rgba(0, 0, 0, 0.28);
+    --text: #f5f5f4;
+    --muted: #a8a29e;
+    --faint: #a8a29e;
+    --link: #fb923c;
+    --owes: #f87171;
+    --owed: #4ade80;
+  }
+
+  [data-colour="sky"] { --band: #0c2d44; --accent: #7dd3fc; --table: #14405f; }
+  [data-colour="violet"] { --band: #2c1f57; --accent: #c4b5fd; --table: #3d2c75; }
+  [data-colour="pink"] { --band: #451a36; --accent: #f9a8d4; --table: #63274e; }
+  [data-colour="indigo"] { --band: #1f2960; --accent: #a5b4fc; --table: #2d2f80; }
+  [data-colour="teal"] { --band: #0b3a3a; --accent: #5eead4; --table: #115050; }
+
+  .on-table { --muted: #d6d3d1; --owes: #fca5a5; }
+}
+
+@layer components {
+  /* Whatever is drawn in the new look sits in a `frame`: its font, its text and its focus ring. */
+  .frame {
+    font-family: var(--font-jakarta), var(--font-sans);
+    font-size: 15px;
+    line-height: 1.45;
+    color: var(--text);
+    color-scheme: light dark; /* the browser's own ticks, lists and date pickers */
+
+    & :focus-visible {
+      outline: 3px solid #ea580c;
+      outline-offset: 2px;
+    }
+
+    & button:enabled {
+      cursor: pointer;
+    }
+  }
+
+  /*
+   * --u: one pixel that grows with the screen, from 1 to 1.27 px, for words on the left half: `font-size: calc(26 * var(--u))`.
+   * The table grows faster than the words; this is the words' share of it.
+   */
+  .halves {
+    --u: 1px;
+    --short: 0px;
+
+    @variant wide {
+      --u: clamp(1px, 0.55px + 0.0008036 * min(50vw - 56px, 100dvh - 146px), 1.27px);
+      /* In a window lower than the left half's least height, it scrolls until its end shows, and stays there. */
+      --short: min(0px, 100dvh - 620px);
+    }
+  }
+
+  /* A person's circle: the app's colours, which Face passes in. */
+  .face {
+    background: var(--face);
+    color: var(--letter);
+
+    @media (prefers-color-scheme: dark) {
+      background: var(--subtle);
+      color: var(--letter-dark);
+    }
+  }
+}
+
+/* A card. */
+@utility panel {
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  background: var(--card);
+}
+
+/* The orange button: the one thing to press. */
+@utility go {
+  @apply inline-flex min-h-[46px] items-center justify-center gap-2 whitespace-nowrap rounded-[14px] bg-[#ea580c] px-5 font-semibold text-white transition motion-safe:active:scale-[0.98] disabled:opacity-50;
+
+  @media (prefers-color-scheme: light) {
+    &:enabled:hover, &:is(a):hover {
+      background: #c2410c; /* not in the dark, where a darker orange is brown */
+    }
+  }
+}
+
+/* Every other button. Its icon is the colour of a link. */
+@utility quiet {
+  @apply inline-flex min-h-[46px] items-center justify-center gap-2 whitespace-nowrap rounded-[14px] border border-(--field) bg-(--card) px-5 font-semibold transition hover:bg-(--subtle) motion-safe:active:scale-[0.98] disabled:opacity-50;
+
+  & > svg {
+    color: var(--link);
+  }
+}
+
+/* Something to type in or choose from. */
+@utility box {
+  @apply block min-h-[50px] w-full rounded-[14px] border border-(--field) bg-(--card) px-3.5 py-3 font-semibold placeholder:font-normal placeholder:text-(--faint);
+
+  &:focus {
+    border-color: #ea580c;
+    outline: 1px solid #ea580c;
+    outline-offset: 0;
+  }
 }

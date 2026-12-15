@@ -5,7 +5,8 @@ import { CopyButton } from "@/components/CopyButton";
 import { CoversPicker } from "@/components/CoversPicker";
 import { ForeignSettleFields } from "@/components/ForeignSettleFields";
 import { ErrorBanner } from "@/components/ErrorBanner";
-import { GroupNav } from "@/components/GroupNav";
+import { PlainPage } from "@/components/frame/PlainPage";
+import { GroupTabs } from "@/components/GroupNav";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
 import { deleteSettlement, fetchRate, recordSettlement, remindMember } from "../actions";
@@ -60,8 +61,8 @@ export default async function SettlePage({
   );
 
   return (
-    <section className="space-y-6">
-      <GroupNav groupId={id} groupName={group.name} active="/settle" />
+    <PlainPage title={group.name} back="/groups" group={group}>
+      <GroupTabs groupId={id} active="/settle" />
       <ErrorBanner code={error} />
       {settled && <p className="rounded-xl bg-green-50 p-3 text-sm text-owed dark:bg-green-950">Payment recorded.</p>}
       {reminded && <p className="rounded-xl bg-green-50 p-3 text-sm text-owed dark:bg-green-950">Reminder sent.</p>}
@@ -167,6 +168,6 @@ export default async function SettlePage({
           </ul>
         </div>
       )}
-    </section>
+    </PlainPage>
   );
 }

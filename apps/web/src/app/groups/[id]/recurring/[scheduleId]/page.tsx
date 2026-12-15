@@ -1,6 +1,7 @@
 import { recurringForm } from "@kitty/core";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { ExpenseForm } from "@/components/ExpenseForm";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { loadGroup } from "@/lib/group-context";
 import { unwrap } from "@/lib/ledger";
 import { changeRecurring, fetchRate, saveRecurring } from "../../actions";
@@ -29,8 +30,7 @@ export default async function RecurringPage({
   );
 
   return (
-    <section className="space-y-4">
-      <h1 className="text-2xl font-bold">Repeating expense</h1>
+    <PlainPage title="Repeating expense" back={`/groups/${id}`} group={group}>
       <p className="text-sm text-stone-500">
         {schedule.paused ? "Paused: nothing is added until you resume it." : "Changes apply to the next ones; expenses already added stay as they are."}
       </p>
@@ -50,6 +50,6 @@ export default async function RecurringPage({
         {schedule.paused ? op("resume", "Resume", "btn-secondary w-full") : op("pause", "Pause", "btn-secondary w-full")}
         {op("delete", "Stop repeating", "btn-secondary w-full text-owes")}
       </div>
-    </section>
+    </PlainPage>
   );
 }

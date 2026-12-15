@@ -1,6 +1,7 @@
 import { CopyButton } from "@/components/CopyButton";
 import { ErrorBanner } from "@/components/ErrorBanner";
-import { GroupNav } from "@/components/GroupNav";
+import { PlainPage } from "@/components/frame/PlainPage";
+import { GroupTabs } from "@/components/GroupNav";
 import { loadGroup } from "@/lib/group-context";
 import { addPlaceholder, createInvite, updateMyDetails } from "../actions";
 
@@ -17,8 +18,8 @@ export default async function MembersPage({
   const inviteUrl = invite ? `${process.env.AUTH_URL ?? ""}/invite/${encodeURIComponent(invite)}` : null;
 
   return (
-    <section className="space-y-6">
-      <GroupNav groupId={id} groupName={group.name} active="/members" />
+    <PlainPage title={group.name} back="/groups" group={group}>
+      <GroupTabs groupId={id} active="/members" />
       <ErrorBanner code={error} />
 
       {inviteUrl && (
@@ -91,6 +92,6 @@ export default async function MembersPage({
         </div>
         <button className="btn-primary w-full">Save</button>
       </form>
-    </section>
+    </PlainPage>
   );
 }

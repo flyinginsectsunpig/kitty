@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { ClaimTable } from "@/components/table/ClaimTable";
 import { isUuid } from "@kitty/core";
 import { hubUrl, loadTable } from "@/lib/table";
@@ -22,24 +23,26 @@ export default async function TablePage({
   const table = await loadTable(sessionId, groupId);
   if (table.status === "ok") {
     // Guests skip the member attempt on later refreshes; members keep the group id so they stay themselves.
-    return <ClaimTable initial={table.session} groupId={table.access === "member" ? groupId : null} hubUrl={hubUrl()} />;
+    return (
+      <PlainPage title={table.session.title}>
+        <ClaimTable initial={table.session} groupId={table.access === "member" ? groupId : null} hubUrl={hubUrl()} />
+      </PlainPage>
+    );
   }
 
   if (table.status === "closed") {
     return (
-      <section className="card space-y-2 py-6 text-center">
-        <h1 className="text-xl font-bold">This bill is closed</h1>
-        <p className="text-sm text-stone-600 dark:text-stone-400">
+      <PlainPage title="This bill is closed">
+        <p className="card text-sm text-stone-600 dark:text-stone-400">
           The host has finished with it. If you still owe something, they&apos;ll let you know.
         </p>
-      </section>
+      </PlainPage>
     );
   }
 
   const next = `/t/${sessionId}${groupId ? `?g=${groupId}` : ""}`;
   return (
-    <section className="space-y-4 py-6">
-      <h1 className="text-2xl font-bold">Join the table</h1>
+    <PlainPage title="Join the table">
       <p className="text-stone-600 dark:text-stone-400">Tap what you had and see your share. No account needed.</p>
       <ErrorBanner code={error} />
       <form action={joinTable} className="card space-y-3">
@@ -53,6 +56,6 @@ export default async function TablePage({
         In this group already?{" "}
         <Link href={`/?next=${encodeURIComponent(next)}`} className="font-medium text-brand-600 underline">Sign in</Link>
       </p>
-    </section>
+    </PlainPage>
   );
 }

@@ -112,7 +112,6 @@ export function HostTable({
     <section className="space-y-6">
       <div>
         <p className="text-sm uppercase tracking-wide text-stone-500">You&apos;re running this table</p>
-        <h1 className="text-2xl font-bold">{session.title}</h1>
         <p className="text-sm text-stone-500">
           Items {money(itemsTotal)} · extras {money(chargesTotal)} · total <strong>{money(itemsTotal + chargesTotal)}</strong>
         </p>

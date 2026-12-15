@@ -1,5 +1,6 @@
 import { formatMoney } from "@kitty/money";
 import Link from "next/link";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { PlainEntry } from "@/components/PlainEntry";
 import { getLedger, unwrap } from "@/lib/ledger";
 
@@ -8,14 +9,8 @@ export default async function GroupsPage() {
   const groups = unwrap(await ledger.GET("/groups"));
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Your groups</h1>
-        <div className="flex items-center gap-4">
-          <Link href="/settings/notifications" className="text-sm text-brand-600 hover:underline">Notifications</Link>
-          <Link href="/groups/new" className="btn-primary">New group</Link>
-        </div>
-      </div>
+    <PlainPage title="Your groups">
+      <Link href="/groups/new" className="btn-primary">New group</Link>
 
       {groups.length > 0 && <PlainEntry />}
 
@@ -51,6 +46,6 @@ export default async function GroupsPage() {
           ))}
         </ul>
       )}
-    </section>
+    </PlainPage>
   );
 }
