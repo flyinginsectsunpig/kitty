@@ -13,7 +13,8 @@ export const GROUP_COLOURS: readonly GroupColour[] = [
   { name: "teal", light: { band: "#d3f4f1", accent: "#0f766e" }, dark: { band: "#0b3a3a", accent: "#5eead4" } },
 ];
 
-/** The group's colour, worked out from its id so everyone in it sees the same one. */
+/** The saved colour; none, or a word this version doesn't know: worked out from the id, as before. */
 export function groupColour(group: { id: string; colour?: string | null }): GroupColour {
-  return GROUP_COLOURS[hashOf(group.id.toLowerCase()) % GROUP_COLOURS.length]!;
+  const saved = GROUP_COLOURS.find((c) => c.name === group.colour);
+  return saved ?? GROUP_COLOURS[hashOf(group.id.toLowerCase()) % GROUP_COLOURS.length]!;
 }

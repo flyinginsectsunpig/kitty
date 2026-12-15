@@ -2,7 +2,7 @@ import type { MemberDto } from "@kitty/api-client";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { StyleSheet, Text } from "react-native";
-import { groupColour } from "@kitty/core";
+import { GROUP_COLOURS, groupColour } from "@kitty/core";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import Members from "../src/app/(app)/groups/[id]/members";
@@ -38,6 +38,19 @@ const people = (n: number): MemberDto[] =>
 test("the top shows the group's name on its colour", async () => {
   await open("/members");
   expect(await screen.findByRole("header", { name: "Flat 4B" })).toBeTruthy();
+  expect(StyleSheet.flatten(screen.getByTestId("group-band").props.style).backgroundColor).toBe(groupColour({ id: G }).light.band);
+});
+
+test("the top wears the colour that was saved for the group, not the id's", async () => {
+  const saved = GROUP_COLOURS.find((c) => c.name !== groupColour({ id: G }).name)!;
+  await open("/members", { colour: saved.name });
+  await screen.findByRole("header", { name: "Flat 4B" });
+  expect(StyleSheet.flatten(screen.getByTestId("group-band").props.style).backgroundColor).toBe(saved.light.band);
+});
+
+test("a group saved before the colour existed (no field at all) keeps the id's colour", async () => {
+  await open("/members", { colour: undefined });
+  await screen.findByRole("header", { name: "Flat 4B" });
   expect(StyleSheet.flatten(screen.getByTestId("group-band").props.style).backgroundColor).toBe(groupColour({ id: G }).light.band);
 });
 

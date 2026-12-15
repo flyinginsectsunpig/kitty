@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, testRouter, waitFor, within } from "expo-router/testing-library";
 import { StyleSheet, Text } from "react-native";
-import { groupColour } from "@kitty/core";
+import { GROUP_COLOURS, groupColour } from "@kitty/core";
 import GroupsIndex from "../src/app/(app)/(tabs)/groups";
 import NewGroup from "../src/app/(app)/groups/new";
 import { fakeLedger, json } from "./support/fake-ledger";
@@ -37,6 +37,22 @@ test("each group row reads as one sentence to a screen reader", async () => {
   await renderApp(routes, client, "/groups");
   const row = await screen.findByRole("link", { name: /^Flat 4B, 3 people, You're owed R\s123,45$/ });
   expect(row).toBeTruthy();
+});
+
+// Groups come with no colour until someone picks one; a list cached before the field existed has no `colour` at all.
+test.each([["none", { colour: null }], ["missing from the cache", {}]])("a group's tile wears the colour its id gives when the colour is %s", async (_, extra) => {
+  const { client } = fakeLedger({ "GET /groups": () => json(200, [{ id: "g1", name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [], ...extra }]) });
+  await renderApp(routes, client, "/groups");
+  const tile = await screen.findByTestId("group-tile", { includeHiddenElements: true });
+  expect(StyleSheet.flatten(tile.props.style).backgroundColor).toBe(groupColour({ id: "g1" }).light.band);
+});
+
+test("a group's tile wears the colour that was saved for it, not the id's", async () => {
+  const saved = GROUP_COLOURS.find((c) => c.name !== groupColour({ id: "g1" }).name)!;
+  const { client } = fakeLedger({ "GET /groups": () => json(200, [{ id: "g1", name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [], colour: saved.name }]) });
+  await renderApp(routes, client, "/groups");
+  const tile = await screen.findByTestId("group-tile", { includeHiddenElements: true });
+  expect(StyleSheet.flatten(tile.props.style).backgroundColor).toBe(saved.light.band);
 });
 
 test("a group's tile wears the group's colour", async () => {
