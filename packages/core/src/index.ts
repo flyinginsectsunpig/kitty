@@ -22,6 +22,7 @@ export * from "./icons";
 export * from "./group/colour";
 export * from "./group/days";
 export * from "./group/hash";
+export * from "./group/kind";
 export * from "./group/standing";
 export * from "./group/totals";
 export * from "./group/transfers";
