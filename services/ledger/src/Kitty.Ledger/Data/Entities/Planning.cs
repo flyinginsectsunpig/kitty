@@ -4,7 +4,6 @@ public sealed class PlanBoard
 {
     public Guid GroupId { get; set; }
     public int Version { get; set; }
-    public Guid? CoordinatorId { get; set; }
     public List<PlanRecord> Items { get; } = [];
     public List<PlanEntry> Events { get; } = [];
     public List<PlanAlert> Alerts { get; } = [];

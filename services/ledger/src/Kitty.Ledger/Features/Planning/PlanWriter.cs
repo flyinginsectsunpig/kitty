@@ -36,17 +36,21 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         switch (cmd.Action)
         {
             case "household":
-                Require(board.CoordinatorId == null && group.CreatedByUserId == caller.User.Id, "Only the group creator can enable a household.");
-                board.CoordinatorId = me;
+                Require(group.Kind == GroupKinds.Casual && group.CoordinatorMemberId == null && group.CreatedByUserId == caller.User.Id,
+                    "Only the group creator can enable a household.");
+                audit.Record(caller.User.Id, group.Id, GroupEndpoints.EntityType, group.Id, AuditActions.Updated,
+                    new Dictionary<string, string?> { ["kind"] = group.Kind }, new Dictionary<string, string?> { ["kind"] = GroupKinds.Household });
+                group.Kind = GroupKinds.Household;
+                group.CoordinatorMemberId = me;
                 await ExpireInvitesAsync(group.Id, ct);
                 break;
             case "transfer":
             case "remove":
-                Require(board.CoordinatorId == me, "Only the household coordinator can change membership.");
+                Require(group.CoordinatorMemberId == me, "Only the household coordinator can change membership.");
                 var member = group.Members.SingleOrDefault(m => m.Id == cmd.MemberId && m.UserId != null && m.Id != me)
                     ?? throw new PlanProblem("Choose another active member.");
                 entry.MemberId = member.Id;
-                if (cmd.Action == "transfer") board.CoordinatorId = member.Id;
+                if (cmd.Action == "transfer") group.CoordinatorMemberId = member.Id;
                 else await RemoveAsync(board, member, ct);
                 await ExpireInvitesAsync(group.Id, ct);
                 break;
@@ -146,7 +150,7 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         PlanRecord item, PlanEntry entry, CancellationToken ct)
     {
         var me = caller.Member.Id;
-        var manager = me == item.CreatorId || me == board.CoordinatorId;
+        var manager = me == item.CreatorId || me == group.CoordinatorMemberId;
         var entries = board.Events.Where(e => e.ItemId == item.Id && !e.Reversed).ToList();
         var (used, remaining) = PlanningEndpoints.Amounts(item, entries);
         Require(!item.Cancelled || cmd.Action == "stop", "This record is closed.");
@@ -187,7 +191,7 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
                 Require(item.Kind == "bill" && (item.Estimated || cmd.AmountMinor <= remaining), "This payment exceeds the unpaid bill.");
                 if (cmd.Action == "link") await LinkAsync(group, entry, cmd, ct);
                 else if (cmd.Pooled)
-                    Require(board.CoordinatorId != null && cmd.Weights is not { Count: > 0 }, "Pooled spending requires a household and no split.");
+                    Require(group.Kind == GroupKinds.Household && cmd.Weights is not { Count: > 0 }, "Pooled spending requires a household and no split.");
                 else await ExpenseAsync(group, item, caller, entry, cmd, ct);
                 break;
             case "deposit":

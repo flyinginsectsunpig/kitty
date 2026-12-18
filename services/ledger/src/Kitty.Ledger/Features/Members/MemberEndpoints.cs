@@ -29,7 +29,7 @@ public static class MemberEndpoints
         if (name.Length is < 1 or > 40) return ApiError.Validation("displayName must be 1–40 characters.");
 
         var caller = GroupMemberFilter.CallerMember(http);
-        if (await db.PlanBoards.AnyAsync(b => b.GroupId == groupId && b.CoordinatorId != null && b.CoordinatorId != caller.Member.Id, ct))
+        if (await db.Groups.AnyAsync(g => g.Id == groupId && g.CoordinatorMemberId != null && g.CoordinatorMemberId != caller.Member.Id, ct))
             return ApiError.NotFound();
         var member = new Member { Id = Guid.NewGuid(), GroupId = groupId, DisplayName = name, JoinedAt = clock.GetUtcNow() };
         db.Members.Add(member);

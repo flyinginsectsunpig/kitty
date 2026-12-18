@@ -22,7 +22,18 @@ public sealed class Group
     public string? Colour { get; set; }
     public Guid CreatedByUserId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    /// <summary>One of <see cref="GroupKinds.All"/>; a household is run by its coordinator.</summary>
+    public string Kind { get; set; } = GroupKinds.Casual;
+    /// <summary>The member running a household; null for a casual group. A plain id, not a foreign key, so groups and members don't point at each other.</summary>
+    public Guid? CoordinatorMemberId { get; set; }
     public List<Member> Members { get; set; } = [];
+}
+
+public static class GroupKinds
+{
+    public const string Casual = "casual";
+    public const string Household = "household";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>([Casual, Household], StringComparer.Ordinal);
 }
 
 /// <summary>Someone in a group. UserId is null for a placeholder ("Gran") until they accept an invite.</summary>

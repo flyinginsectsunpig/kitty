@@ -112,7 +112,7 @@ public static class PlanningEndpoints
         var events = board.Events.OrderByDescending(e => e.Sequence).Select(e => new PlanEventDto(e.Id, e.ItemId,
             e.Action, e.ActorId, e.AmountMinor, e.Date, e.ExpenseId ?? e.ReversesId, e.Reversed, e.Note, e.MemberId)).ToArray();
         return new PlanDto(board.Version, currency, first.ToString("yyyy-MM", CultureInfo.InvariantCulture),
-            board.CoordinatorId != null, board.CoordinatorId, me, board.Alerts.Any(a => a.MemberId == me), items, events,
+            group.Kind == GroupKinds.Household, group.CoordinatorMemberId, me, board.Alerts.Any(a => a.MemberId == me), items, events,
             group.Members.Where(m => m.FormerUserId != null).Select(m => m.Id).ToArray(), totals.Values.Sum(t => t.Missing));
     }
 

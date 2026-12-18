@@ -40,7 +40,7 @@ public static class InviteEndpoints
         var caller = GroupMemberFilter.CallerMember(http);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await Planning.PlanningEndpoints.LockAsync(db, groupId, ct);
-        if (await db.PlanBoards.AnyAsync(b => b.GroupId == groupId && b.CoordinatorId != null && b.CoordinatorId != caller.Member.Id, ct))
+        if (await db.Groups.AnyAsync(g => g.Id == groupId && g.CoordinatorMemberId != null && g.CoordinatorMemberId != caller.Member.Id, ct))
             return ApiError.NotFound();
         if (body.MemberId is { } memberId)
         {

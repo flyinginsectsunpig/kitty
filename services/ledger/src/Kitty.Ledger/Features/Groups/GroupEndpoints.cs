@@ -35,16 +35,23 @@ public static class GroupEndpoints
         if (!Currencies.IsSupported(body.BaseCurrency ?? ""))
             return ApiError.BadRequest(ErrorCodes.CurrencyUnsupported, $"'{body.BaseCurrency}' is not a supported currency.");
         if (body.Colour is not null && !GroupColours.All.Contains(body.Colour)) return ColourRefused();
+        if (body.Kind is not null && !GroupKinds.All.Contains(body.Kind)) return KindRefused();
         if (await db.Groups.AnyAsync(g => g.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
 
         var user = await currentUser.GetAsync(ct);
         var now = clock.GetUtcNow();
-        var group = new Group { Id = body.Id, Name = name, BaseCurrency = body.BaseCurrency!, Colour = body.Colour, CreatedByUserId = user.Id, CreatedAt = now };
+        var group = new Group
+        {
+            Id = body.Id, Name = name, BaseCurrency = body.BaseCurrency!, Colour = body.Colour, Kind = body.Kind ?? GroupKinds.Casual,
+            CreatedByUserId = user.Id, CreatedAt = now,
+        };
         var member = new Member
         {
             Id = Guid.NewGuid(), GroupId = group.Id, UserId = user.Id, JoinedAt = now,
             DisplayName = user.DisplayName.Length > 40 ? user.DisplayName[..40] : user.DisplayName,
         };
+        // A household starts out run by whoever made it.
+        if (group.Kind == GroupKinds.Household) group.CoordinatorMemberId = member.Id;
         db.AddRange(group, member);
 
         var dto = group.ToDto([member]);
@@ -60,7 +67,7 @@ public static class GroupEndpoints
         var groups = await db.Groups
             .Where(g => g.Members.Any(m => m.UserId == user.Id))
             .OrderBy(g => g.Name)
-            .Select(g => new { g.Id, g.Name, g.BaseCurrency, g.Colour, g.CreatedAt, MemberCount = g.Members.Count })
+            .Select(g => new { g.Id, g.Name, g.BaseCurrency, g.Colour, g.Kind, g.CoordinatorMemberId, g.CreatedAt, MemberCount = g.Members.Count })
             .ToListAsync(ct);
 
         var myMembers = await db.Members.Where(m => m.UserId == user.Id).ToDictionaryAsync(m => m.GroupId, m => m.Id, ct);
@@ -72,7 +79,8 @@ public static class GroupEndpoints
                 .Select(kv => new NetDto(kv.Key, kv.Value.GetValueOrDefault(myMembers[g.Id])))
                 .Where(n => n.NetMinor != 0)
                 .ToList();
-            summaries.Add(new GroupSummaryDto(g.Id, g.Name, g.BaseCurrency.Trim(), g.MemberCount, myNet, g.CreatedAt, g.Colour));
+            summaries.Add(new GroupSummaryDto(g.Id, g.Name, g.BaseCurrency.Trim(), g.MemberCount, myNet, g.CreatedAt, g.Colour,
+                g.Kind, g.CoordinatorMemberId));
         }
         return Results.Ok(summaries);
     }
@@ -84,32 +92,63 @@ public static class GroupEndpoints
     }
 
     private static async Task<IResult> UpdateAsync(Guid groupId, UpdateGroupDto body, HttpContext http, LedgerDbContext db,
-        AuditWriter audit, CancellationToken ct)
+        AuditWriter audit, TimeProvider clock, CancellationToken ct)
     {
-        if (body.Name is null && body.Colour is null) return ApiError.Validation("Send a name, a colour, or both.");
+        if (body.Name is null && body.Colour is null && body.Kind is null) return ApiError.Validation("Send a name, a colour or a kind.");
         var name = body.Name?.Trim();
         if (name is not null && name.Length is < 1 or > 60) return ApiError.Validation("name must be 1–60 characters.");
         if (body.Colour is not null && !GroupColours.All.Contains(body.Colour)) return ColourRefused();
+        if (body.Kind is not null && !GroupKinds.All.Contains(body.Kind)) return KindRefused();
 
         var caller = GroupMemberFilter.CallerMember(http);
-        if (await db.PlanBoards.AnyAsync(b => b.GroupId == groupId && b.CoordinatorId != null && b.CoordinatorId != caller.Member.Id, ct))
-            return ApiError.NotFound();
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await Planning.PlanningEndpoints.LockAsync(db, groupId, ct);
+        // The filter looked before the lock; a removal may have landed since.
+        if (!await db.Members.AsNoTracking().AnyAsync(m => m.GroupId == groupId && m.Id == caller.Member.Id &&
+            m.UserId == caller.User.Id && m.FormerUserId == null, ct)) return ApiError.NotFound();
         var group = await db.Groups.Include(g => g.Members).SingleAsync(g => g.Id == groupId, ct);
+        // In a household only the coordinator edits the group, switching it back included.
+        if (group.CoordinatorMemberId is { } coordinator && coordinator != caller.Member.Id) return ApiError.NotFound();
+        var kindChanged = body.Kind is not null && body.Kind != group.Kind;
+        PlanBoard? board = null;
+        if (kindChanged)
+        {
+            if (body.Kind == GroupKinds.Household && group.CreatedByUserId != caller.User.Id)
+                return ApiError.Validation("Only the group creator can make this a household.");
+            board = await Planning.PlanningEndpoints.Boards(db).SingleOrDefaultAsync(b => b.GroupId == groupId, ct);
+            // Savings and collections, closed ones too, must hold nothing before the household goes; pledges hold no money.
+            if (body.Kind == GroupKinds.Casual && board is not null && board.Items.Any(i => (i.Kind is "goal" or "collection") &&
+                    Planning.PlanningEndpoints.Amounts(i, board.Events.Where(e => e.ItemId == i.Id && !e.Reversed)).Used != 0))
+                return ApiError.Validation("Return or spend the money held in savings and collections first.");
+        }
         var nameChanged = name is not null && name != group.Name;
         var colourChanged = body.Colour is not null && body.Colour != group.Colour;
         // Same values as before: nothing to save, nothing to tell Activity.
-        if (nameChanged || colourChanged)
+        if (nameChanged || colourChanged || kindChanged)
         {
             // Only what was sent and changed goes in the snapshots, so Activity can say just that.
             var before = new Dictionary<string, string?>();
             var after = new Dictionary<string, string?>();
             if (nameChanged) { before["name"] = group.Name; after["name"] = name; group.Name = name!; }
             if (colourChanged) { before["colour"] = group.Colour; after["colour"] = body.Colour; group.Colour = body.Colour; }
+            if (kindChanged)
+            {
+                before["kind"] = group.Kind; after["kind"] = body.Kind; group.Kind = body.Kind!;
+                group.CoordinatorMemberId = group.Kind == GroupKinds.Household ? caller.Member.Id : null;
+                // Links issued and plans read under the old type stop working; nothing is deleted.
+                var now = clock.GetUtcNow();
+                await db.Invites.Where(i => i.GroupId == groupId && i.UsedAt == null && i.ExpiresAt > now)
+                    .ExecuteUpdateAsync(u => u.SetProperty(i => i.ExpiresAt, now), ct);
+                board ??= db.PlanBoards.Add(new PlanBoard { GroupId = groupId }).Entity;
+                board.Version++;
+            }
             audit.Record(caller.User.Id, group.Id, EntityType, group.Id, AuditActions.Updated, before, after);
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
         return Results.Ok(group.ToDto(group.Members));
     }
 
     private static IResult ColourRefused() => ApiError.Validation($"colour must be one of: {string.Join(", ", GroupColours.All.Order())}.");
+    private static IResult KindRefused() => ApiError.Validation($"kind must be one of: {string.Join(", ", GroupKinds.All.Order())}.");
 }

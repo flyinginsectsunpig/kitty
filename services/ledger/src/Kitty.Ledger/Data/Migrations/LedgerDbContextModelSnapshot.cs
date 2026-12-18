@@ -180,11 +180,18 @@ namespace Kitty.Ledger.Data.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
+                    b.Property<Guid?>("CoordinatorMemberId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<Guid>("CreatedByUserId")
                         .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -522,9 +529,6 @@ namespace Kitty.Ledger.Data.Migrations
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanBoard", b =>
                 {
                     b.Property<Guid>("GroupId")
-                        .HasColumnType("uuid");
-
-                    b.Property<Guid?>("CoordinatorId")
                         .HasColumnType("uuid");
 
                     b.Property<int>("Version")
