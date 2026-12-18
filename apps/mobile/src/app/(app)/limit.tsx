@@ -15,8 +15,7 @@ import { owingFace } from "../../home/faces";
 import { useOwingLimit } from "../../home/limit";
 import { stepped } from "../../home/limitSteps";
 import { useGoBack } from "../../hooks/useGoBack";
-import { useLedger } from "../../ledger";
-import { useCachedLoad } from "../../hooks/useCachedLoad";
+import { useGroupBalances } from "../../home/useGroupBalances";
 import { font, makeStyles, space, useColors } from "../../theme";
 
 const COIN = 222;
@@ -30,10 +29,7 @@ export default function LimitScreen() {
   const c = useColors();
   const sky = useSky();
   const done = useGoBack("/account");
-  const ledger = useLedger();
-  const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
-  const main = coinTotals(groups.data ?? []).main;
-  const ready = groups.data !== null; // until groups load the main currency isn't known: never guess it
+  const { groups, main, ready } = useGroupBalances();
   const { limit, loaded, save, clear } = useOwingLimit();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);

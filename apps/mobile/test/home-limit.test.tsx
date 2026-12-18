@@ -3,7 +3,7 @@ import { formatMoney as fmt } from "@kitty/money";
 import type { CoinTotals } from "@kitty/core";
 import { owingFace } from "../src/home/faces";
 import { limitStep, stepped } from "../src/home/limitSteps";
-import { clearLimit, loadCountBills, loadLimit, saveCountBills, saveLimit } from "../src/home/limit";
+import { clearLimit, loadLimit, saveLimit } from "../src/home/limit";
 
 test("save then load returns the same limit", async () => {
   await saveLimit("user-a", { currency: "ZAR", minor: 100000 });
@@ -21,18 +21,40 @@ test("clear removes it", async () => {
   expect(await loadLimit("user-a")).toBeNull();
 });
 
-test("a corrupt stored value reads as null", async () => {
-  await AsyncStorage.setItem("kitty.owingLimit.user-a", "{not json");
+test("saving again replaces it", async () => {
+  await saveLimit("user-a", { currency: "ZAR", minor: 100000 });
+  await saveLimit("user-a", { currency: "ZAR", minor: 50000 });
+  expect(await loadLimit("user-a")).toEqual({ currency: "ZAR", minor: 50000 });
+});
+
+test("each user's limit is their own: clearing one leaves the other's", async () => {
+  await saveLimit("user-a", { currency: "ZAR", minor: 100000 });
+  await saveLimit("user-b", { currency: "EUR", minor: 5000 });
+  await clearLimit("user-a");
   expect(await loadLimit("user-a")).toBeNull();
-  await AsyncStorage.setItem("kitty.owingLimit.user-a", JSON.stringify({ currency: "ZAR", minor: "lots" }));
+  expect(await loadLimit("user-b")).toEqual({ currency: "EUR", minor: 5000 });
+});
+
+test.each([
+  ["empty", ""],
+  ["not JSON", "{not json"],
+  ["null", "null"],
+  ["a list", "[]"],
+  ["an amount that isn't a number", JSON.stringify({ currency: "ZAR", minor: "lots" })],
+  ["zero", JSON.stringify({ currency: "ZAR", minor: 0 })],
+  ["a negative amount", JSON.stringify({ currency: "ZAR", minor: -100 })],
+  ["a fraction of a cent", JSON.stringify({ currency: "ZAR", minor: 12.5 })],
+  ["an amount too big to count exactly", JSON.stringify({ currency: "ZAR", minor: 2 ** 53 })],
+  ["no currency", JSON.stringify({ minor: 100 })],
+  ["a currency that isn't text", JSON.stringify({ currency: 7, minor: 100 })],
+])("a corrupt stored value reads as null: %s", async (_, raw) => {
+  await AsyncStorage.setItem("kitty.owingLimit.user-a", raw);
   expect(await loadLimit("user-a")).toBeNull();
 });
 
-test("bills count toward the limit by default; turning that off is kept per user", async () => {
-  expect(await loadCountBills("user-a")).toBe(true);
-  await saveCountBills("user-a", false);
-  expect(await loadCountBills("user-a")).toBe(false);
-  expect(await loadCountBills("user-b")).toBe(true);
+test("only the currency and amount are read back, whatever an older version stored beside them", async () => {
+  await AsyncStorage.setItem("kitty.owingLimit.user-a", JSON.stringify({ currency: "ZAR", minor: 100000, countBills: false }));
+  expect(await loadLimit("user-a")).toEqual({ currency: "ZAR", minor: 100000 });
 });
 
 test.each([
@@ -54,29 +76,32 @@ test("a currency without cents moves by the same sizes", () => {
 });
 
 describe("what the limit screen's coin says", () => {
-  const totals = (owe: number): CoinTotals => ({ main: "ZAR", owe, owed: 0, oweExtras: [], owedExtras: [], owedGroups: 0, groupCount: 1 });
-  const bills = (unpaid: number) => ({ unpaid, committed: unpaid, pay: null, periodEnd: "2026-12-31", otherCurrency: 0 });
-  const limit = (minor: number) => ({ currency: "ZAR", minor });
+  const totals = (owe: number, more: Partial<CoinTotals> = {}): CoinTotals => ({ main: "ZAR", owe, owed: 0, oweExtras: [], owedExtras: [], owedGroups: 0, groupCount: 1, ...more });
+  const limit = (minor: number, currency = "ZAR") => ({ currency, minor });
 
   test("a percentage, rounded down, so it's never 100% too soon", () => {
-    expect(owingFace(totals(41900), limit(100000), null, true)).toEqual({ amount: fmt(41900, "ZAR"), line: "41% of your limit", over: false, fraction: 0.419 });
-    expect(owingFace(totals(99999), limit(100000), null, true).line).toBe("99% of your limit");
-    expect(owingFace(totals(100000), limit(100000), null, true)).toMatchObject({ line: "100% of your limit", over: false, fraction: 1 });
-    expect(owingFace(totals(29), limit(100), null, true).line).toBe("29% of your limit"); // 0.29 × 100 isn't quite 29 to a computer
+    expect(owingFace(totals(0), limit(100000))).toEqual({ amount: fmt(0, "ZAR"), line: "0% of your limit", over: false, fraction: 0 });
+    expect(owingFace(totals(41900), limit(100000))).toEqual({ amount: fmt(41900, "ZAR"), line: "41% of your limit", over: false, fraction: 0.419 });
+    expect(owingFace(totals(99999), limit(100000)).line).toBe("99% of your limit");
+    expect(owingFace(totals(100000), limit(100000))).toMatchObject({ line: "100% of your limit", over: false, fraction: 1 });
+    expect(owingFace(totals(29), limit(100)).line).toBe("29% of your limit"); // 0.29 × 100 isn't quite 29 to a computer
   });
 
   test("over it, by how much, with a full ring", () => {
-    expect(owingFace(totals(105000), limit(100000), null, true)).toMatchObject({ line: `${fmt(5000, "ZAR")} over your limit`, over: true, fraction: 1 });
+    expect(owingFace(totals(105000), limit(100000))).toMatchObject({ line: `${fmt(5000, "ZAR")} over your limit`, over: true, fraction: 1 });
+    expect(owingFace(totals(100001), limit(100000))).toMatchObject({ line: `${fmt(1, "ZAR")} over your limit`, over: true, fraction: 1 }); // a cent is over
   });
 
-  test("the amount always has the bills in it; the ring only when they count", () => {
-    expect(owingFace(totals(50000), limit(100000), bills(60000), true)).toMatchObject({ amount: fmt(110000, "ZAR"), over: true });
-    expect(owingFace(totals(50000), limit(100000), bills(60000), false)).toMatchObject({ amount: fmt(110000, "ZAR"), line: "50% of your limit" });
+  test("only what I owe friends in the main currency counts: not what I'm owed, nor other currencies", () => {
+    const mixed = totals(41900, { owed: 900000, owedGroups: 2, oweExtras: [{ currency: "EUR", minor: 500000 }] });
+    expect(owingFace(mixed, limit(100000))).toEqual({ amount: fmt(41900, "ZAR"), line: "41% of your limit", over: false, fraction: 0.419 });
   });
 
   test("no limit, or one in another currency, is just the amount", () => {
     const plain = { amount: fmt(50000, "ZAR"), line: null, over: false, fraction: 0 };
-    expect(owingFace(totals(50000), null, null, true)).toEqual(plain);
-    expect(owingFace(totals(50000), { currency: "EUR", minor: 100 }, null, true)).toEqual(plain);
+    expect(owingFace(totals(50000), null)).toEqual(plain);
+    expect(owingFace(totals(50000), limit(100, "EUR"))).toEqual(plain);
+    // the main currency changed under a saved limit: nothing is converted
+    expect(owingFace(totals(500, { main: "EUR" }), limit(100000))).toEqual({ amount: fmt(500, "EUR"), line: null, over: false, fraction: 0 });
   });
 });

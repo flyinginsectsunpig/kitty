@@ -1,5 +1,4 @@
-import { coinTotals } from "@kitty/core";
-import { useCachedLoad } from "../../../hooks/useCachedLoad";
+import { useGroupBalances } from "../../../home/useGroupBalances";
 import { formatMoney } from "@kitty/money";
 import { Link, type Href } from "expo-router";
 import { Pressable, Text, View } from "react-native";
@@ -28,13 +27,12 @@ export default function AccountScreen() {
   const { signOutSafely } = useOffline();
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
   const news = useLoad(() => ledger.GET("/me/notifications"), [ledger]);
-  const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
-  const main = coinTotals(groups.data ?? []).main;
+  const { main, ready } = useGroupBalances();
   const { limit, loaded } = useOwingLimit();
   useReloadOnReturn(news.reload); // back from changing one of them
 
   // Until groups load the main currency isn't known: show the saved limit as it is rather than "Off".
-  const limitText = limit && (groups.data === null || limit.currency === main) ? formatMoney(limit.minor, limit.currency) : "Off";
+  const limitText = limit && (!ready || limit.currency === main) ? formatMoney(limit.minor, limit.currency) : "Off";
 
   return (
     <BandPage

@@ -10,7 +10,7 @@ import { coinFaces } from "../../../home/faces";
 import { greeting } from "../../../home/greeting";
 import { TellKitty, TopGroups, Welcome } from "../../../home/HomeParts";
 import { useOwingLimit } from "../../../home/limit";
-import { useCachedLoad } from "../../../hooks/useCachedLoad";
+import { useGroupBalances } from "../../../home/useGroupBalances";
 import { useLoad } from "../../../hooks/useLoad";
 import { usePullToRefresh } from "../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
@@ -27,7 +27,7 @@ export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const ledger = useLedger();
   const { queue, syncNow, online } = useOffline();
-  const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
+  const { groups } = useGroupBalances();
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
   const { limit } = useOwingLimit();
   const pull = usePullToRefresh(() => syncNow().finally(() => groups.reload()));
