@@ -42,32 +42,22 @@ public class SchemaTests(LedgerApiFactory factory)
     }
 
     [Fact]
-    public async Task Personal_bills_and_pay_are_stored_and_a_bill_is_paid_at_most_once_per_due_date()
+    public async Task Retired_personal_tables_are_absent_after_migrations_and_group_tables_remain()
     {
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
         var ct = TestContext.Current.CancellationToken;
-        var now = DateTimeOffset.UtcNow;
 
-        var user = new User { Id = Guid.NewGuid(), KeycloakSub = $"sub-{Guid.NewGuid()}", DisplayName = "Zee", Email = null };
-        var rent = new Bill
-        {
-            Id = Guid.NewGuid(), UserId = user.Id, Name = "Rent", ExpectedMinor = 600000, Currency = "ZAR", Varies = false,
-            Repeat = BillRepeat.Monthly, DayOfMonth = 1, CreatedAt = now,
-        };
-        var service = new Bill
-        {
-            Id = Guid.NewGuid(), UserId = user.Id, Name = "Car service", ExpectedMinor = 250000, Currency = "ZAR", Varies = true,
-            Repeat = BillRepeat.Once, OnDate = new DateOnly(2027, 3, 3), CreatedAt = now,
-        };
-        db.AddRange(user, rent, service,
-            new PaySettings { UserId = user.Id, PayMinor = 1800000, Currency = "ZAR", Payday = 25 },
-            new BillPayment { BillId = rent.Id, DueOn = new DateOnly(2026, 12, 1), ActualMinor = 600000, PaidAt = now });
-        Assert.Equal(5, await db.SaveChangesAsync(ct));
+        Assert.Empty(await db.Database.GetPendingMigrationsAsync(ct));
+        // Group tables in the same query prove it looks in the right schema, so the retired ones being missing means something.
+        var present = await db.Database.SqlQueryRaw<string>("""
+            SELECT table_name::text AS "Value" FROM information_schema.tables
+            WHERE table_schema = current_schema()
+              AND table_name IN ('Bills', 'BillPayments', 'PaySettings',
+                                 'Groups', 'Expenses', 'PlanBoards', 'PlanRecords', 'RecurringSchedules', 'SupportingDocuments')
+            """).ToListAsync(ct);
 
-        using var again = factory.Services.CreateScope(); // a fresh context, so the database's key is what refuses it
-        var db2 = again.ServiceProvider.GetRequiredService<LedgerDbContext>();
-        db2.Add(new BillPayment { BillId = rent.Id, DueOn = new DateOnly(2026, 12, 1), ActualMinor = 1, PaidAt = now });
-        await Assert.ThrowsAsync<DbUpdateException>(() => db2.SaveChangesAsync(ct));
+        string[] expected = ["Expenses", "Groups", "PlanBoards", "PlanRecords", "RecurringSchedules", "SupportingDocuments"];
+        Assert.Equal(expected, present.Order(StringComparer.Ordinal));
     }
 }

@@ -17,8 +17,8 @@ const routes = {
 const ME = { id: "m1", displayName: "Sam Smith", email: "sam@example.com" };
 const summary = (id: string, name: string, netMinor: number) => ({ id, name, baseCurrency: "ZAR", memberCount: 3, myNet: netMinor ? [{ currency: "ZAR", netMinor }] : [] });
 
-function ledger(groups: unknown[], down = false, personal?: Handler) {
-  const routes: Record<string, Handler> = { "GET /groups": () => json(200, groups), "GET /me": () => json(200, ME), ...(personal ? { "GET /me/personal": personal } : {}) };
+function ledger(groups: unknown[], down = false) {
+  const routes: Record<string, Handler> = { "GET /groups": () => json(200, groups), "GET /me": () => json(200, ME) };
   return fakeLedger(Object.fromEntries(Object.entries(routes).map(([k, h]) => [k, (req: Request) => (down ? Promise.reject(new TypeError("Network request failed")) : h(req))]))).client;
 }
 const reduceMotion = (on: boolean) => jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(on);
@@ -110,27 +110,3 @@ test("owing only, the coin shows what I owe and doesn't flip", async () => {
   expect(await screen.findByLabelText(`You owe ${fmt(36700, "ZAR")}.`)).toBeTruthy();
   expect(screen.queryByRole("button", { name: /^You owe/ })).toBeNull();
 });
-
-describe("bills and pay stay off Home", () => {
-  const rent = { id: "r1", name: "Rent", expectedMinor: 600000, currency: "ZAR", varies: false, repeat: "monthly", dayOfMonth: 1, onDate: null, dueOn: "2026-12-01", paid: false, actualMinor: null, paidDueOn: null, removed: false };
-  const personal = (pay: unknown = null) => () => json(200, { pay, period: { start: "2026-12-01", end: "2026-12-31" }, bills: [rent], later: [] });
-
-  test("the coin counts only what's between me and friends", async () => {
-    await renderApp(routes, ledger([summary("a", "Flat", -36700)], false, personal({ payMinor: 1800000, currency: "ZAR", payday: 1 })), "/home");
-    expect(await screen.findByText("You owe")).toBeTruthy();
-    await act(async () => {}); // let any other request settle before looking for what isn't there
-    expect(screen.getByText(fmt(36700, "ZAR"))).toBeTruthy();
-    expect(screen.queryByText(fmt(636700, "ZAR"))).toBeNull();
-    expect(screen.queryByText(`${fmt(36700, "ZAR")} friends · ${fmt(600000, "ZAR")} bills`)).toBeNull();
-    expect(screen.queryByText("Left of your pay")).toBeNull();
-  });
-
-  test("with bills but no groups yet, the welcome's coin is all square", async () => {
-    await renderApp(routes, ledger([], false, personal()), "/home");
-    expect(await screen.findByText("Start your first group")).toBeTruthy();
-    await act(async () => {});
-    expect(screen.getByText("All square")).toBeTruthy();
-    expect(screen.queryByText(`${fmt(600000, "ZAR")} in bills`)).toBeNull();
-  });
-});
-

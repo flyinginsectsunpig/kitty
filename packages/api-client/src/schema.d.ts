@@ -100,86 +100,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/me/personal": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get: operations["GetPersonal"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/bills": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["CreateBill"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/bills/{billId}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["UpdateBill"];
-        post?: never;
-        delete: operations["DeleteBill"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/bills/{billId}/payments/{dueOn}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["PayBill"];
-        post?: never;
-        delete: operations["UnpayBill"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/me/pay": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put: operations["SetPay"];
-        post?: never;
-        delete: operations["ClearPay"];
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/groups": {
         parameters: {
             query?: never;
@@ -949,28 +869,6 @@ export interface components {
             currencies: components["schemas"]["CurrencyBalanceDto"][];
             converted: null | components["schemas"]["ConvertedBalanceDto"];
         };
-        BillLineDto: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: int64 */
-            expectedMinor: number;
-            currency: string;
-            varies: boolean;
-            repeat: string;
-            /** Format: int32 */
-            dayOfMonth: null | number;
-            /** Format: date */
-            onDate: null | string;
-            /** Format: date */
-            dueOn: string;
-            paid: boolean;
-            /** Format: int64 */
-            actualMinor: null | number;
-            /** Format: date */
-            paidDueOn: null | string;
-            removed: boolean;
-        };
         CategoryTotalDto: {
             category: string;
             total: components["schemas"]["MoneyDto"];
@@ -1011,22 +909,6 @@ export interface components {
             expenseId: string;
             description: string;
             amount: components["schemas"]["MoneyDto"];
-        };
-        CreateBillDto: {
-            /** Format: uuid */
-            id: string;
-            name: string;
-            /** Format: int64 */
-            expectedMinor: number;
-            currency: string;
-            varies: boolean;
-            repeat: string;
-            /** Format: int32 */
-            dayOfMonth: null | number;
-            /** Format: date */
-            onDate: null | string;
-            /** Format: date */
-            today: string;
         };
         CreateGroupDto: {
             /** Format: uuid */
@@ -1376,17 +1258,6 @@ export interface components {
             /** Format: int64 */
             value: null | number;
         };
-        PayBillDto: {
-            /** Format: int64 */
-            actualMinor: number;
-        };
-        PayDto: {
-            /** Format: int64 */
-            payMinor: number;
-            currency: string;
-            /** Format: int32 */
-            payday: number;
-        };
         PayerDto: {
             /** Format: uuid */
             memberId: string;
@@ -1398,18 +1269,6 @@ export interface components {
             memberId: string;
             name: string;
             paid: components["schemas"]["MoneyDto"];
-        };
-        PeriodDto: {
-            /** Format: date */
-            start: string;
-            /** Format: date */
-            end: string;
-        };
-        PersonalDto: {
-            pay: null | components["schemas"]["PayDto"];
-            period: components["schemas"]["PeriodDto"];
-            bills: components["schemas"]["BillLineDto"][];
-            later: components["schemas"]["BillLineDto"][];
         };
         PlanCommand: {
             /** Format: uuid */
@@ -1766,20 +1625,6 @@ export interface components {
             /** Format: int64 */
             amountMinor: number;
         };
-        UpdateBillDto: {
-            name: string;
-            /** Format: int64 */
-            expectedMinor: number;
-            currency: string;
-            varies: boolean;
-            repeat: string;
-            /** Format: int32 */
-            dayOfMonth: null | number;
-            /** Format: date */
-            onDate: null | string;
-            /** Format: date */
-            today: string;
-        };
         UpdateGroupDto: {
             name?: null | string;
             colour?: null | string;
@@ -2023,186 +1868,6 @@ export interface operations {
                 "application/json": components["schemas"]["ForgetDeviceDto"];
             };
         };
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    GetPersonal: {
-        parameters: {
-            query?: {
-                today?: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PersonalDto"];
-                };
-            };
-        };
-    };
-    CreateBill: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["CreateBillDto"];
-            };
-        };
-        responses: {
-            /** @description Created */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillLineDto"];
-                };
-            };
-        };
-    };
-    UpdateBill: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                billId: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["UpdateBillDto"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["BillLineDto"];
-                };
-            };
-        };
-    };
-    DeleteBill: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                billId: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    PayBill: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                billId: string;
-                dueOn: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PayBillDto"];
-            };
-        };
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    UnpayBill: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                billId: string;
-                dueOn: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description No Content */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-        };
-    };
-    SetPay: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["PayDto"];
-            };
-        };
-        responses: {
-            /** @description OK */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["PayDto"];
-                };
-            };
-        };
-    };
-    ClearPay: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
         responses: {
             /** @description No Content */
             204: {
