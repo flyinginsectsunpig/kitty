@@ -1,9 +1,14 @@
+import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { switchGroupKind } from "@/app/groups/[id]/(group)/planning/actions";
 import { createGroup } from "@/app/groups/actions";
+import GroupsPage from "@/app/groups/page";
 import { GroupKindPicker } from "@/components/group/GroupKindPicker";
 
-const { post, redirect } = vi.hoisted(() => ({
+const { get, patch, post, redirect } = vi.hoisted(() => ({
+  get: vi.fn(),
+  patch: vi.fn(),
   post: vi.fn(),
   // Like Next's: it throws, so nothing after it runs.
   redirect: vi.fn((url: string): never => {
@@ -12,9 +17,20 @@ const { post, redirect } = vi.hoisted(() => ({
 }));
 vi.mock("next/navigation", () => ({ redirect }));
 vi.mock("@/lib/ledger", () => ({
-  getLedger: async () => ({ POST: post }),
+  getLedger: async () => ({ GET: get, PATCH: patch, POST: post }),
   problemCode: (error?: { code?: string }) => error?.code ?? "unexpected",
+  unwrap: (result: { data?: unknown }) => result.data,
 }));
+// The list page's frame and links, as plain markup.
+vi.mock("next/link", async () => {
+  const { createElement } = await import("react");
+  return { default: ({ href, className, children }: { href: string; className?: string; children?: ReactNode }) => createElement("a", { href, className }, children) };
+});
+vi.mock("@/components/frame/PlainPage", async () => {
+  const { createElement } = await import("react");
+  return { PlainPage: ({ title, children }: { title: string; children?: ReactNode }) => createElement("main", null, createElement("h1", null, title), children) };
+});
+vi.mock("@/components/PlainEntry", () => ({ PlainEntry: () => null }));
 
 const words = (markup: string) => markup.replace(/<[^>]*>/g, " ").replaceAll("&#x27;", "'").replace(/\s+/g, " ").trim();
 const radios = (markup: string) =>
@@ -76,8 +92,11 @@ describe("creating a group", () => {
     redirect.mockClear();
   });
 
-  test.each(["casual", "household"])("posts the picked kind, %s, with the form's id, name, currency and key, then opens the group", async (kind) => {
-    await expect(createGroup(form({ kind }))).rejects.toMatchObject({ url: "/groups/g1" });
+  test.each([
+    ["casual", "/groups/g1"],
+    ["household", "/groups/g1/planning"],
+  ])("posts the picked kind, %s, with the form's id, name, currency and key, then opens the group at %s", async (kind, url) => {
+    await expect(createGroup(form({ kind }))).rejects.toMatchObject({ url });
     expect(post).toHaveBeenCalledOnce();
     expect(post).toHaveBeenCalledWith("/groups", sent(kind));
   });
@@ -102,5 +121,76 @@ describe("creating a group", () => {
     post.mockResolvedValue({ error: { code: "validation_failed" } });
     await expect(createGroup(form({ kind: "household" }))).rejects.toMatchObject({ url: "/groups/new?error=validation_failed" });
     expect(redirect).toHaveBeenCalledOnce();
+  });
+});
+
+describe("the groups list", () => {
+  test("opens a household on its plans, and every other group, even one listed before kinds, on the group itself", async () => {
+    get.mockReset().mockResolvedValue({
+      data: [
+        { id: "g1", name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [], kind: "household", coordinatorMemberId: null },
+        { id: "g2", name: "Trip", baseCurrency: "ZAR", memberCount: 2, myNet: [], kind: "casual", coordinatorMemberId: null },
+        { id: "g3", name: "Old", baseCurrency: "ZAR", memberCount: 2, myNet: [] },
+        { id: "g4", name: "Odd", baseCurrency: "ZAR", memberCount: 2, myNet: [], kind: "personal", coordinatorMemberId: null },
+      ],
+    });
+    const markup = renderToStaticMarkup(await GroupsPage());
+    expect([...markup.matchAll(/href="([^"]*)"/g)].map(([, href]) => href)).toEqual([
+      "/groups/new", "/groups/g1/planning", "/groups/g2", "/groups/g3", "/groups/g4",
+    ]);
+    expect(get).toHaveBeenCalledWith("/groups");
+  });
+});
+
+const G = "11111111-1111-4111-8111-111111111111";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const answer = (status: number, data?: unknown, error?: unknown) => ({ data, error, response: new Response(null, { status }) });
+
+describe("switching a group's kind", () => {
+  beforeEach(() => {
+    patch.mockReset().mockResolvedValue(answer(200, { id: G }));
+  });
+
+  test.each(["household", "casual"])("asks the ledger to make the group %s, with a fresh key each time, and says it worked only when the ledger does", async (kind) => {
+    expect(await switchGroupKind(G, kind)).toEqual({ ok: true });
+    expect(await switchGroupKind(G, kind)).toEqual({ ok: true });
+    expect(patch).toHaveBeenCalledTimes(2);
+    const [route, first] = patch.mock.calls[0]!;
+    const [, second] = patch.mock.calls[1]!;
+    expect(route).toBe("/groups/{groupId}");
+    expect(first).toEqual({ params: { path: { groupId: G } }, body: { kind }, headers: { "Idempotency-Key": expect.stringMatching(UUID) } });
+    expect(second.headers["Idempotency-Key"]).toMatch(UUID);
+    expect(second.headers["Idempotency-Key"]).not.toBe(first.headers["Idempotency-Key"]);
+  });
+
+  test.each([
+    ["a group id that isn't a UUID", "g1", "household"],
+    ["a group id that reaches for another path", `${G}/members`, "household"],
+    ["a capitalised kind", G, "Household"],
+    ["an unknown kind", G, "personal"],
+    ["no kind", G, undefined],
+  ])("%s is refused before reaching the ledger", async (_, id, kind) => {
+    expect(await switchGroupKind(id, kind)).toEqual({ error: "Kitty couldn't switch this group. Refresh and try again." });
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [403, "household", "Only the person who created this group can make it a household."],
+    [403, "casual", "Only the coordinator can switch this household back to Casual."],
+    [409, "casual", "Empty every pot first, then switch back to Casual. Refresh to check what's still held."],
+    [409, "household", "This group changed. Refresh and check its type before trying again."],
+    [404, "casual", "This group is no longer available to you."],
+  ])("a %i refusal of %s says what to do, in Kitty's words rather than the ledger's", async (status, kind, said) => {
+    patch.mockResolvedValue(answer(status, undefined, { code: "refused", detail: "Sam still holds R 500,00 in House pot" }));
+    const result = await switchGroupKind(G, kind);
+    expect(result).toEqual({ error: said });
+    expect(JSON.stringify(result)).not.toMatch(/Sam|500/);
+  });
+
+  test("a call that never comes back says to check the connection and refresh, not that it failed", async () => {
+    patch.mockRejectedValue(new TypeError("fetch failed"));
+    expect(await switchGroupKind(G, "household")).toEqual({
+      error: "Couldn't reach Kitty. Check your connection, then refresh to see whether the group switched.",
+    });
   });
 });

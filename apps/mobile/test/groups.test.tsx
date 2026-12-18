@@ -10,6 +10,7 @@ const routes = {
   "(app)/(tabs)/groups": GroupsIndex,
   "(app)/groups/new": NewGroup,
   "(app)/groups/[id]/index": () => <Text>Group home</Text>,
+  "(app)/groups/[id]/planning": () => <Text>Group plans</Text>,
 };
 
 test("lists groups with each balance formatted in the group currency", async () => {
@@ -56,6 +57,26 @@ test("each group row shows its kind, and one cached before kinds, or of a kind t
   expect(screen.getAllByText("Household")).toHaveLength(1);
   expect(screen.getAllByText("Casual")).toHaveLength(3);
   expect(screen.getByRole("link", { name: /^Flat 4B, 3 people, Settled up$/ })).toBeTruthy(); // the sentence itself is unchanged
+});
+
+const kinded = [
+  { id: "g1", name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [], kind: "household", coordinatorMemberId: null },
+  { id: "g2", name: "Trip", baseCurrency: "ZAR", memberCount: 2, myNet: [], kind: "casual", coordinatorMemberId: null },
+  { id: "g3", name: "Old", baseCurrency: "ZAR", memberCount: 2, myNet: [] },
+  { id: "g4", name: "Odd", baseCurrency: "ZAR", memberCount: 2, myNet: [], kind: "personal", coordinatorMemberId: null },
+];
+
+test.each([
+  ["a household opens on its plans", "Flat 4B", "/groups/g1/planning", "Group plans"],
+  ["a casual group opens on the group", "Trip", "/groups/g2", "Group home"],
+  ["a group cached before kinds opens on the group", "Old", "/groups/g3", "Group home"],
+  ["a group of a kind this app doesn't know opens on the group", "Odd", "/groups/g4", "Group home"],
+])("%s", async (_, name, path, landing) => {
+  const { client } = fakeLedger({ "GET /groups": () => json(200, kinded) });
+  const { app } = await renderApp(routes, client, "/groups");
+  await fireEvent.press(await screen.findByRole("link", { name: new RegExp(`^${name}, `) }));
+  await waitFor(() => expect(app.getPathname()).toBe(path));
+  expect(await screen.findByText(landing)).toBeTruthy();
 });
 
 // Groups come with no colour until someone picks one; a list cached before the field existed has no `colour` at all.
@@ -204,10 +225,10 @@ test("choosing Household posts it with the group's id, name, currency and key, a
   expect(calls).toHaveLength(0);
   await fireEvent.changeText(screen.getByLabelText("Name"), "Flat 4B");
   await fireEvent.press(screen.getByText("Create group"));
-  await waitFor(() => expect(app.getPathname()).toMatch(/^\/groups\/[0-9a-f-]{36}$/));
+  await waitFor(() => expect(app.getPathname()).toMatch(/^\/groups\/[0-9a-f-]{36}\/planning$/));
   const posts = calls.filter((c) => c.method === "POST");
   expect(posts).toHaveLength(1);
   expect(posts[0]!.body).toEqual({ id: app.getPathname().split("/")[2], name: "Flat 4B", baseCurrency: "ZAR", kind: "household" });
   expect(posts[0]!.headers.get("Idempotency-Key")).toMatch(/^[0-9a-f-]{36}$/);
-  expect(await screen.findByText("Group home")).toBeTruthy();
+  expect(await screen.findByText("Group plans")).toBeTruthy(); // a household opens on its plans
 });

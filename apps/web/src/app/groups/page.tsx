@@ -1,4 +1,4 @@
-import { groupDefaults, isGroupKind } from "@kitty/core";
+import { groupDefaults, groupEntry, isGroupKind } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import Link from "next/link";
 import { PlainPage } from "@/components/frame/PlainPage";
@@ -23,7 +23,7 @@ export default async function GroupsPage() {
         <ul className="space-y-3">
           {groups.map((g) => (
             <li key={g.id}>
-              <Link href={`/groups/${g.id}`} className="card flex items-center justify-between hover:border-brand-500">
+              <Link href={groupEntry(g).path} className="card flex items-center justify-between hover:border-brand-500">
                 <div>
                   <p className="font-semibold">{g.name}</p>
                   <p className="text-sm text-stone-500">

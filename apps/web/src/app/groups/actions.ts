@@ -1,6 +1,6 @@
 "use server";
 
-import { isGroupKind } from "@kitty/core";
+import { groupEntry, isGroupKind } from "@kitty/core";
 import { redirect } from "next/navigation";
 import { getLedger, problemCode } from "@/lib/ledger";
 
@@ -26,7 +26,7 @@ export async function createGroup(form: FormData) {
     ...(await keyed(form)),
   });
   if (error) redirect(`/groups/new?error=${problemCode(error)}`);
-  redirect(`/groups/${id}`);
+  redirect(groupEntry({ id, kind }).path);
 }
 
 export async function acceptInvite(form: FormData) {

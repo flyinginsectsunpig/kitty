@@ -1,5 +1,5 @@
 import type { GroupSummaryDto } from "@kitty/api-client";
-import { groupDefaults, isGroupKind } from "@kitty/core";
+import { groupDefaults, groupEntry, isGroupKind } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
@@ -7,7 +7,7 @@ import { useBand } from "../groups/colour";
 import { font, makeStyles, radius, space } from "../theme";
 import { Card } from "./Screen";
 
-/** One group in a list (the Groups tab, Home's top groups): its name, kind, size and my balance, opening the group. */
+/** One group in a list (the Groups tab, Home's top groups): its name, kind, size and my balance, opening the group where its kind lands. */
 export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
   const styles = useStyles();
   const band = useBand(g);
@@ -19,7 +19,7 @@ export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
       ? ["Settled up"]
       : g.myNet.map((n) => `${n.netMinor > 0 ? "You're owed" : "You owe"} ${formatMoney(Math.abs(n.netMinor), n.currency)}`);
   return (
-    <Link href={{ pathname: "/groups/[id]", params: { id: g.id } }} asChild>
+    <Link href={{ pathname: groupEntry(g).pathname, params: { id: g.id } }} asChild>
       <Pressable accessibilityRole="link" accessibilityLabel={[g.name, people, ...balances].join(", ")} accessibilityHint={`${kind} group`}>
         {({ pressed }) => (
           <Card>

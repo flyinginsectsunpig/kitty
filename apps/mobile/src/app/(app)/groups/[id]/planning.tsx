@@ -3,7 +3,7 @@ import { formatMoney } from "@kitty/money";
 import { hasPlanEvidence, planActions, planForm, planHints, planLabels, planSummary, planTabs, takePlanDraft, rememberPlanSplit,
   type Plan, type PlanEditor, type PlanEvent, type PlanInput, type PlanItem, type PlanTab } from "@kitty/core";
 import { useEffect, useState } from "react";
-import { planning } from "@kitty/core";
+import { groupDefaults, groupKindSwitch, groupKindSwitchError, planning, type GroupKind } from "@kitty/core";
 import { randomUUID } from "expo-crypto";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useRef } from "react";
@@ -43,6 +43,8 @@ function Board({group,initial,expenses}:{group:GroupDto;initial:Plan;expenses:Ex
   const [editor,edit] = useState<PlanEditor>();
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
+  const [confirming,setConfirming] = useState(false);
+  const sending = useRef(false); // a second press while a switch is on its way does nothing
   useEffect(() => {
     const draft = takePlanDraft(group.id, initial);
     if (draft) {
@@ -57,9 +59,10 @@ function Board({group,initial,expenses}:{group:GroupDto;initial:Plan;expenses:Ex
   const form = editor && planForm(editor,plan,group.members,expenses);
   const start = (action:string,item?:PlanItem,event?:PlanEvent) => {
     setMessage("");
+    setConfirming(false);
     edit({action,item,event,values:{}});
   };
-  const changeTab = (key: PlanTab) => { select(key); setMessage(""); edit(undefined); };
+  const changeTab = (key: PlanTab) => { select(key); setMessage(""); edit(undefined); setConfirming(false); };
   const items = plan.items.filter(i=>i.kind===tab);
   const monthAt = (n:number) => {
     const date = new Date(plan.month+"-01T00:00:00Z");
@@ -102,6 +105,32 @@ function Board({group,initial,expenses}:{group:GroupDto;initial:Plan;expenses:Ex
       void reload();
     } finally {setBusy(false);scroll.current?.scrollTo({y:0,animated:false});}
   }
+  const kindNow: GroupKind = plan.household ? "household" : "casual";
+  const change = groupKindSwitch(plan.household ? "casual" : "household");
+  // The way back is offered only to the coordinator. Anyone may ask for a household; the ledger refuses all but the creator.
+  const canSwitch = !plan.household || plan.coordinatorId===plan.meId;
+  async function switchKind() {
+    if(sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    try {
+      let said = groupKindSwitchError(0,change.to);
+      let switched = false;
+      try {
+        const {data,response} = await ledger.PATCH("/groups/{groupId}",{params:{path:{groupId:group.id}},body:{kind:change.to},
+          headers:{"Idempotency-Key":randomUUID()}});
+        switched = !!data;
+        said = data ? change.done : groupKindSwitchError(response.status,change.to);
+      } catch { /* no answer from the ledger: keep the connection message */ }
+      // Read the plan and the group again either way, so nothing after this is based on the board from before.
+      try { setPlan(await planning(ledger,group.id,randomUUID).read(plan.month)); }
+      catch { if(switched) said += " Refresh before making changes."; }
+      try { await reload(); } catch { /* the group's screens say when it can't load */ }
+      setMessage(said);
+      setConfirming(false);
+      edit(undefined);
+    } finally {sending.current=false;setBusy(false);scroll.current?.scrollTo({y:0,animated:false});}
+  }
   const chip = (key:string,label:string,press:()=>void,selected=false) =>
     <Pressable key={key} disabled={busy} accessibilityRole="button" accessibilityState={{selected,disabled:busy}}
       onPress={press} style={[styles.chip,selected && styles.active]}>
@@ -139,7 +168,19 @@ function Board({group,initial,expenses}:{group:GroupDto;initial:Plan;expenses:Ex
         <Text style={styles.text}>{plan.reminders?"Reminders on":"Reminders off"}</Text>{act("reminders")}
         <Text style={styles.muted}>Members can see the full shared history, including earlier purchases and contributions. Personal bills and income stay private.</Text>
         {plan.coordinatorId ? <><Text style={styles.text}>Coordinator · {name(plan.coordinatorId)}</Text>
-          {plan.coordinatorId===plan.meId && <View style={styles.row}>{act("transfer")}{act("remove")}</View>}</> : act("household")}
+          {plan.coordinatorId===plan.meId && <View style={styles.row}>{act("transfer")}{act("remove")}</View>}</> : null}
+        <Text style={styles.text}>{"Group type · "+groupDefaults(kindNow).wording.name}</Text>
+        {confirming ? <View style={styles.stack}>
+          <Text accessibilityRole="header" style={styles.title}>{change.title}</Text>
+          {change.consequences.map(c=><Text key={c} style={styles.text}>{c}</Text>)}
+          <View style={styles.row}>
+            <Pressable disabled={busy} accessibilityRole="button" accessibilityState={{disabled:busy,busy}}
+              onPress={()=>void switchKind()} style={[styles.chip,styles.active]}>
+              <Text style={styles.selected}>{change.confirm}</Text>
+            </Pressable>
+            {chip("keep",change.keep,()=>setConfirming(false))}
+          </View>
+        </View> : canSwitch && chip("switch",change.offer,()=>{setMessage("");setConfirming(true);})}
       </View> : tab==="history" ? <>
         {!history.length && <Text style={styles.muted}>Activity will appear here.</Text>}
         {history.slice(0,limit).map(e=><View key={e.id} style={styles.card}>

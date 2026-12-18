@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { GROUP_KINDS, groupDefaults, isGroupKind } from "../src/group/kind.ts";
+import { GROUP_KINDS, groupDefaults, groupEntry, groupKindSwitch, groupKindSwitchError, isGroupKind } from "../src/group/kind.ts";
 
 // Runs under plain `node --test`; the package's Vitest run also collects *.test.mjs, so hand it its own runner there.
 const { describe, test } = process.env.VITEST ? await import("vitest") : await import("node:test");
@@ -196,6 +196,85 @@ describe("the defaults", () => {
   test("hold no money or authorization data", () => {
     for (const d of [casual, household]) {
       for (const key of keysDeep(d)) assert.doesNotMatch(key, /amount|minor|currency|member|role|permission|coordinator|auto|subscri/i, key);
+    }
+  });
+});
+
+describe("opening a group", () => {
+  const casualEntry = { pathname: "/groups/[id]", path: "/groups/g1" };
+
+  test("a household opens on its plans", () => {
+    assert.deepEqual(groupEntry({ id: "g1", kind: "household" }), { pathname: "/groups/[id]/planning", path: "/groups/g1/planning" });
+  });
+
+  test("a casual group opens on the group itself", () => {
+    assert.deepEqual(groupEntry({ id: "g1", kind: "casual" }), casualEntry);
+  });
+
+  test("a group cached before kinds, or of a kind this app doesn't know, opens as a casual one does", () => {
+    assert.deepEqual(groupEntry({ id: "g1" }), casualEntry);
+    for (const kind of invalid) assert.deepEqual(groupEntry({ id: "g1", kind }), casualEntry);
+  });
+
+  test("a group id stays one segment of the path", () => {
+    const id = "6f1c2d3e-4b5a-4c6d-8e7f-0a1b2c3d4e5f";
+    assert.equal(groupEntry({ id, kind: "casual" }).path, `/groups/${id}`);
+    assert.equal(groupEntry({ id, kind: "household" }).path, `/groups/${id}/planning`);
+    assert.equal(groupEntry({ id: "a/../b?c#d", kind: "household" }).path, "/groups/a%2F..%2Fb%3Fc%23d/planning");
+  });
+});
+
+describe("switching kinds", () => {
+  const invites = "Open invites to this group expire. Send new ones after switching.";
+  const creator = "Only the person who created the group can make it a household.";
+  const coordinator = "Only the coordinator can switch a household back to Casual, and only once every pot is empty.";
+
+  test("to Household names it, says what changes, and offers a way to keep Casual", () => {
+    assert.deepEqual(groupKindSwitch("household"), {
+      to: "household", offer: "Switch to Household", title: "Switch to Household?", consequences: [invites, creator, coordinator],
+      confirm: "Yes, switch to Household", keep: "Keep Casual", done: "This group is now Household.",
+    });
+  });
+
+  test("to Casual leads with who may go back and when, and offers a way to keep Household", () => {
+    assert.deepEqual(groupKindSwitch("casual"), {
+      to: "casual", offer: "Switch to Casual", title: "Switch to Casual?", consequences: [invites, coordinator, creator],
+      confirm: "Yes, switch to Casual", keep: "Keep Household", done: "This group is now Casual.",
+    });
+  });
+
+  test("is frozen, so one screen can't change what another says", () => {
+    assertDeepFrozen(groupKindSwitch("household"));
+    assertDeepFrozen(groupKindSwitch("casual"));
+  });
+
+  test("throws for anything but a kind rather than guessing one", () => {
+    for (const value of invalid) assert.throws(() => groupKindSwitch(value), { name: "TypeError", message: /Unknown group kind/ });
+  });
+});
+
+describe("a switch that didn't happen", () => {
+  test("a refusal says who may make a household, and who may switch back", () => {
+    assert.equal(groupKindSwitchError(403, "household"), "Only the person who created this group can make it a household.");
+    assert.equal(groupKindSwitchError(403, "casual"), "Only the coordinator can switch this household back to Casual.");
+  });
+
+  test("a conflict asks to empty the pots before going back, or to check a group that changed", () => {
+    assert.equal(groupKindSwitchError(409, "casual"), "Empty every pot first, then switch back to Casual. Refresh to check what's still held.");
+    assert.equal(groupKindSwitchError(409, "household"), "This group changed. Refresh and check its type before trying again.");
+  });
+
+  test("a group that's gone, an ended session and no connection each say what to do next", () => {
+    for (const to of GROUP_KINDS) {
+      assert.equal(groupKindSwitchError(404, to), "This group is no longer available to you.");
+      assert.equal(groupKindSwitchError(401, to), "Your session ended. Sign in again, then try the switch again.");
+      assert.equal(groupKindSwitchError(0, to), "Couldn't reach Kitty. Check your connection, then refresh to see whether the group switched.");
+    }
+  });
+
+  test("anything else asks for a refresh, without passing on the status", () => {
+    for (const status of [400, 422, 429, 500, 503]) {
+      for (const to of GROUP_KINDS) assert.equal(groupKindSwitchError(status, to), "Kitty couldn't switch this group. Refresh and try again.");
     }
   });
 });

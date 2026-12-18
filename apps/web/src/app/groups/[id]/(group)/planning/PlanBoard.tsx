@@ -4,10 +4,11 @@ import type { ExpenseDto, GroupDto } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { hasPlanEvidence, planActions, planForm, planHints, planLabels, planSummary, planTabs, takePlanDraft, rememberPlanSplit,
   type Plan, type PlanEditor, type PlanEvent, type PlanInput, type PlanItem, type PlanTab } from "@kitty/core";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { groupDefaults, groupKindSwitch, groupKindSwitchError, type GroupKind } from "@kitty/core";
 import { useRouter } from "next/navigation";
 import { Documents } from "@/components/group/Documents";
-import { updatePlan } from "./actions";
+import { switchGroupKind, updatePlan } from "./actions";
 
 export function PlanBoard({group, initial, expenses}:{group:GroupDto;initial:Plan;expenses:ExpenseDto[]}) {
   const [plan,setPlan] = useState(initial);
@@ -15,6 +16,10 @@ export function PlanBoard({group, initial, expenses}:{group:GroupDto;initial:Pla
   const [editor,edit] = useState<PlanEditor>();
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
+  const [confirming,setConfirming] = useState(false);
+  const sending = useRef(false); // a second press while a switch is on its way does nothing
+  const confirmHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => { if (confirming) confirmHeading.current?.focus(); },[confirming]);
   useEffect(() => {
     const draft = takePlanDraft(group.id, initial);
     if (draft) {
@@ -29,9 +34,10 @@ export function PlanBoard({group, initial, expenses}:{group:GroupDto;initial:Pla
   const form = editor && planForm(editor,plan,group.members,expenses);
   const start = (action:string,item?:PlanItem,event?:PlanEvent) => {
     setMessage("");
+    setConfirming(false);
     edit({action,item,event,values:{}});
   };
-  const changeTab = (key: PlanTab) => { select(key); setMessage(""); edit(undefined); };
+  const changeTab = (key: PlanTab) => { select(key); setMessage(""); edit(undefined); setConfirming(false); };
   const items = plan.items.filter(i=>i.kind===tab);
   const monthAt = (n:number) => {
     const date = new Date(plan.month+"-01T00:00:00Z");
@@ -69,6 +75,33 @@ export function PlanBoard({group, initial, expenses}:{group:GroupDto;initial:Pla
     } catch { setMessage("Check your connection and refresh before retrying."); }
     finally { setBusy(false); }
   }
+  const kindNow: GroupKind = plan.household ? "household" : "casual";
+  const change = groupKindSwitch(plan.household ? "casual" : "household");
+  // The way back is offered only to the coordinator. Anyone may ask for a household; the ledger refuses all but the creator.
+  const canSwitch = !plan.household || plan.coordinatorId===plan.meId;
+  async function switchKind() {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
+    try {
+      let said = groupKindSwitchError(0,change.to);
+      let switched = false;
+      try {
+        const result = await switchGroupKind(group.id,change.to);
+        switched = !result.error;
+        said = result.error ?? change.done;
+      } catch { /* no answer from the server: keep the connection message */ }
+      // Read the plan and the group again either way, so nothing after this is based on the board from before.
+      try {
+        const fresh = await updatePlan(group.id,plan.month,plan.version);
+        if (fresh.plan) setPlan(fresh.plan); else if (switched) said += " Refresh before making changes.";
+      } catch { if (switched) said += " Refresh before making changes."; }
+      setMessage(said);
+      setConfirming(false);
+      edit(undefined);
+      router.refresh();
+    } finally { sending.current = false; setBusy(false); }
+  }
   const act = (a:string,i?:PlanItem,e?:PlanEvent) =>
     <button key={a} type="button" className="quiet px-3 text-sm" onClick={()=>start(a,i,e)}>{planLabels[a]}</button>;
   const field = "block w-full rounded-xl border border-(--line) bg-transparent px-3 py-2 text-base";
@@ -104,7 +137,16 @@ export function PlanBoard({group, initial, expenses}:{group:GroupDto;initial:Pla
         <p>{plan.reminders?"Reminders on":"Reminders off"}</p>{act("reminders")}
         <p>Members can see the full shared history, including earlier purchases and contributions. Personal bills and income stay private.</p>
         {plan.coordinatorId ? <><p>Coordinator · {name(plan.coordinatorId)}</p>
-          {plan.coordinatorId===plan.meId && <div className="flex gap-2">{act("transfer")}{act("remove")}</div>}</> : act("household")}
+          {plan.coordinatorId===plan.meId && <div className="flex gap-2">{act("transfer")}{act("remove")}</div>}</> : null}
+        <p>Group type · {groupDefaults(kindNow).wording.name}</p>
+        {confirming ? <section className="space-y-3" aria-labelledby="kind-switch-title">
+          <h3 id="kind-switch-title" ref={confirmHeading} tabIndex={-1} className="font-bold">{change.title}</h3>
+          <ul className="list-disc space-y-1 pl-5 text-sm">{change.consequences.map(c=><li key={c}>{c}</li>)}</ul>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="quiet" onClick={()=>setConfirming(false)}>{change.keep}</button>
+            <button type="button" className="go" onClick={()=>void switchKind()}>{busy?"Switching…":change.confirm}</button>
+          </div>
+        </section> : canSwitch && <button type="button" className="quiet" onClick={()=>{setMessage("");setConfirming(true);}}>{change.offer}</button>}
       </div> : tab==="history" ? <>
         {!history.length && <p>Activity will appear here.</p>}
         {history.slice(0,limit).map(e=><div key={e.id} className="panel space-y-2 text-sm">

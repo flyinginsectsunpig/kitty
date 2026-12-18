@@ -1,4 +1,4 @@
-import { GROUP_KINDS, groupDefaults, type GroupDefaults, type GroupKind } from "@kitty/core";
+import { GROUP_KINDS, groupDefaults, groupEntry, type GroupDefaults, type GroupKind } from "@kitty/core";
 import { randomUUID } from "expo-crypto";
 import { Stack, useRouter } from "expo-router";
 import { useCallback, useRef, useState } from "react";
@@ -28,7 +28,8 @@ export default function NewGroupScreen() {
 
   async function onCreate() {
     if (!name.trim()) return create.setError("Give the group a name.");
-    if ((await create.run()).ok) router.replace({ pathname: "/groups/[id]", params: { id } });
+    // Opens where the kind it was made as lands: a household on its plans.
+    if ((await create.run()).ok) router.replace({ pathname: groupEntry({ id, kind }).pathname, params: { id } });
   }
 
   return (

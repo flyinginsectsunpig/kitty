@@ -95,3 +95,60 @@ export function groupDefaults(kind: GroupKind): GroupDefaults {
   if (!isGroupKind(kind)) throw new TypeError(`Unknown group kind: ${typeof kind === "string" ? JSON.stringify(kind) : typeof kind}`);
   return DEFAULTS[kind];
 }
+
+/** Where opening a group lands, as the app route and as a URL path. A household opens on its plans; casual, a kind this
+ * app doesn't know and a group cached before kinds open on the group itself. Only the landing changes: every screen
+ * inside a group, its Expenses included, stays where it is. */
+export type GroupEntry = { readonly pathname: "/groups/[id]" | "/groups/[id]/planning"; readonly path: string };
+
+export function groupEntry(group: { readonly id: string; readonly kind?: unknown }): GroupEntry {
+  const household = group.kind === "household";
+  return {
+    pathname: household ? "/groups/[id]/planning" : "/groups/[id]",
+    path: `/groups/${encodeURIComponent(group.id)}${household ? "/planning" : ""}`,
+  };
+}
+
+/** A switch between kinds, worded once for both apps and shown before anyone confirms it. Words only: the ledger decides
+ * who may switch, refuses while pots hold money and expires the invites. */
+export type GroupKindSwitch = {
+  readonly to: GroupKind;
+  readonly offer: string;
+  readonly title: string;
+  readonly consequences: readonly string[];
+  readonly confirm: string;
+  readonly keep: string;
+  readonly done: string;
+};
+
+const INVITES = "Open invites to this group expire. Send new ones after switching.";
+const CREATOR = "Only the person who created the group can make it a household.";
+const COORDINATOR = "Only the coordinator can switch a household back to Casual, and only once every pot is empty.";
+
+/** Throws on anything but a known kind, like groupDefaults. */
+export function groupKindSwitch(to: GroupKind): GroupKindSwitch {
+  const name = groupDefaults(to).wording.name;
+  const from = groupDefaults(to === "household" ? "casual" : "household").wording.name;
+  return deepFreeze({
+    to,
+    offer: `Switch to ${name}`,
+    title: `Switch to ${name}?`,
+    consequences: to === "household" ? [INVITES, CREATOR, COORDINATOR] : [INVITES, COORDINATOR, CREATOR],
+    confirm: `Yes, switch to ${name}`,
+    keep: `Keep ${from}`,
+    done: `This group is now ${name}.`,
+  });
+}
+
+/** What to say when a switch didn't happen, from the ledger's status (0 when it couldn't be reached). Never the ledger's
+ * own detail, which can name other members and amounts. */
+export function groupKindSwitchError(status: number, to: GroupKind): string {
+  switch (status) {
+    case 0: return "Couldn't reach Kitty. Check your connection, then refresh to see whether the group switched.";
+    case 401: return "Your session ended. Sign in again, then try the switch again.";
+    case 403: return to === "household" ? "Only the person who created this group can make it a household." : "Only the coordinator can switch this household back to Casual.";
+    case 404: return "This group is no longer available to you.";
+    case 409: return to === "household" ? "This group changed. Refresh and check its type before trying again." : "Empty every pot first, then switch back to Casual. Refresh to check what's still held.";
+    default: return "Kitty couldn't switch this group. Refresh and try again.";
+  }
+}
