@@ -3046,6 +3046,12 @@
               "null",
               "string"
             ]
+          },
+          "kind": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3555,7 +3561,9 @@
           "name",
           "baseCurrency",
           "members",
-          "colour"
+          "colour",
+          "kind",
+          "coordinatorMemberId"
         ],
         "type": "object",
         "properties": {
@@ -3580,6 +3588,16 @@
               "null",
               "string"
             ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "coordinatorMemberId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -3591,7 +3609,9 @@
           "memberCount",
           "myNet",
           "createdAt",
-          "colour"
+          "colour",
+          "kind",
+          "coordinatorMemberId"
         ],
         "type": "object",
         "properties": {
@@ -3624,6 +3644,16 @@
               "null",
               "string"
             ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "coordinatorMemberId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -5621,6 +5651,12 @@
             ]
           },
           "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kind": {
             "type": [
               "null",
               "string"

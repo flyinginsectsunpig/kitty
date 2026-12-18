@@ -916,6 +916,7 @@ export interface components {
             name: string;
             baseCurrency: string;
             colour?: null | string;
+            kind?: null | string;
         };
         CreateInviteDto: {
             /** Format: uuid */
@@ -1063,6 +1064,9 @@ export interface components {
             baseCurrency: string;
             members: components["schemas"]["MemberDto"][];
             colour: null | string;
+            kind: string;
+            /** Format: uuid */
+            coordinatorMemberId: null | string;
         };
         GroupSummaryDto: {
             /** Format: uuid */
@@ -1075,6 +1079,9 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             colour: null | string;
+            kind: string;
+            /** Format: uuid */
+            coordinatorMemberId: null | string;
         };
         GuestJoinDto: {
             /** Format: uuid */
@@ -1628,6 +1635,7 @@ export interface components {
         UpdateGroupDto: {
             name?: null | string;
             colour?: null | string;
+            kind?: null | string;
         };
         UpdateMeDto: {
             displayName: string;
