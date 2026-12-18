@@ -1,6 +1,7 @@
 import { supportedCurrencies } from "@kitty/money";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PlainPage } from "@/components/frame/PlainPage";
+import { GroupKindPicker } from "@/components/group/GroupKindPicker";
 import { createGroup } from "../actions";
 
 export default async function NewGroupPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
@@ -16,6 +17,7 @@ export default async function NewGroupPage({ searchParams }: { searchParams: Pro
           <label htmlFor="name" className="label">Name</label>
           <input id="name" name="name" required maxLength={60} placeholder="Flat 4B, Cape Town trip…" className="field" />
         </div>
+        <GroupKindPicker />
         <div>
           <label htmlFor="baseCurrency" className="label">Main currency</label>
           <select id="baseCurrency" name="baseCurrency" defaultValue="ZAR" className="field">

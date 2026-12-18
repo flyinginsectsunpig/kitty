@@ -1,5 +1,6 @@
 "use server";
 
+import { isGroupKind } from "@kitty/core";
 import { redirect } from "next/navigation";
 import { getLedger, problemCode } from "@/lib/ledger";
 
@@ -17,8 +18,11 @@ async function keyed(form: FormData) {
 export async function createGroup(form: FormData) {
   const ledger = await getLedger();
   const id = await required(form, "groupId");
+  // A form without a kind makes a casual group; anything else that isn't a kind goes back instead of to the ledger.
+  const kind = form.get("kind") ?? "casual";
+  if (!isGroupKind(kind)) redirect("/groups/new?error=unexpected");
   const { error } = await ledger.POST("/groups", {
-    body: { id, name: String(form.get("name") ?? ""), baseCurrency: await required(form, "baseCurrency") },
+    body: { id, name: String(form.get("name") ?? ""), baseCurrency: await required(form, "baseCurrency"), kind },
     ...(await keyed(form)),
   });
   if (error) redirect(`/groups/new?error=${problemCode(error)}`);

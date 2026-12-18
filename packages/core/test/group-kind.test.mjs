@@ -60,7 +60,7 @@ describe("casual", () => {
 
   test("suggests a trip pot, a trip budget and a bring list, in that order", () => {
     assert.deepEqual(casual.suggestions.map((s) => [s.id, s.shape, s.title]), [
-      ["trip-pot", "collection", "Trip pot"],
+      ["trip-pot", "pot", "Trip pot"],
       ["trip-budget", "budget", "Trip budget"],
       ["bring-list", "list", "Bring list"],
     ]);
@@ -91,7 +91,7 @@ describe("household", () => {
       ["utilities", "bill", "Utilities", true],
       ["grocery-budget", "budget", "Monthly groceries", true],
       ["shopping-list", "list", "Shopping list", false],
-      ["house-pot", "collection", "House pot", false],
+      ["house-pot", "pot", "House pot", false],
       ["bill-reminder", "reminder", "Remind me when a bill is due", false],
     ]);
   });
@@ -126,17 +126,22 @@ describe("suggestions", () => {
   });
 
   test("have ids unique within each kind and only use known shapes", () => {
-    const shapes = ["bill", "collection", "budget", "goal", "list", "reminder"];
+    const shapes = ["pot", "budget", "bill", "list", "reminder"];
     for (const d of [casual, household]) {
       assert.equal(new Set(d.suggestions.map((s) => s.id)).size, d.suggestions.length);
       for (const s of d.suggestions) assert.ok(shapes.includes(s.shape), s.shape);
+      for (const s of d.suggestions) assert.ok(s.shape === "reminder" || d.planShapes.includes(s.shape), s.id);
     }
   });
 });
 
 describe("feature availability is the same for both kinds", () => {
-  test("both offer all four plan shapes", () => {
-    for (const d of [casual, household]) assert.deepEqual([...d.planShapes], ["bill", "collection", "budget", "goal"]);
+  test("both offer exactly the pot, budget, bill and list plan shapes, in that order", () => {
+    for (const d of [casual, household]) assert.deepEqual([...d.planShapes], ["pot", "budget", "bill", "list"]);
+  });
+
+  test("neither offers a goal or a collection anywhere", () => {
+    for (const d of [casual, household]) assert.doesNotMatch(JSON.stringify(d), /"(goal|collection)"/);
   });
 
   test("both have the same sections, only in a different order", () => {
@@ -153,8 +158,9 @@ describe("feature availability is the same for both kinds", () => {
     for (const d of [casual, household]) for (const s of d.sections) assert.ok(d.wording.sections[s], s);
   });
 
-  test("both keep every fun feature; household only moves them", () => {
-    assert.deepEqual([...casual.fun.features], ["roulette", "wrapped"]);
+  test("both keep the table bill, roulette and wrapped; household only moves them to More", () => {
+    assert.deepEqual([...casual.fun.features], ["table", "roulette", "wrapped"]);
+    assert.equal(household.fun.placement, "more");
     assert.deepEqual(household.fun.features, casual.fun.features);
   });
 });

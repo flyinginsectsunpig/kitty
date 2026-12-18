@@ -15,6 +15,8 @@ export const group: GroupDto = {
     { id: SAM, displayName: "Sam", userId: "user-sam", isPlaceholder: false, paymentDetails: "FNB 123" },
   ],
   colour: null,
+  kind: "casual",
+  coordinatorMemberId: null,
 };
 
 export const groupRoutes = (extra: Record<string, Handler> = {}): Record<string, Handler> => ({

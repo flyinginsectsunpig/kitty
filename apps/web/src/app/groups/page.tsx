@@ -1,3 +1,4 @@
+import { groupDefaults, isGroupKind } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import Link from "next/link";
 import { PlainPage } from "@/components/frame/PlainPage";
@@ -26,7 +27,7 @@ export default async function GroupsPage() {
                 <div>
                   <p className="font-semibold">{g.name}</p>
                   <p className="text-sm text-stone-500">
-                    {g.memberCount} {g.memberCount === 1 ? "person" : "people"}
+                    {kindName(g.kind)} · {g.memberCount} {g.memberCount === 1 ? "person" : "people"}
                   </p>
                 </div>
                 <div className="text-right text-sm">
@@ -48,4 +49,9 @@ export default async function GroupsPage() {
       )}
     </PlainPage>
   );
+}
+
+/** A kind this app doesn't know (an older or newer ledger) shows as Casual rather than breaking the list. */
+function kindName(kind: unknown): string {
+  return groupDefaults(isGroupKind(kind) ? kind : "casual").wording.name;
 }

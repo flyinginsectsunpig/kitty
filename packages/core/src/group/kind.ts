@@ -5,10 +5,12 @@ export const GROUP_KINDS = Object.freeze(["casual", "household"] as const);
 export type GroupKind = (typeof GROUP_KINDS)[number];
 
 export type GroupSection = "expenses" | "plans" | "settle" | "people" | "activity" | "more";
-export type PlanShape = "bill" | "collection" | "budget" | "goal";
-export type FunFeature = "roulette" | "wrapped";
-/** Lists hold no money; a reminder is a person's own opt-in, never a group setting. */
-export type SuggestionShape = PlanShape | "list" | "reminder";
+/** A list holds no money. */
+export type PlanShape = "pot" | "budget" | "bill" | "list";
+/** "table" is a bill split live at the table. */
+export type FunFeature = "table" | "roulette" | "wrapped";
+/** A reminder is a person's own opt-in, never a group setting. */
+export type SuggestionShape = PlanShape | "reminder";
 
 /** A starting point the person picks and then confirms. Nothing is created, subscribed or charged by suggesting it. */
 export type GroupSuggestion = {
@@ -42,8 +44,8 @@ function deepFreeze<T>(value: T): T {
   return value;
 }
 
-const planShapes: PlanShape[] = ["bill", "collection", "budget", "goal"];
-const fun: FunFeature[] = ["roulette", "wrapped"];
+const planShapes: PlanShape[] = ["pot", "budget", "bill", "list"];
+const fun: FunFeature[] = ["table", "roulette", "wrapped"];
 const sections: Record<GroupSection, string> = {
   expenses: "Expenses", plans: "Plans", settle: "Settle up", people: "People", activity: "Activity", more: "More",
 };
@@ -58,7 +60,7 @@ const DEFAULTS: Readonly<Record<GroupKind, GroupDefaults>> = deepFreeze<Record<G
     split: { method: "equal", previewBeforeConfirm: false },
     planShapes: [...planShapes],
     suggestions: [
-      suggest("trip-pot", "collection", "Trip pot"),
+      suggest("trip-pot", "pot", "Trip pot"),
       suggest("trip-budget", "budget", "Trip budget"),
       suggest("bring-list", "list", "Bring list"),
     ],
@@ -76,7 +78,7 @@ const DEFAULTS: Readonly<Record<GroupKind, GroupDefaults>> = deepFreeze<Record<G
       suggest("utilities", "bill", "Utilities", true),
       suggest("grocery-budget", "budget", "Monthly groceries", true),
       suggest("shopping-list", "list", "Shopping list"),
-      suggest("house-pot", "collection", "House pot"),
+      suggest("house-pot", "pot", "House pot"),
       suggest("bill-reminder", "reminder", "Remind me when a bill is due", false, "me"),
     ],
     fun: { features: [...fun], placement: "more" },

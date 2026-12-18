@@ -1,4 +1,5 @@
 import type { GroupSummaryDto } from "@kitty/api-client";
+import { groupDefaults, isGroupKind } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
@@ -6,10 +7,12 @@ import { useBand } from "../groups/colour";
 import { font, makeStyles, radius, space } from "../theme";
 import { Card } from "./Screen";
 
-/** One group in a list (the Groups tab, Home's top groups): its name, size and my balance, opening the group. */
+/** One group in a list (the Groups tab, Home's top groups): its name, kind, size and my balance, opening the group. */
 export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
   const styles = useStyles();
   const band = useBand(g);
+  // A kind this app doesn't know (a list cached before kinds, or a newer ledger) shows as Casual.
+  const kind = groupDefaults(isGroupKind(g.kind) ? g.kind : "casual").wording.name;
   const people = `${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`;
   const balances =
     g.myNet.length === 0
@@ -17,7 +20,7 @@ export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
       : g.myNet.map((n) => `${n.netMinor > 0 ? "You're owed" : "You owe"} ${formatMoney(Math.abs(n.netMinor), n.currency)}`);
   return (
     <Link href={{ pathname: "/groups/[id]", params: { id: g.id } }} asChild>
-      <Pressable accessibilityRole="link" accessibilityLabel={[g.name, people, ...balances].join(", ")}>
+      <Pressable accessibilityRole="link" accessibilityLabel={[g.name, people, ...balances].join(", ")} accessibilityHint={`${kind} group`}>
         {({ pressed }) => (
           <Card>
             <View style={[styles.row, pressed && styles.pressed]}>
@@ -28,7 +31,10 @@ export function GroupRow({ group: g }: { group: GroupSummaryDto }) {
                 <Text style={styles.name} numberOfLines={1}>
                   {g.name}
                 </Text>
-                <Text style={styles.muted}>{people}</Text>
+                <View style={styles.meta}>
+                  <Text style={styles.kind}>{kind}</Text>
+                  <Text style={styles.muted}>{people}</Text>
+                </View>
               </View>
               <View style={styles.right}>
                 {g.myNet.length === 0 ? (
@@ -54,6 +60,8 @@ const useStyles = makeStyles((c) => ({
   tile: { width: 44, height: 44, borderRadius: radius.field, alignItems: "center", justifyContent: "center" },
   letter: { fontSize: font.lg, fontWeight: "700" },
   grow: { flex: 1, gap: space.xs },
+  meta: { flexDirection: "row", flexWrap: "wrap", columnGap: space.sm },
+  kind: { fontSize: font.sm, fontWeight: "600", color: c.muted },
   right: { alignItems: "flex-end", gap: space.xs },
   name: { fontSize: font.base, fontWeight: "600", color: c.text },
   muted: { fontSize: font.sm, color: c.muted },
