@@ -19,6 +19,6 @@ test("Kitty has its own icon: the cat hugging a coin, with Android's adaptive an
   expect(config.android?.adaptiveIcon).toEqual({
     foregroundImage: "./assets/icon/adaptive-foreground.png",
     monochromeImage: "./assets/icon/adaptive-monochrome.png",
-    backgroundColor: "#ffedd5",
+    backgroundColor: "#092342",
   });
 });

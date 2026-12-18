@@ -72,6 +72,8 @@ public static class ExpenseEndpoints
         var caller = GroupMemberFilter.CallerMember(http);
         var expense = await db.Expenses.SingleOrDefaultAsync(x => x.Id == expenseId && x.GroupId == groupId && x.DeletedAt == null, ct);
         if (expense is null) return ApiError.NotFound();
+        if (await db.PlanEntries.AnyAsync(e => e.ExpenseId == expenseId && !e.Reversed, ct))
+            return ApiError.Conflict("linked_purchase", "Reverse the planning entry before changing this expense.");
         if (expense.SplitMethod == SplitMethod.Itemized)
             return ApiError.Conflict(ErrorCodes.EditInTable, "This expense was split at the table. Delete it and split the bill again.");
         if (body.Version is null) return ApiError.Validation("version is required when updating an expense.");
@@ -120,12 +122,16 @@ public static class ExpenseEndpoints
         var caller = GroupMemberFilter.CallerMember(http);
         var expense = await db.Expenses.SingleOrDefaultAsync(x => x.Id == expenseId && x.GroupId == groupId && x.DeletedAt == null, ct);
         if (expense is null) return ApiError.NotFound();
+        if (await db.PlanEntries.AnyAsync(e => e.ExpenseId == expenseId && !e.Reversed, ct))
+            return ApiError.Conflict("linked_purchase", "Reverse the planning entry before changing this expense.");
 
         var before = expense.ToDto();
+        expense.Version++;
         expense.DeletedAt = clock.NowMicros();
         audit.Record(caller.User.Id, groupId, EntityType, expense.Id, AuditActions.Deleted, before, null);
         outbox.ExpenseChanged(groupId, expense.Id, ExpenseChanged.Types.Change.Deleted);
-        await db.SaveChangesAsync(ct);
+        try { await db.SaveChangesAsync(ct); }
+        catch (DbUpdateConcurrencyException) { return VersionConflict(); }
         return Results.NoContent();
     }
 
@@ -156,7 +162,7 @@ public static class ExpenseEndpoints
 
     private static async Task<ExpenseValidation> ValidateAsync(Guid groupId, ExpenseWriteDto body, LedgerDbContext db, CancellationToken ct)
     {
-        var memberIds = await db.Members.Where(m => m.GroupId == groupId).Select(m => m.Id).ToListAsync(ct);
+        var memberIds = await db.Members.Where(m => m.GroupId == groupId && m.FormerUserId == null).Select(m => m.Id).ToListAsync(ct);
         return ExpenseValidator.Validate(body, memberIds.ToHashSet());
     }
 

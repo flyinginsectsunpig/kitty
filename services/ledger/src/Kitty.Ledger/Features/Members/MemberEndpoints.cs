@@ -29,6 +29,8 @@ public static class MemberEndpoints
         if (name.Length is < 1 or > 40) return ApiError.Validation("displayName must be 1–40 characters.");
 
         var caller = GroupMemberFilter.CallerMember(http);
+        if (await db.PlanBoards.AnyAsync(b => b.GroupId == groupId && b.CoordinatorId != null && b.CoordinatorId != caller.Member.Id, ct))
+            return ApiError.NotFound();
         var member = new Member { Id = Guid.NewGuid(), GroupId = groupId, DisplayName = name, JoinedAt = clock.GetUtcNow() };
         db.Members.Add(member);
         audit.Record(caller.User.Id, groupId, EntityType, member.Id, AuditActions.Created, null, member.ToDto());
@@ -45,7 +47,7 @@ public static class MemberEndpoints
     {
         var caller = GroupMemberFilter.CallerMember(http);
         var member = await db.Members.SingleOrDefaultAsync(m => m.Id == memberId && m.GroupId == groupId, ct);
-        if (member is null || (member.UserId is not null && member.UserId != caller.User.Id)) return ApiError.NotFound();
+        if (member is null || member.FormerUserId != null || (member.UserId is not null && member.UserId != caller.User.Id)) return ApiError.NotFound();
 
         var before = member.ToDto();
         if (body.DisplayName is not null)

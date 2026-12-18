@@ -1,39 +1,44 @@
-import { StyleSheet, Text, View } from "react-native";
-import Svg, { Circle } from "react-native-svg";
-import { fonts } from "../theme";
+import { View } from "react-native";
+import { isSupported } from "@kitty/money";
+import Svg, { G, Text as SvgText } from "react-native-svg";
 import { art } from "@kitty/core/art";
 import { ArtPaths, artHeight } from "./CatArt";
 
-const RIM = 0.19; // the coin's edge, in the drawing's own units
+function coinMark(currency?: string) {
+  if (!currency || !isSupported(currency)) return null;
+  // Android can return US$ even with narrowSymbol. Keep the decorative coin legible.
+  if (currency === "USD") return "$";
+  return new Intl.NumberFormat("en-ZA", { style: "currency", currency, currencyDisplay: "narrowSymbol" })
+    .formatToParts(0).find((part) => part.type === "currency")?.value ?? currency;
+}
 
-/** The cat from the app's icon, hugging its coin. The coin is the icon's, so it's white in dark mode too. */
-export function IconCat({ width }: { width: number }) {
-  const { viewBox, coin } = art.iconBack;
-  const [left, top, across] = viewBox.split(" ").map(Number) as [number, number, number];
-  const k = width / across;
+// The foreground draws the gold disc, five paw-print shapes, then the hugging limbs.
+const { viewBox, paths, coin } = art.iconFront;
+const disc = { viewBox, paths: paths.slice(0, 2) };
+const limbs = { viewBox, paths: paths.slice(7) };
+
+export function IconCat({ width, currency }: { width: number; currency?: string }) {
+  const mark = coinMark(currency);
+  const size = mark && mark.length > 1 ? Math.min(1.3, 2.75 / mark.length) : 1.78;
   const height = artHeight(art.iconBack, width);
-  const size = 2 * coin.r * k;
-  const svg = { width, height, viewBox, accessible: false };
   return (
     <View testID="icon-cat" style={{ width, height }} importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
-      <Svg {...svg}>
+      <Svg width={width} height={height} viewBox={art.iconBack.viewBox} accessible={false}>
         <ArtPaths layer={art.iconBack} />
-        <Circle cx={coin.cx} cy={coin.cy} r={coin.r - RIM / 2} fill="#ffffff" stroke="#e7e5e4" strokeWidth={RIM} />
-      </Svg>
-      <View style={[styles.coin, { left: (coin.cx - coin.r - left) * k, top: (coin.cy - coin.r - top) * k, width: size, height: size }]}>
-        <Text allowFontScaling={false} style={[styles.letter, { fontSize: size * 0.48 }]}>
-          R
-        </Text>
-      </View>
-      <Svg {...svg} style={styles.over}>
-        <ArtPaths layer={art.iconFront} />
+        {mark ? (
+          <>
+            <ArtPaths layer={disc} />
+            {/* Use a larger local coordinate system to avoid Android rounding glyph widths at tiny font sizes. */}
+            <G transform={`translate(${coin.cx} ${coin.cy}) scale(0.01)`}>
+              <SvgText testID="coin-mark" x={0} y={size * 36} textAnchor="middle"
+                fontWeight="bold" fontSize={size * 100} fill="#894000">
+                {mark}
+              </SvgText>
+            </G>
+            <ArtPaths layer={limbs} />
+          </>
+        ) : <ArtPaths layer={art.iconFront} />}
       </Svg>
     </View>
   );
 }
-
-const styles = StyleSheet.create({
-  coin: { position: "absolute", alignItems: "center", justifyContent: "center" },
-  letter: { fontFamily: fonts.bold, color: "#c2410c", includeFontPadding: false },
-  over: { position: "absolute", left: 0, top: 0 },
-});

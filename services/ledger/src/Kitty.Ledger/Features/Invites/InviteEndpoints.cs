@@ -38,10 +38,14 @@ public static class InviteEndpoints
         AuditWriter audit, TimeProvider clock, CancellationToken ct)
     {
         var caller = GroupMemberFilter.CallerMember(http);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await Planning.PlanningEndpoints.LockAsync(db, groupId, ct);
+        if (await db.PlanBoards.AnyAsync(b => b.GroupId == groupId && b.CoordinatorId != null && b.CoordinatorId != caller.Member.Id, ct))
+            return ApiError.NotFound();
         if (body.MemberId is { } memberId)
         {
             var target = await db.Members.SingleOrDefaultAsync(m => m.Id == memberId && m.GroupId == groupId, ct);
-            if (target is null || target.UserId is not null)
+            if (target is null || target.FormerUserId != null || target.UserId is not null)
                 return ApiError.Validation("memberId must be a placeholder in this group.");
         }
 
@@ -59,6 +63,7 @@ public static class InviteEndpoints
         audit.Record(caller.User.Id, groupId, EntityType, invite.Id, AuditActions.Created, null,
             new { invite.MemberId, invite.ExpiresAt });
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return Results.Created($"/invites/{invite.Token}", new InviteDto(invite.Token, invite.ExpiresAt));
     }
 
@@ -81,6 +86,12 @@ public static class InviteEndpoints
         if (UsableOrError(invite, clock) is { } error) return error;
 
         var user = await currentUser.GetAsync(ct);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await Planning.PlanningEndpoints.LockAsync(db, invite!.GroupId, ct);
+        await db.Entry(invite).ReloadAsync(ct);
+        if (UsableOrError(invite, clock) is { } stale) return stale;
+        if (await db.Members.AnyAsync(m => m.GroupId == invite.GroupId && m.FormerUserId == user.Id, ct))
+            return ApiError.NotFound();
         if (await db.Members.AnyAsync(m => m.GroupId == invite!.GroupId && m.UserId == user.Id, ct))
             return ApiError.Conflict(ErrorCodes.AlreadyMember, "You are already in this group.");
 
@@ -89,7 +100,7 @@ public static class InviteEndpoints
         if (invite!.MemberId is { } placeholderId)
         {
             member = await db.Members.SingleAsync(m => m.Id == placeholderId, ct);
-            if (member.UserId is not null) return ApiError.Conflict(ErrorCodes.PlaceholderClaimed);
+            if (member.FormerUserId != null || member.UserId is not null) return ApiError.Conflict(ErrorCodes.PlaceholderClaimed);
             var before = member.ToDto();
             member.UserId = user.Id;
             audit.Record(user.Id, invite.GroupId, MemberEndpoints.EntityType, member.Id, AuditActions.Updated, before, member.ToDto());
@@ -119,6 +130,7 @@ public static class InviteEndpoints
         }
 
         var group = await db.Groups.Include(g => g.Members).SingleAsync(g => g.Id == invite.GroupId, ct);
+        await tx.CommitAsync(ct);
         return Results.Ok(group.ToDto(group.Members));
     }
 

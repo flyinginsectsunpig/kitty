@@ -50,6 +50,17 @@ def test_get_returns_the_resolved_card(rig):
     assert body["groups"] == [{"id": G, "name": "Flat 4B"}]
 
 
+def test_planning_review_link_opens_only_for_owner(rig):
+    from kitty_ai.planning import PlanDraft
+
+    client, store, _, as_ = rig
+    plan = PlanDraft(kind="bill", title="Rent", amountMinor=400000, currency="ZAR")
+    draft_id = store.save("owner", G, plan)
+    url = f"/drafts/{draft_id}"
+    assert client.get(url, headers=as_("owner")).json()["planning"]["title"] == "Rent"
+    assert client.get(url, headers=as_("other")).status_code == 404
+
+
 def test_other_person_gets_404(rig):
     client, store, _, as_ = rig
     draft_id = store.save("user-1", G, EXPENSE)

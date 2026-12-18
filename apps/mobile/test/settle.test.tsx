@@ -417,6 +417,22 @@ describe("Paid", () => {
     expect(screen.queryByText("Delete")).toBeNull();
   });
 
+  test("only the payer’s file actions appear, without posting another payment", async () => {
+    const { client, calls } = fakeLedger(groupRoutes({
+      [`GET /groups/${G}/balances`]: () => json(200, settled),
+      [`GET /groups/${G}/settlements`]: () => json(200, [payment]),
+      [`GET /groups/${G}/documents/payment/${P}`]: () => json(200, {
+        canUpload: true, canRespond: false, recipientId: SAM, status: "pending", documents: [], version: 0, responseVersion: 0,
+      }),
+    }));
+    await renderApp(routes, client, `/groups/${G}/settle`);
+    await fireEvent.press(await screen.findByRole("button", { name: /^You paid Sam/ }));
+    await fireEvent.press(await screen.findByText("Proof and acknowledgement"));
+    expect(await screen.findByText("Attach proof")).toBeTruthy();
+    expect(screen.queryByText("I received it")).toBeNull();
+    expect(calls.filter(c => c.method !== "GET")).toHaveLength(0);
+  });
+
   test("payments that can't be loaded leave the section out", async () => {
     const { client } = fakeLedger(
       groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, owing), [`GET /groups/${G}/settlements`]: () => json(500, { code: "unexpected" }) }),

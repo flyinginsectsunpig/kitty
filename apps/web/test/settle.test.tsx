@@ -97,3 +97,9 @@ test("an old tab's messages still show", () => {
   expect(words(renderToStaticMarkup(<SettleNotice settled={undefined} reminded="1" deleted={undefined} />))).toBe("Reminder sent.");
   expect(words(renderToStaticMarkup(<SettleNotice settled={undefined} reminded={undefined} deleted="1" />))).toBe("Payment deleted.");
 });
+
+test("proof controls belong to the participants, not every viewer of the paid list", () => {
+  const recent = [payment(0)] as unknown as Parameters<typeof SettleCards>[0]["recent"];
+  expect(draw({ recent })).toContain("Proof and acknowledgement");
+  expect(draw({ recent, meId: "sip" })).not.toContain("Proof and acknowledgement");
+});

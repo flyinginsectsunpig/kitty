@@ -63,6 +63,10 @@ export function ExpenseList({ groupId, meId, baseCurrency, today, names, items, 
         )}
       </div>
 
+      {!by && <Link href={`${here}/planning`} className="panel flex items-center justify-between gap-3">
+        <strong>Plan together</strong>
+        <span className="text-sm text-(--muted)">Bills, collections and goals →</span>
+      </Link>}
       {!by && tables.length > 0 && (
         <section className="space-y-2">
           <h2 className="font-semibold">Bills being split</h2>

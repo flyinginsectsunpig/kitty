@@ -113,6 +113,9 @@ class LedgerReader:
         params = {k: v for k, v in filters.items() if v is not None} | {"limit": str(limit)}
         return self._get(f"/groups/{group_id}/expense-lines", params)
 
+    def planning(self, group_id: str, month: str | None = None) -> dict:
+        return self._get(f"/groups/{group_id}/planning", {"month": month} if month else None)
+
     def balances(self, group_id: str) -> dict:
         """Who owes whom in a group, with the settle-up plan: the ledger's /groups/{id}/balances JSON."""
         return self._get(f"/groups/{group_id}/balances")

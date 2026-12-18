@@ -110,6 +110,22 @@ def build_mcp(
                 "cursor": cursor}  # fmt: skip
         return call("list_expenses", reads, lambda r, _: tools.list_expenses(r, args))
 
+    @server.tool(
+        description="Group plans by YYYY-MM. Used is held for goals/collections, spent for budgets.",
+        annotations=READ,
+    )
+    def group_plans(group: Group, month: str | None = None) -> dict[str, Any]:
+        return call("group_plans", reads, lambda r, _: tools.group_plans(r, group, month))
+
+    @server.tool(
+        description="Draft only. Try 'Add bill Electricity R1200 due Friday' or 'Contribute R500 to Holiday'.",
+        annotations=DRAFT,
+    )
+    def draft_plan(group: Group, text: str) -> dict[str, Any]:
+        return call(
+            "draft_plan", drafts, lambda r, sub: tools.draft_plan(r, store, sub, settings.web_url, group, text, today())
+        )
+
     def draft(name: str, intent: str, args: dict) -> dict[str, Any]:
         return call(name, drafts, lambda r, sub: tools.draft(r, store, sub, settings.web_url, intent, args, today()))
 

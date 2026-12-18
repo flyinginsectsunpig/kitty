@@ -144,6 +144,15 @@ public sealed class IdempotencyMiddleware(RequestDelegate next)
             return;
         }
 
+        // An earlier successful write must not restore access after household removal.
+        Guid? group = Guid.TryParse(context.Request.RouteValues["groupId"]?.ToString(), out var routeGroup) ? routeGroup : null;
+        if (context.Request.RouteValues["token"] is string token && context.Request.Path.StartsWithSegments("/invites"))
+            group = await db.Invites.Where(i => i.Token == token).Select(i => (Guid?)i.GroupId).SingleOrDefaultAsync(ct);
+        if (group is Guid id && await db.Members.AnyAsync(m => m.GroupId == id && m.FormerUserId == userId, ct))
+        {
+            await ApiError.NotFound().ExecuteAsync(context);
+            return;
+        }
         context.Response.StatusCode = existing.StatusCode!.Value;
         context.Response.Headers["Idempotent-Replayed"] = "true";
         if (existing.ResponseBody is not null)

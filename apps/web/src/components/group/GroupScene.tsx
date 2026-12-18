@@ -213,21 +213,24 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
         {/* A form has the page to itself on a phone. */}
         {!wide && !over && (
           <div className="mb-4 space-y-4">
-            <section className="panel p-0">
-              {debts.length === 0 ? (
-                <p className="px-4 py-3 text-(--muted)">{standing.kind === "nothing" ? "Nothing to settle yet." : "Nobody owes anybody anything."}</p>
-              ) : (
-                <ul className="divide-y divide-(--line)">
-                  {debts.map((d) => (
-                    <li key={d.key} className="flex items-center gap-3 px-4 py-3">
-                      <Face name={d.name} size={28} />
-                      <span className="min-w-0 flex-1 truncate">{d.text}</span>
-                      <span className="shrink-0 font-semibold tabular-nums">{d.amount}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
+            {/* A square group says so; an "owe"/"owed" group with nothing left to list has already said it all above. */}
+            {(debts.length > 0 || standing.kind === "nothing" || standing.kind === "square" || standing.kind === "allSquare") && (
+              <section className="panel p-0">
+                {debts.length === 0 ? (
+                  <p className="px-4 py-3 text-(--muted)">{standing.kind === "nothing" ? "Nothing to settle yet." : "Nobody owes anybody anything."}</p>
+                ) : (
+                  <ul className="divide-y divide-(--line)">
+                    {debts.map((d) => (
+                      <li key={d.key} className="flex items-center gap-3 px-4 py-3">
+                        <Face name={d.name} size={28} />
+                        <span className="min-w-0 flex-1 truncate">{d.text}</span>
+                        <span className="shrink-0 font-semibold tabular-nums">{d.amount}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
             {tell}
             {links}
           </div>

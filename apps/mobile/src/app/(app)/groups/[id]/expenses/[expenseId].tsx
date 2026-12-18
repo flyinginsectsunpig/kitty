@@ -1,3 +1,4 @@
+import { Documents } from "../../../../../groups/Documents";
 import type { ExpenseDto, ExpenseWriteDto } from "@kitty/api-client";
 import { editExpenseForm, errorMessage, isUuid } from "@kitty/core";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -85,6 +86,7 @@ function Editor({ expense }: { expense: ExpenseDto }) {
 
   const deleteButton = (
     <>
+      <Documents groupId={group.id} kind="expense" parentId={expense.id} />
       <ErrorBanner message={remove.error} />
       <Button title="Delete expense" variant="danger" busy={remove.busy} onPress={confirmDelete} />
     </>

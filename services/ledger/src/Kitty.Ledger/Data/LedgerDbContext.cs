@@ -10,6 +10,12 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) },
     };
 
+    public DbSet<PlanBoard> PlanBoards => Set<PlanBoard>();
+    public DbSet<PlanEntry> PlanEntries => Set<PlanEntry>();
+    public DbSet<PlanRecord> PlanRecords => Set<PlanRecord>();
+    public DbSet<DocumentFolder> DocumentFolders => Set<DocumentFolder>();
+    public DbSet<SupportingDocument> SupportingDocuments => Set<SupportingDocument>();
+    public DbSet<PaymentResponse> PaymentResponses => Set<PaymentResponse>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Group> Groups => Set<Group>();
     public DbSet<Member> Members => Set<Member>();
@@ -36,6 +42,43 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
 
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<PlanBoard>(e =>
+        {
+            e.HasKey(x => x.GroupId);
+            e.HasOne<Group>().WithOne().HasForeignKey<PlanBoard>(x => x.GroupId);
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.GroupId);
+            e.HasMany(x => x.Events).WithOne().HasForeignKey(x => x.GroupId);
+            e.HasMany(x => x.Alerts).WithOne().HasForeignKey(x => x.GroupId);
+        });
+        b.Entity<PlanRecord>().HasIndex(x => new { x.SeriesId, x.DueOn }).IsUnique();
+        b.Entity<PlanAlert>().HasKey(x => new { x.GroupId, x.MemberId });
+        b.Entity<PlanEntry>(e =>
+        {
+            e.HasIndex(x => new { x.GroupId, x.Sequence }).IsUnique();
+            e.HasIndex(x => x.ExpenseId).IsUnique().HasFilter("\"Reversed\" = FALSE");
+            e.HasOne<Expense>().WithMany().HasForeignKey(x => x.ExpenseId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<PlanRecord>().WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<DocumentFolder>(e =>
+        {
+            e.HasKey(x => new { x.GroupId, x.Kind, x.ParentId });
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.HasOne<Group>().WithMany().HasForeignKey(x => x.GroupId);
+        });
+        b.Entity<SupportingDocument>(e =>
+        {
+            e.HasOne<DocumentFolder>().WithMany().HasForeignKey(x => new { x.GroupId, x.Kind, x.ParentId });
+            e.HasIndex(x => new { x.OwnerId, x.ExpiresAt });
+            e.HasIndex(x => new { x.PurgedAt, x.ExpiresAt });
+            e.HasIndex(x => x.ObjectId).IsUnique();
+        });
+        b.Entity<PaymentResponse>(e =>
+        {
+            e.HasOne<Settlement>().WithMany().HasForeignKey(x => x.SettlementId);
+            e.HasIndex(x => new { x.SettlementId, x.Version }).IsUnique();
+        });
+
         b.Entity<User>(e =>
         {
             e.HasIndex(u => u.KeycloakSub).IsUnique();

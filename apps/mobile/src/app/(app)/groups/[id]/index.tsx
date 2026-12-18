@@ -113,6 +113,11 @@ export default function GroupOverview() {
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
       <WaitingToSync items={waiting} group={group} litId={moment.litId} />
       <RoundActions groupId={groupId} online={online} />
+      {online && <ListCard>
+        <Link href={`/groups/${groupId}/planning`} asChild>
+          <LinkRow title="Plan together" under="Bills, collections and goals" />
+        </Link>
+      </ListCard>}
       <LoadState state={{ ...state, data }}>
         {({ tables, recurring }) => (
           <>

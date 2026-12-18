@@ -24,6 +24,7 @@ var keycloak = builder.AddKeycloak("keycloak", port: 8180)
     .WithRealmImport("../../infra/keycloak")
     .WithBindMount("../../infra/keycloak-theme/kitty", "/opt/keycloak/themes/kitty", isReadOnly: true)
     .WithEnvironment("KC_SPI_THEME__DEFAULT", "kitty")
+    .WithKittyMailCodes() // infra/mail-codes builds on local startup for one-time codes instead of links in kitty-mobile's emails
     .WaitFor(mailpit);
 
 var realmUrl = ReferenceExpression.Create($"{keycloak.GetEndpoint("http")}/realms/kitty");

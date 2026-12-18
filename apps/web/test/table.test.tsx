@@ -82,7 +82,7 @@ test("someone left out looks it, and a seat that takes them in and out says whic
 });
 
 test("the cat's poses are the app's drawings", () => {
-  const layers = { awake: ["peekHead", "peekPaws"], asleep: ["asleepBack", "asleepEar", "asleepFront"], box: ["boxBack", "boxHead", "boxFront"], bowl: ["bowl"] } as const;
+  const layers = { awake: ["peekHead", "dealerBrows", "peekPaws"], asleep: ["asleepBack", "asleepEar", "asleepFront"], box: ["boxBack", "boxHead", "boxFront"], bowl: ["bowl"] } as const;
   for (const pose of ["awake", "asleep", "box", "bowl"] as const) {
     const cat = draw({ cat: pose }).split("data-seat=")[0]!;
     expect(cat).toContain(`data-cat="${pose}"`);

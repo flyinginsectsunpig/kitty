@@ -45,12 +45,18 @@ export async function expectBalance(page: Page, groupId: string, who: string, st
   await expect(row).toContainText(status);
 }
 
-/** Adds an expense through the form: everyone in the group shares it equally, paid by whoever is signed in. */
+/** The group page's hero balance ("You're owed R 150,00", "You owe Thandi R 150,00", "Everyone's square"), from a fresh load. */
+export async function expectHero(page: Page, groupId: string, ...parts: (string | RegExp)[]): Promise<void> {
+  await page.goto(`/groups/${groupId}`); // always fresh: the group page is rendered on the server
+  const main = page.getByRole("main");
+  for (const part of parts) await expect(main).toContainText(part);
+}
+
+/** Adds an expense through the form: equal is the default split, so everyone in the group shares it, paid by whoever is signed in. */
 export async function addEqualExpense(page: Page, groupId: string, description: string, amount: string): Promise<void> {
   await page.goto(`/groups/${groupId}/expenses/new`);
   await page.getByLabel("What was it for?").fill(description);
   await page.getByLabel("Amount", { exact: true }).fill(amount);
-  await page.getByRole("radio", { name: "Equally" }).click();
   await page.getByRole("button", { name: /^Save expense/ }).click();
   await page.waitForURL(new RegExp(`/groups/${groupId}$`));
 }

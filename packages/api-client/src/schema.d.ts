@@ -260,6 +260,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/groups/{groupId}/planning": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ReadGroupPlan"];
+        put?: never;
+        post: operations["ChangeGroupPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/groups/{groupId}/open-items": {
         parameters: {
             query?: never;
@@ -463,6 +479,54 @@ export interface paths {
         put?: never;
         post?: never;
         delete: operations["DeleteSettlement"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/documents/{kind}/{parentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetDocuments"];
+        put?: never;
+        post: operations["AttachDocument"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/documents/{kind}/{parentId}/{documentId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["DownloadDocument"];
+        put?: never;
+        post?: never;
+        delete: operations["WithdrawDocument"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/documents/{kind}/{parentId}/response": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["RespondToPayment"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -992,6 +1056,38 @@ export interface components {
             token: string;
             platform: string;
         };
+        DocumentContent: {
+            mediaType: string;
+            /** Format: byte */
+            content: string;
+        };
+        DocumentDto: {
+            /** Format: uuid */
+            id: string;
+            mediaType: string;
+            /** Format: int32 */
+            size: number;
+            /** Format: date-time */
+            expiresAt: string;
+            canWithdraw: boolean;
+            groupVisible: boolean;
+            sharedWithRecipient: boolean;
+            /** Format: int32 */
+            version: number;
+        };
+        DocumentUpload: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: byte */
+            content: string;
+            groupVisible: boolean;
+            /** Format: uuid */
+            replaceId?: null | string;
+            /** Format: uuid */
+            expectedRecipientId?: null | string;
+        };
         ExpenseDto: {
             /** Format: uuid */
             id: string;
@@ -1054,6 +1150,18 @@ export interface components {
             /** Format: int32 */
             version: null | number;
             fxRate?: null | string;
+        };
+        FolderDto: {
+            /** Format: int32 */
+            version: number;
+            canUpload: boolean;
+            canRespond: boolean;
+            /** Format: uuid */
+            recipientId: null | string;
+            status: string;
+            /** Format: int32 */
+            responseVersion: number;
+            documents: components["schemas"]["DocumentDto"][];
         };
         ForgetDeviceDto: {
             token: string;
@@ -1303,6 +1411,99 @@ export interface components {
             bills: components["schemas"]["BillLineDto"][];
             later: components["schemas"]["BillLineDto"][];
         };
+        PlanCommand: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            month: string;
+            action: string;
+            /** Format: uuid */
+            itemId?: null | string;
+            title?: null | string;
+            category?: null | string;
+            /**
+             * Format: int64
+             * @default 0
+             */
+            amountMinor: number;
+            /** Format: date */
+            dueOn?: null | string;
+            /** @default false */
+            monthly: boolean;
+            /** @default false */
+            estimated: boolean;
+            /** Format: uuid */
+            memberId?: null | string;
+            /** Format: uuid */
+            sourceId?: null | string;
+            /** Format: date */
+            date?: null | string;
+            note?: null | string;
+            weights?: null | {
+                [key: string]: number;
+            };
+            /** @default false */
+            pooled: boolean;
+        };
+        PlanDto: {
+            /** Format: int32 */
+            version: number;
+            currency: string;
+            month: string;
+            household: boolean;
+            /** Format: uuid */
+            coordinatorId: null | string;
+            /** Format: uuid */
+            meId: string;
+            reminders: boolean;
+            items: components["schemas"]["PlanItemDto"][];
+            activity: components["schemas"]["PlanEventDto"][];
+            removedIds: string[];
+            /** Format: int32 */
+            missingRates: number;
+        };
+        PlanEventDto: {
+            /** Format: uuid */
+            id: string;
+            /** Format: uuid */
+            itemId: null | string;
+            action: string;
+            /** Format: uuid */
+            actorId: string;
+            /** Format: int64 */
+            amountMinor: number;
+            /** Format: date */
+            date: string;
+            /** Format: uuid */
+            sourceId: null | string;
+            reversed: boolean;
+            note: string;
+            /** Format: uuid */
+            memberId: null | string;
+        };
+        PlanItemDto: {
+            /** Format: uuid */
+            id: string;
+            kind: string;
+            title: string;
+            category: string;
+            /** Format: int64 */
+            amountMinor: number;
+            /** Format: int64 */
+            usedMinor: number;
+            /** Format: int64 */
+            remainingMinor: number;
+            /** Format: date */
+            dueOn: null | string;
+            monthly: boolean;
+            estimated: boolean;
+            /** Format: uuid */
+            claimedBy: null | string;
+            /** Format: uuid */
+            holderId: null | string;
+            closed: boolean;
+        };
         PreviewShareDto: {
             kind: string;
             /** Format: uuid */
@@ -1363,6 +1564,13 @@ export interface components {
         };
         ReplaceItemsDto: {
             items: components["schemas"]["ItemWriteDto"][];
+        };
+        ResponseWrite: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            received: boolean;
         };
         SettlementDto: {
             /** Format: uuid */
@@ -2172,6 +2380,56 @@ export interface operations {
             };
         };
     };
+    ReadGroupPlan: {
+        parameters: {
+            query?: {
+                month?: string;
+            };
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDto"];
+                };
+            };
+        };
+    };
+    ChangeGroupPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanCommand"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanDto"];
+                };
+            };
+        };
+    };
     GetOpenItems: {
         parameters: {
             query: {
@@ -2585,6 +2843,132 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    GetDocuments: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                kind: string;
+                parentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderDto"];
+                };
+            };
+        };
+    };
+    AttachDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                kind: string;
+                parentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DocumentUpload"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    DownloadDocument: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                kind: string;
+                parentId: string;
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentContent"];
+                };
+            };
+        };
+    };
+    WithdrawDocument: {
+        parameters: {
+            query: {
+                version: number;
+            };
+            header?: never;
+            path: {
+                groupId: string;
+                kind: string;
+                parentId: string;
+                documentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    RespondToPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                kind: string;
+                parentId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResponseWrite"];
+            };
+        };
         responses: {
             /** @description No Content */
             204: {

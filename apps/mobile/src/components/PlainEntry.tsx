@@ -1,5 +1,5 @@
 import type { LedgerClient } from "@kitty/api-client";
-import { afterParse, applyPick, askMessages, canSave, countingBoth, coverLines, coverNote, draftMoney, draftShares, draftToForm, errorMessage, routeFirst, tickedOf, toExpenseWriteDto, toSettlementWriteDto, toggleCover, withCounterpart, type DraftIssue, type OpenItem, type PlainDraft, type Turn, dayMonth } from "@kitty/core";
+import { stagePlanDraft, afterParse, applyPick, askMessages, canSave, countingBoth, coverLines, coverNote, draftMoney, draftShares, draftToForm, errorMessage, routeFirst, tickedOf, toExpenseWriteDto, toSettlementWriteDto, toggleCover, withCounterpart, type DraftIssue, type OpenItem, type PlainDraft, type Turn, dayMonth } from "@kitty/core";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { Text, TextInput, View } from "react-native";
@@ -269,6 +269,12 @@ export function PlainEntry({
             setDraft(null);
             router.push(`/groups/${draft.groupId}/expenses/new?draft=1`);
           }}
+          onPlan={() => {
+            if (!draft.planning || !draft.groupId || !draft.planningMemberId) return;
+            stagePlanDraft(draft.groupId, draft.planning, draft.planningMemberId);
+            setDraft(null);
+            router.push(`/groups/${draft.groupId}/planning`);
+          }}
           onCancel={() => setDraft(null)}
         />
       )}
@@ -288,6 +294,7 @@ function DraftCard(props: {
   onSave: () => void;
   onSend: () => void;
   onEdit: () => void;
+  onPlan: () => void;
   onCancel: () => void;
 }) {
   const styles = useStyles();
@@ -299,6 +306,13 @@ function DraftCard(props: {
 
   return (
     <View style={styles.card} accessibilityLabel="Check before saving">
+      {draft.intent === "planning" && draft.planning && (
+        <>
+          <Text style={styles.text}>{group?.name} · {draft.planning.kind === "goal" ? "Savings contribution" : "Bill"} · {draft.planning.title} · {draftMoney(draft.planning.amountMinor, draft.planning.currency)}
+          {draft.planning.dueOn && ` · due ${draft.planning.dueOn}`}</Text>
+          <Button title="Review in Planning" disabled={busy} onPress={props.onPlan} />
+        </>
+      )}
       {draft.intent === "unclear" && <Text style={styles.text}>Kitty couldn&apos;t tell what to do with that. Try other words, or use the form.</Text>}
       {draft.intent === "expense" && draft.expense && <ExpenseSummary draft={draft} nameOf={nameOf} />}
       {draft.intent === "reminder" && draft.reminder && <ReminderSummary draft={draft} groupName={group?.name} />}

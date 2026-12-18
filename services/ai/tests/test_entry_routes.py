@@ -121,6 +121,16 @@ def rig():
     return client, parser, keys
 
 
+def test_planning_card_is_only_a_draft(rig):
+    client, parser, _ = rig
+    data = {"text": "Add electricity to the household board, R1,200 due Friday.", "groupId": G}
+    result = client.post("/parse", json=data).json()
+    assert result["intent"] == "planning" and result["planning"]["amountMinor"] == 120000
+    assert result["planning"]["dueOn"] == "2026-11-27" and result["planning"]["title"] == "electricity"
+    assert client.post("/parse", json=data | {"groupId": "unknown"}).status_code == 404
+    assert not parser.calls
+
+
 def test_parse_needs_a_token(rig):
     client, _, _ = rig
     r = client.post("/parse", json={"text": SENTENCE}, headers={"Authorization": ""})

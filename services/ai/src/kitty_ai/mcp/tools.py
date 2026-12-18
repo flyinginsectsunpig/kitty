@@ -10,6 +10,7 @@ from datetime import date
 import httpx
 from pydantic import ValidationError
 
+from kitty_ai import planning
 from kitty_ai.ask.tools import CATEGORIES, MAX_TEXT, iso_date
 from kitty_ai.entry.drafting import draft_for
 from kitty_ai.entry.resolve import match_group, match_member
@@ -17,6 +18,7 @@ from kitty_ai.entry.schema import ParsedSentence
 from kitty_ai.ledger import GroupSummary, LedgerReader, NotFound
 from kitty_ai.mcp import summary
 from kitty_ai.mcp.drafts import DraftStore
+from kitty_ai.money_text import money_text
 
 PAGE = 20
 # What one draft may hold: an assistant can send anything, and the draft is stored. 120 is the card's own description
@@ -95,6 +97,43 @@ def _guarded(work) -> dict:
     except httpx.HTTPError as e:
         log.warning("ledger unreachable from an MCP tool: %s", type(e).__name__)
         return {"error": "unavailable"}
+
+
+def group_plans(reader: LedgerReader, group: str, month: str | None) -> dict:
+    def work():
+        selected = _group(reader, group)
+        try:
+            result = planning.rows(reader, selected, month)
+        except ValueError:
+            return _bad("month")
+        for item in result["items"]:
+            for field in ("amount", "used", "remaining"):
+                item[field] = money_text(item.pop(field + "Minor"), selected.base_currency)
+        return result
+
+    return _guarded(work)
+
+
+def draft_plan(
+    reader: LedgerReader, store: DraftStore, sub: str, web_url: str, group: str, text: str, today: date
+) -> dict:
+    def work():
+        selected = _group(reader, group)
+        try:
+            plan = planning.draft(reader, selected, text, today) if len(text) <= 500 else None
+        except ValueError:
+            return _bad("plan")
+        if not plan:
+            return _bad("plan")
+        draft_id = store.save(sub, selected.id, plan)
+        action = "Bill" if plan.kind == "bill" else "Reported savings contribution"
+        due = f" due {plan.dueOn}" if plan.dueOn else ""
+        return {
+            "summary": f"{action} · {plan.title} · {money_text(plan.amountMinor, plan.currency)}{due}. Review only.",
+            "link": f"{web_url.rstrip('/')}/d/{draft_id}",
+        }
+
+    return _guarded(work)
 
 
 def list_groups(reader: LedgerReader, args: dict) -> dict:

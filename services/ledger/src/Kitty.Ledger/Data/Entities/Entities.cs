@@ -28,6 +28,7 @@ public sealed class Group
 /// <summary>Someone in a group. UserId is null for a placeholder ("Gran") until they accept an invite.</summary>
 public sealed class Member
 {
+    public Guid? FormerUserId { get; set; }
     public Guid Id { get; set; }
     public Guid GroupId { get; set; }
     public required string DisplayName { get; set; }

@@ -1,0 +1,134 @@
+import { expect, test } from "@playwright/test";
+import { expectHero, groupWithTwo } from "../support/group";
+import { zar } from "../support/money";
+
+// A 1x1 transparent PNG: the smallest file the document scanner will accept.
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64",
+);
+
+test("plan together: adding a bill and paying it in parts tracks what's left, without creating debt", async ({ browser }) => {
+  const { thandi, sipho, groupId, close } = await groupWithTwo(browser, "Flatmates");
+  const page = thandi.page;
+
+  // The tab is how a member actually gets to the planning board.
+  await page.goto(`/groups/${groupId}`);
+  await page.getByRole("link", { name: "Plan together" }).click();
+  await page.waitForURL(new RegExp(`/groups/${groupId}/planning$`));
+  await expect(page.getByRole("heading", { name: "Plan together" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Name").fill("Internet");
+  await page.getByLabel("Amount · ZAR").fill("1000");
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  const bill = page.locator("article").filter({ hasText: "Internet" });
+  await expect(bill).toContainText(new RegExp(`${zar(0).source} paid · ${zar(100000).source} left`));
+
+  await bill.getByRole("button", { name: "Record payment" }).click();
+  await page.getByLabel("Amount · ZAR").fill("400");
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(bill).toContainText(new RegExp(`${zar(40000).source} paid · ${zar(60000).source} left`));
+
+  await bill.getByRole("button", { name: "Record payment" }).click();
+  await page.getByLabel("Amount · ZAR").fill("600");
+  await page.getByRole("button", { name: "Confirm" }).click();
+  await expect(bill).toContainText(new RegExp(`${zar(100000).source} paid · Closed`));
+
+  // Recording money already paid to a supplier never adds member debt.
+  await expectHero(thandi.page, groupId, /Everyone.s square/i);
+  await expectHero(sipho.page, groupId, /Everyone.s square/i);
+  await close();
+});
+
+test("a shared budget tracks a paid bill and an ordinary purchase, and the overrun doesn't create debt", async ({ browser }) => {
+  const { thandi, sipho, groupId, close } = await groupWithTwo(browser, "Household");
+  const page = thandi.page;
+  const s = sipho.person.displayName;
+
+  await page.goto(`/groups/${groupId}/planning`);
+  await page.getByRole("button", { name: "Budgets" }).click();
+  await page.getByRole("button", { name: "Set budget" }).click();
+  await page.getByLabel("Name").fill("Utilities");
+  await page.getByLabel("Category").selectOption("utilities");
+  await page.getByLabel("Amount · ZAR").fill("4000");
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  const budget = page.locator("article").filter({ hasText: "Utilities" });
+  await expect(budget).toBeVisible();
+
+  await page.getByRole("button", { name: "Upcoming" }).click();
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Name").fill("Electricity");
+  await page.getByLabel("Category").selectOption("utilities");
+  await page.getByLabel("Amount · ZAR").fill("2650");
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  const bill = page.locator("article").filter({ hasText: "Electricity" });
+  await expect(bill).toBeVisible();
+
+  // Sipho claims the bill on his own phone; claiming doesn't gate who can pay it.
+  await sipho.page.goto(`/groups/${groupId}/planning`);
+  const sipsBill = sipho.page.locator("article").filter({ hasText: "Electricity" });
+  await sipsBill.getByRole("button", { name: "I’ll handle it" }).click();
+  await sipho.page.getByRole("button", { name: "Confirm" }).click();
+  await expect(sipsBill).toContainText(`Handled by ${s}`);
+
+  // Thandi's board is now a version behind Sipho's claim: refresh before her first write.
+  await page.reload();
+  for (const [amount, paidMinor] of [["1000", 100000], ["750", 175000], ["900", 265000]] as const) {
+    await bill.getByRole("button", { name: "Record payment" }).click();
+    await page.getByLabel("Amount · ZAR").fill(amount);
+    await page.getByRole("button", { name: "Confirm" }).click();
+    await expect(bill).toContainText(new RegExp(`${zar(paidMinor).source} paid`));
+  }
+  await expect(bill).toContainText(new RegExp(`${zar(265000).source} paid · Closed`));
+
+  await page.getByRole("button", { name: "Budgets" }).click();
+  await expect(budget).toContainText(new RegExp(`${zar(265000).source} used · ${zar(135000).source} available`));
+
+  // An ordinary R1,500 purchase in the same category, split equally (the default), pushes the budget over.
+  await page.goto(`/groups/${groupId}/expenses/new`);
+  await page.getByLabel("What was it for?").fill("Extra appliances");
+  await page.getByLabel("Amount", { exact: true }).fill("1500.00");
+  await page.getByRole("button", { name: "Change" }).click();
+  await page.getByLabel("Category").selectOption("utilities");
+  await page.getByRole("button", { name: /^Save expense/ }).click();
+  await page.waitForURL(new RegExp(`/groups/${groupId}$`));
+
+  await page.goto(`/groups/${groupId}/planning`);
+  await page.getByRole("button", { name: "Budgets" }).click();
+  await expect(budget).toContainText(new RegExp(`${zar(415000).source} used · ${zar(15000).source} over`));
+
+  // The overrun itself adds no debt: Sipho owes exactly his half of the ordinary purchase, nothing more.
+  await expectHero(thandi.page, groupId, "You're owed", zar(75000), "from " + s);
+  await expectHero(sipho.page, groupId, "You owe " + thandi.person.displayName, zar(75000));
+  await close();
+});
+
+test("an invoice can be attached to a bill and downloaded, and stays private", async ({ browser }) => {
+  const { thandi, groupId, close } = await groupWithTwo(browser, "Receipts");
+  const page = thandi.page;
+  page.on("dialog", (d) => void d.accept()); // Documents.tsx confirms the upload's audience before sending it.
+
+  await page.goto(`/groups/${groupId}/planning`);
+  await page.getByRole("button", { name: "Add bill" }).click();
+  await page.getByLabel("Name").fill("Rent");
+  await page.getByLabel("Amount · ZAR").fill("5000");
+  await page.getByRole("button", { name: "Confirm" }).click();
+
+  const bill = page.locator("article").filter({ hasText: "Rent" });
+  await bill.getByRole("button", { name: "Invoices" }).click();
+  await bill.getByLabel("Attach receipt").setInputFiles({ name: "invoice.png", mimeType: "image/png", buffer: PNG });
+
+  // The scanner redraws every upload as JPEG; left unshared, it's visible to no one else.
+  await expect(bill.getByText(/JPEG · Only you/)).toBeVisible();
+
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    bill.getByRole("button", { name: "Download" }).click(),
+  ]);
+  expect(await download.failure()).toBeNull();
+  await close();
+});

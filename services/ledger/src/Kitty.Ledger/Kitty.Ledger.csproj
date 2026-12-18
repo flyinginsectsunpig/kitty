@@ -3,6 +3,7 @@
     <RootNamespace>Kitty.Ledger</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <None Update="Features/Documents/sanitize.py" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="..\..\..\..\contracts\currencies.json" LogicalName="Kitty.Ledger.currencies.json" />
   </ItemGroup>
   <ItemGroup>

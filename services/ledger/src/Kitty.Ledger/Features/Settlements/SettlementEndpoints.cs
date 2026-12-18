@@ -59,7 +59,7 @@ public static class SettlementEndpoints
         if (!Currencies.IsSupported(body.Currency ?? ""))
             return ApiError.BadRequest(ErrorCodes.CurrencyUnsupported, $"'{body.Currency}' is not a supported currency.");
 
-        var inGroup = await db.Members.CountAsync(m => m.GroupId == groupId && (m.Id == body.FromMemberId || m.Id == body.ToMemberId), ct);
+        var inGroup = await db.Members.CountAsync(m => m.FormerUserId == null && m.GroupId == groupId && (m.Id == body.FromMemberId || m.Id == body.ToMemberId), ct);
         if (inGroup != 2) return ApiError.BadRequest(ErrorCodes.MemberNotInGroup, "Both members must be in this group.");
         if (await db.Settlements.AnyAsync(s => s.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
 

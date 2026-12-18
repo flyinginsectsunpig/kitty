@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { deleteSettlement, fetchRate, recordSettlement, remindMember } from "@/app/groups/[id]/actions";
 import { CoversPicker } from "@/components/CoversPicker";
 import { ForeignSettleFields } from "@/components/ForeignSettleFields";
+import { Documents } from "./Documents";
 import { ConfirmInline } from "@/components/ui/ConfirmInline";
 import { Icon } from "@/components/ui/Icon";
 import { useReducedMotion } from "@/hooks/useReducedMotion";
@@ -255,6 +256,7 @@ function PaidRow({ line, groupId, meId }: { line: Schemas["SettlementLineDto"]; 
         {from} paid {to} <span className="tabular-nums">{money}</span> · {dayMonth(line.date)}
         {what && ` · for: ${what}`}
       </p>
+      {(meId === p.fromMemberId || meId === p.toMemberId) && <Documents groupId={groupId} kind="payment" parentId={p.id} />}
       <ConfirmInline ask="Delete this payment? Its items go back on the list." yes="Delete payment" onYes={() => void remove()}>
         <button type="button" className="quiet min-h-[36px] px-3 text-sm" aria-label={`Delete payment: ${from} paid ${to} ${money}`}>Delete</button>
       </ConfirmInline>

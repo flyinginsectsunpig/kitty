@@ -1,3 +1,5 @@
+using Kitty.Ledger.Features.Planning;
+using Kitty.Ledger.Features.Documents;
 using Npgsql;
 using OpenTelemetry.Trace;
 using Kitty.Ledger.Data;
@@ -74,6 +76,13 @@ builder.Services.AddScoped<Kitty.Ledger.Features.Scans.ScanResultHandler>();
 builder.Services.AddSingleton(new Azure.Storage.Blobs.BlobServiceClient(builder.Configuration.GetConnectionString("blobs")
     ?? throw new InvalidOperationException("Connection string 'blobs' (receipt photo storage) is not configured.")));
 builder.Services.AddSingleton<ReceiptBlobs>();
+builder.Services.AddScoped<PlanWriter>();
+builder.Services.AddScoped<PlanningCalendar>();
+builder.Services.AddHostedService<PlanningWorker>();
+builder.Services.AddSingleton<DocumentStorage>();
+builder.Services.AddSingleton<IDocumentInspection, DocumentInspection>();
+builder.Services.AddSingleton<IDocumentScanner, LocalDocumentScanner>();
+builder.Services.AddHostedService<DocumentCleanup>();
 builder.Services.AddHostedService<ReceiptBlobsSetup>();
 builder.Services.AddHostedService<Kitty.Ledger.Features.Scans.ScanCleanup>();
 if (KafkaOptions.From(builder.Configuration) is { } kafka)
@@ -129,6 +138,20 @@ app.UseAuthentication();
 app.UseMiddleware<ServiceTokenGuard>();
 app.UseAuthorization();
 app.UseRateLimiter();
+app.Use(async (context, next) =>
+{
+    if (context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName == "AttachDocument")
+    {
+        if (context.Request.ContentLength > DocumentFormats.MaxRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            return;
+        }
+        var feature = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+        if (feature is { IsReadOnly: false }) feature.MaxRequestBodySize = DocumentFormats.MaxRequest;
+    }
+    await next();
+});
 app.UseMiddleware<IdempotencyMiddleware>();
 
 app.MapDefaultEndpoints();
@@ -141,6 +164,8 @@ group.MapMembers();
 group.MapExpenses();
 group.MapBalances();
 group.MapSettlements();
+group.MapDocuments();
+group.MapPlanning();
 group.MapOpenItems();
 group.MapReminders();
 group.MapFx();

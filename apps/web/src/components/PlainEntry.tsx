@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  stagePlanDraft,
   afterParse,
   applyPick,
   askMessages,
@@ -273,6 +274,12 @@ export function PlainEntry({
           onSave={draft.intent === "payment" ? pay : save}
           onSend={send}
           onEdit={edit}
+          onPlan={() => {
+            if (!draft.planning || !draft.groupId || !draft.planningMemberId) return;
+            stagePlanDraft(draft.groupId, draft.planning, draft.planningMemberId);
+            setDraft(null);
+            router.push(`/groups/${draft.groupId}/planning`);
+          }}
           onCancel={() => setDraft(null)}
         />
       )}
@@ -290,6 +297,7 @@ function DraftCard({
   onSave,
   onSend,
   onEdit,
+  onPlan,
   onCancel,
 }: {
   draft: PlainDraft;
@@ -302,6 +310,7 @@ function DraftCard({
   onSave: () => void;
   onSend: () => void;
   onEdit: () => void;
+  onPlan: () => void;
   onCancel: () => void;
 }) {
   const nameOf = (id: string | null) => draft.members.find((m) => m.id === id)?.displayName ?? "?";
@@ -310,6 +319,13 @@ function DraftCard({
 
   return (
     <div className="space-y-3 rounded-xl border border-stone-200 p-3 dark:border-stone-700" aria-label="Check before saving">
+      {draft.intent === "planning" && draft.planning && (
+        <>
+          <p>{/* Draft only. */}{group?.name} · {draft.planning.kind === "goal" ? "Savings contribution" : "Bill"} · {draft.planning.title} · {draftMoney(draft.planning.amountMinor, draft.planning.currency)}
+          {draft.planning.dueOn && ` · due ${draft.planning.dueOn}`}</p>
+          <button type="button" className="btn-primary" disabled={busy} onClick={onPlan}>Review in Planning</button>
+        </>
+      )}
       {draft.intent === "unclear" && (
         <p className="text-sm">Kitty couldn&apos;t tell what to do with that. Try other words, or use the form.</p>
       )}

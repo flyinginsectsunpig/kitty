@@ -43,6 +43,7 @@ export default function InviteScreen() {
       footer={
         i && (
           <>
+            <Text style={styles.body}>Members can see the full shared history, including earlier purchases and contributions. Personal bills and income stay private.</Text>
             <ErrorBanner message={accept.error} />
             <Button title="Join group" busy={accept.busy} onPress={() => void onJoin()} />
           </>

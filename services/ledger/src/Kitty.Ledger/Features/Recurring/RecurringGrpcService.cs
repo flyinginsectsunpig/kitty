@@ -52,7 +52,7 @@ public sealed class RecurringGrpcService(LedgerDbContext db, ExpenseRates rates,
         if (period > today) throw new RpcException(new Status(StatusCode.Unavailable, "not due yet"));
 
         var body = schedule.Template.AsExpense(Guid.NewGuid(), period);
-        var memberIds = await db.Members.Where(m => m.GroupId == schedule.GroupId).Select(m => m.Id).ToListAsync(ct);
+        var memberIds = await db.Members.Where(m => m.FormerUserId == null && m.GroupId == schedule.GroupId).Select(m => m.Id).ToListAsync(ct);
         if (ExpenseValidator.Validate(body, memberIds.ToHashSet()) is not ExpenseValidation.Valid valid)
             throw Precondition("The schedule's expense is no longer valid.");
 

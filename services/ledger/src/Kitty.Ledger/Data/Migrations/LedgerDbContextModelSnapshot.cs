@@ -132,6 +132,26 @@ namespace Kitty.Ledger.Data.Migrations
                     b.ToTable("BillPayments");
                 });
 
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.DocumentFolder", b =>
+                {
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ParentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("GroupId", "Kind", "ParentId");
+
+                    b.ToTable("DocumentFolders");
+                });
+
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.Expense", b =>
                 {
                     b.Property<Guid>("Id")
@@ -407,6 +427,9 @@ namespace Kitty.Ledger.Data.Migrations
                         .HasMaxLength(40)
                         .HasColumnType("character varying(40)");
 
+                    b.Property<Guid?>("FormerUserId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid>("GroupId")
                         .HasColumnType("uuid");
 
@@ -537,6 +560,184 @@ namespace Kitty.Ledger.Data.Migrations
                     b.HasKey("UserId");
 
                     b.ToTable("PaySettings");
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PaymentResponse", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("At")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("PayerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("Received")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("RecipientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("SettlementId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SettlementId", "Version")
+                        .IsUnique();
+
+                    b.ToTable("PaymentResponses");
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanAlert", b =>
+                {
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("LastSent")
+                        .HasColumnType("date");
+
+                    b.HasKey("GroupId", "MemberId");
+
+                    b.ToTable("PlanAlert");
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanBoard", b =>
+                {
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("CoordinatorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("GroupId");
+
+                    b.ToTable("PlanBoards");
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanEntry", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ActorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("AmountMinor")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date");
+
+                    b.Property<Guid?>("ExpenseId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("ItemId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("MemberId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<bool>("Reversed")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid?>("ReversesId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExpenseId")
+                        .IsUnique()
+                        .HasFilter("\"Reversed\" = FALSE");
+
+                    b.HasIndex("ItemId");
+
+                    b.HasIndex("GroupId", "Sequence")
+                        .IsUnique();
+
+                    b.ToTable("PlanEntries");
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<long>("AmountMinor")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("Cancelled")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("ClaimedBy")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("CreatorId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateOnly?>("DueOn")
+                        .HasColumnType("date");
+
+                    b.Property<bool>("Estimated")
+                        .HasColumnType("boolean");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid?>("HolderId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid?>("SeriesId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId");
+
+                    b.HasIndex("SeriesId", "DueOn")
+                        .IsUnique();
+
+                    b.ToTable("PlanRecords");
                 });
 
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.PushDevice", b =>
@@ -860,6 +1061,74 @@ namespace Kitty.Ledger.Data.Migrations
                     b.ToTable("Settlements");
                 });
 
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.SupportingDocument", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Digest")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<bool>("GroupVisible")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<string>("MediaType")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<Guid>("ObjectId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("OwnerId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("ParentId")
+                        .HasColumnType("uuid");
+
+                    b.Property<DateTimeOffset?>("PurgedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<Guid?>("RecipientId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Size")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTimeOffset?>("WithdrawnAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObjectId")
+                        .IsUnique();
+
+                    b.HasIndex("OwnerId", "ExpiresAt");
+
+                    b.HasIndex("PurgedAt", "ExpiresAt");
+
+                    b.HasIndex("GroupId", "Kind", "ParentId");
+
+                    b.ToTable("SupportingDocuments");
+                });
+
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.User", b =>
                 {
                     b.Property<Guid>("Id")
@@ -922,6 +1191,15 @@ namespace Kitty.Ledger.Data.Migrations
                     b.HasOne("Kitty.Ledger.Data.Entities.Bill", null)
                         .WithMany()
                         .HasForeignKey("BillId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.DocumentFolder", b =>
+                {
+                    b.HasOne("Kitty.Ledger.Data.Entities.Group", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
@@ -1074,6 +1352,61 @@ namespace Kitty.Ledger.Data.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PaymentResponse", b =>
+                {
+                    b.HasOne("Kitty.Ledger.Data.Entities.Settlement", null)
+                        .WithMany()
+                        .HasForeignKey("SettlementId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanAlert", b =>
+                {
+                    b.HasOne("Kitty.Ledger.Data.Entities.PlanBoard", null)
+                        .WithMany("Alerts")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanBoard", b =>
+                {
+                    b.HasOne("Kitty.Ledger.Data.Entities.Group", null)
+                        .WithOne()
+                        .HasForeignKey("Kitty.Ledger.Data.Entities.PlanBoard", "GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanEntry", b =>
+                {
+                    b.HasOne("Kitty.Ledger.Data.Entities.Expense", null)
+                        .WithMany()
+                        .HasForeignKey("ExpenseId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Kitty.Ledger.Data.Entities.PlanBoard", null)
+                        .WithMany("Events")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Kitty.Ledger.Data.Entities.PlanRecord", null)
+                        .WithMany()
+                        .HasForeignKey("ItemId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanRecord", b =>
+                {
+                    b.HasOne("Kitty.Ledger.Data.Entities.PlanBoard", null)
+                        .WithMany("Items")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.PushDevice", b =>
                 {
                     b.HasOne("Kitty.Ledger.Data.Entities.User", null)
@@ -1198,9 +1531,27 @@ namespace Kitty.Ledger.Data.Migrations
                     b.Navigation("Covers");
                 });
 
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.SupportingDocument", b =>
+                {
+                    b.HasOne("Kitty.Ledger.Data.Entities.DocumentFolder", null)
+                        .WithMany()
+                        .HasForeignKey("GroupId", "Kind", "ParentId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.Group", b =>
                 {
                     b.Navigation("Members");
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanBoard", b =>
+                {
+                    b.Navigation("Alerts");
+
+                    b.Navigation("Events");
+
+                    b.Navigation("Items");
                 });
 
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.ReceiptItem", b =>

@@ -36,7 +36,7 @@ export async function createUser(firstName = "Thandi"): Promise<Person> {
 export async function signIn(page: Page, person: Person): Promise<void> {
   await page.goto("/");
   await page.getByRole("button", { name: "Sign in or create an account" }).click();
-  await page.waitForURL(/\/auth\/realms\/kitty\//);
+  await page.waitForURL(/\/(auth\/)?realms\/kitty\//); // Aspire serves /realms/kitty/, Compose /auth/realms/kitty/
   await page.locator("#username").fill(person.email);
   await page.locator("#password").fill(person.password);
   await page.locator("#kc-login").click();

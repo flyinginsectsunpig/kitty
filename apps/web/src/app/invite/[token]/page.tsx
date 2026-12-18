@@ -34,6 +34,7 @@ export default async function InvitePage({
               </p>
             )}
             <ErrorBanner code={code} />
+            <p className="text-sm text-(--muted)">Members can see the full shared history, including earlier purchases and contributions. Personal bills and income stay private.</p>
             <form action={acceptInvite}>
               <input type="hidden" name="token" value={token} />
               <input type="hidden" name="idempotencyKey" value={crypto.randomUUID()} />

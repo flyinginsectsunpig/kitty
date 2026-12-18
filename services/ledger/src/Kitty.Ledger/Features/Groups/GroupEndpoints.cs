@@ -92,6 +92,8 @@ public static class GroupEndpoints
         if (body.Colour is not null && !GroupColours.All.Contains(body.Colour)) return ColourRefused();
 
         var caller = GroupMemberFilter.CallerMember(http);
+        if (await db.PlanBoards.AnyAsync(b => b.GroupId == groupId && b.CoordinatorId != null && b.CoordinatorId != caller.Member.Id, ct))
+            return ApiError.NotFound();
         var group = await db.Groups.Include(g => g.Members).SingleAsync(g => g.Id == groupId, ct);
         var nameChanged = name is not null && name != group.Name;
         var colourChanged = body.Colour is not null && body.Colour != group.Colour;

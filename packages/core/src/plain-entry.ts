@@ -54,7 +54,9 @@ export type PaymentDraft = {
 
 /** What the ai service's /parse and /resolve return: one sentence, read and matched to a group. Nothing is saved. */
 export type PlainDraft = {
-  intent: "expense" | "reminder" | "payment" | "question" | "unclear";
+  intent: "expense" | "reminder" | "payment" | "question" | "unclear" | "planning";
+  planningMemberId?: string;
+  planning?: { kind: "goal" | "bill"; title: string; amountMinor: number; currency: string; dueOn: string | null; itemId: string | null };
   groupId: string | null;
   expense?: ExpenseDraft;
   reminder?: ReminderDraft;

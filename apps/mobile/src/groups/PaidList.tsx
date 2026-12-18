@@ -1,3 +1,4 @@
+import { Documents } from "./Documents";
 import type { Schemas } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { useCallback, useState } from "react";
@@ -76,6 +77,7 @@ function PaidRow({ line: r, onDeleted }: { line: PaidLine; onDeleted: () => void
       {open && (
         <View style={styles.more}>
           {what !== "" && <Text style={styles.small}>{`for: ${what}`}</Text>}
+          {(p.fromMemberId === me.id || p.toMemberId === me.id) && <Documents groupId={group.id} kind="payment" parentId={p.id} />}
           <ErrorBanner message={remove.error} />
           <Button title="Delete" variant="danger" busy={remove.busy} accessibilityLabel={`Delete payment: ${who} ${money}`} onPress={confirmDelete} />
         </View>

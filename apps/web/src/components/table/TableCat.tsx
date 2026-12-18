@@ -6,9 +6,10 @@ import type { Spot, TableSize } from "@/lib/table-size";
 export type CatPose = "awake" | "asleep" | "box" | "bowl";
 
 const { viewBox: HEAD, paths: head } = art.peekHead;
-// Only its eyes are black, and only the shine in them is white.
+// The white eyes and dark pupils track the action together.
 const isEye = (p: ArtPath) => p.fill === "#1c1917" || p.fill === "#ffffff";
-const face = head.filter((p) => !isEye(p));
+// Keep the mischievous expression exclusive to the dealer.
+const face = [...head.filter((p) => !isEye(p)), ...art.dealerBrows.paths];
 const eyes = head.filter(isEye);
 
 /** The poses that sit behind the table's edge: how big, next to the dealer, and how much of each is below the edge. In px at the design's size. */

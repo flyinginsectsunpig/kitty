@@ -1,3 +1,4 @@
+import { Documents } from "@/components/group/Documents";
 import { editExpenseForm } from "@kitty/core";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { ExpenseForm, ItemizedExpense } from "@/components/ExpenseForm";
@@ -24,6 +25,7 @@ export default async function EditExpensePage({
       <div className="space-y-4">
         <h2 className="text-xl font-bold wrap-anywhere">{expense.description}</h2>
         <ErrorBanner code={error} />
+      <Documents groupId={id} kind="expense" parentId={expense.id} />
         <ItemizedExpense groupId={id} expenseId={expense.id} />
       </div>
     );
@@ -33,6 +35,7 @@ export default async function EditExpensePage({
     <div className="space-y-4">
       <h2 className="text-xl font-bold wrap-anywhere">Edit expense</h2>
       <ErrorBanner code={error} />
+      <Documents groupId={id} kind="expense" parentId={expense.id} />
       <ExpenseForm
         kind="edit"
         groupId={id}

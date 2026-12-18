@@ -165,7 +165,7 @@ public static class RecurringEndpoints
         if (body.Split?.Method == SplitMethod.Itemized)
             return ApiError.Validation("A repeating expense can't be split item by item.");
         if (body.EndsOn is { } end && end < body.StartsOn) return ApiError.Validation("endsOn can't be before startsOn.");
-        var memberIds = await db.Members.Where(m => m.GroupId == groupId).Select(m => m.Id).ToListAsync(ct);
+        var memberIds = await db.Members.Where(m => m.FormerUserId == null && m.GroupId == groupId).Select(m => m.Id).ToListAsync(ct);
         return ExpenseValidator.Validate(TemplateOf(body).AsExpense(body.Id, body.StartsOn), memberIds.ToHashSet()) is ExpenseValidation.Invalid i
             ? ApiError.BadRequest(i.Code, i.Detail)
             : null;

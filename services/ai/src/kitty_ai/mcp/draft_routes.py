@@ -5,6 +5,7 @@ import httpx
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import JSONResponse
 
+from kitty_ai import planning
 from kitty_ai.auth import TokenVerifier, Unauthorized
 from kitty_ai.entry.drafting import draft_for
 from kitty_ai.entry.routes import SOUTH_AFRICA
@@ -46,7 +47,13 @@ def make_draft_router(
             # Resolved afresh: balances and open items may have moved since the assistant made it. "Today" is the day it
             # was made, so a draft made late at night and opened the next morning keeps its date.
             made_on = draft.created_at.astimezone(SOUTH_AFRICA).date()
-            card = draft_for(reader, draft.parsed, draft.group_id, made_on)
+            if isinstance(draft.parsed, planning.PlanDraft):
+                group = next((g for g in groups if g.id == draft.group_id), None)
+                if not group:
+                    return _error(404, "not_found")
+                card = planning.reopen(reader, group, draft.parsed)
+            else:
+                card = draft_for(reader, draft.parsed, draft.group_id, made_on)
         except NotFound:
             return _error(404, "not_found")
         except httpx.HTTPError:

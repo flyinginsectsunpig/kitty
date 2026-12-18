@@ -47,9 +47,13 @@ public static class ExpenseLineEndpoints
             query = query.Where(e => EF.Functions.ILike(e.Description, pattern, @"\"));
         }
         if (member is { } who) query = query.Where(e => e.Payers.Any(p => p.MemberId == who) || e.Shares.Any(s => s.MemberId == who));
+        var shared = member == null
+            ? await SharedPurchases.ReadAsync(db, groupId, fromDate, toDate, category, text, ct)
+            : new List<Expense>();
         if (cursor is not null)
         {
             if (!ExpenseEndpoints.TryDecodeCursor(cursor, out var on, out var at, out var id)) return ApiError.Validation("cursor is not valid.");
+            shared.RemoveAll(x => (x.OccurredOn, x.CreatedAt, x.Id).CompareTo((on, at, id)) >= 0);
             query = query.Where(x => EF.Functions.LessThan(ValueTuple.Create(x.OccurredOn, x.CreatedAt, x.Id), ValueTuple.Create(on, at, id)));
         }
 
@@ -57,6 +61,9 @@ public static class ExpenseLineEndpoints
             .OrderByDescending(x => x.OccurredOn).ThenByDescending(x => x.CreatedAt).ThenByDescending(x => x.Id)
             .Take(size + 1)
             .ToListAsync(ct);
+        if (shared.Count != 0)
+            rows = rows.Concat(shared).OrderByDescending(x => x.OccurredOn).ThenByDescending(x => x.CreatedAt)
+                .ThenByDescending(x => x.Id).Take(size + 1).ToList();
         var page = rows.Take(size).ToList();
         var next = rows.Count > size ? ExpenseEndpoints.EncodeCursor(page[^1]) : null;
 
