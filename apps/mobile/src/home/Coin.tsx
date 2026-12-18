@@ -7,34 +7,22 @@ import { ArtPaths } from "../mascot/CatArt";
 import { font, makeStyles, space, useColors } from "../theme";
 import { CoinDisc } from "./CoinDisc";
 import { coinFaces, type Face } from "./faces";
-import type { PersonalTotals } from "../personal/totals";
 
 /**
- * The home coin: what I owe on one side, what I'm owed on the other, with the cat peeking over the top. Tapping it
- * flips it: the paws let go, the head ducks behind the coin, the coin turns, and the cat hops back up. With nothing
- * either way the cat sleeps on an "All square" coin that doesn't flip. With "remove animations" on, the cat stays still
- * and the sides cross-fade. The number is always on show: nothing has to be tapped to see it.
+ * The home coin, between friends: what I'm owed if anyone owes me, otherwise what I owe, and what I owe on the back when
+ * it's both, with the cat peeking over the top. Tapping it flips it: the paws let go, the head ducks behind the coin, the
+ * coin turns, and the cat hops back up. A coin with one side doesn't flip; with nothing either way the cat sleeps on an
+ * "All square" coin. With "remove animations" on, the cat stays still and the sides cross-fade. The number is always on
+ * show: nothing has to be tapped to see it.
  */
-export function Coin({
-  totals,
-  limit,
-  personal = null,
-  countBills = true,
-  width = 240,
-}: {
-  totals: CoinTotals;
-  limit: Amount | null;
-  personal?: PersonalTotals | null;
-  countBills?: boolean;
-  width?: number;
-}) {
+export function Coin({ totals, limit, width = 240 }: { totals: CoinTotals; limit: Amount | null; width?: number }) {
   const c = useColors();
   const styles = useStyles();
-  const { front, back } = coinFaces(totals, limit, personal, countBills);
+  const { front, back } = coinFaces(totals, limit);
   const [flipped, setFlipped] = useState(false);
   const face = flipped && back ? back : front;
   const other = flipped && back ? front : back;
-  const asleep = back === null;
+  const asleep = front.label === "All square";
   const layer = asleep ? art.asleep : art.peekHead;
   const [vx, vy, vw, vh] = layer.viewBox.split(" ").map(Number) as [number, number, number, number];
   const k = width / vw;
@@ -47,7 +35,7 @@ export function Coin({
   const turn = useRef(new Animated.Value(1)).current;
   const fade = useRef(new Animated.Value(1)).current;
   const busy = useRef(false);
-  useEffect(() => setFlipped(false), [front.label]); // new totals can change which side it opens on: start there again
+  useEffect(() => setFlipped(false), [front.label, back?.label]); // new totals can change the sides: start on the front again
 
   async function flip() {
     if (!back || busy.current || !other) return;

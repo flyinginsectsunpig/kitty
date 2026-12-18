@@ -7,7 +7,6 @@ import { GroupRow } from "../components/GroupRow";
 import { PlainEntry } from "../components/PlainEntry";
 import { font, makeStyles, space } from "../theme";
 import { Coin } from "./Coin";
-import type { PersonalTotals } from "../personal/totals";
 
 /** The AI box, introduced: without a title and an example, a new user sees an unexplained text field. */
 export function TellKitty({ offline, onChanged }: { offline: boolean; onChanged: () => void }) {
@@ -44,13 +43,13 @@ export function TopGroups({ groups }: { groups: readonly GroupSummaryDto[] }) {
   );
 }
 
-/** No groups yet: the two ways in, under the coin (all square with the sleeping cat, unless there are bills or pay). */
-export function Welcome({ online, personal = null, countBills = true }: { online: boolean; personal?: PersonalTotals | null; countBills?: boolean }) {
+/** No groups yet: the two ways in, under an all-square coin with the sleeping cat. */
+export function Welcome({ online }: { online: boolean }) {
   const styles = useStyles();
   return (
     <View style={styles.welcome}>
       <View style={styles.center}>
-        <Coin totals={coinTotals([])} limit={null} personal={personal} countBills={countBills} />
+        <Coin totals={coinTotals([])} limit={null} />
       </View>
       <Text style={styles.title}>Start your first group</Text>
       <Text style={styles.lead}>For your flat, a trip or a dinner. Kitty keeps track of who owes what.</Text>

@@ -1,12 +1,12 @@
 import { formatMoney as fmt } from "@kitty/money";
 import type { CoinTotals } from "@kitty/core";
-import { coinFaces } from "../src/home/faces";
+import { coinFaces, owingFace } from "../src/home/faces";
 
 const totals = (t: Partial<CoinTotals>): CoinTotals => ({ main: "ZAR", owe: 0, owed: 0, oweExtras: [], owedExtras: [], owedGroups: 0, groupCount: 2, ...t });
 const R1000 = { currency: "ZAR", minor: 100000 };
 
 test("owe front with a limit and another currency", () => {
-  const { front } = coinFaces(totals({ owe: 36700, oweExtras: [{ currency: "EUR", minor: 2000 }], owed: 52000, owedGroups: 1 }), R1000);
+  const { front } = coinFaces(totals({ owe: 36700, oweExtras: [{ currency: "EUR", minor: 2000 }] }), R1000);
   expect(front).toMatchObject({ label: "You owe", amount: fmt(36700, "ZAR"), line: `and ${fmt(2000, "EUR")} · of your ${fmt(100000, "ZAR")} limit`, lineTone: "muted", setLimit: false });
   expect(front.ring?.tone).toBe("owes");
   expect(front.ring?.fraction).toBeCloseTo(0.367);
@@ -30,19 +30,30 @@ test("a limit in another currency counts as no limit", () => {
   expect(front).toMatchObject({ setLimit: true, ring: null });
 });
 
-test("owing nothing but owed something opens on You're owed", () => {
+test("owing nothing but owed something opens on You're owed, with nothing to flip to", () => {
   const { front, back } = coinFaces(totals({ owed: 52000, owedGroups: 2 }), null);
   expect(front).toMatchObject({ label: "You're owed", amount: fmt(52000, "ZAR"), line: "across 2 groups", ring: { tone: "owed", fraction: 1 } });
-  expect(back?.label).toBe("You owe");
+  expect(back).toBeNull();
+});
+
+test("owing and owed opens on You're owed, with You owe and the limit on the back", () => {
+  const { front, back } = coinFaces(totals({ owe: 36700, owed: 52000, owedGroups: 1 }), R1000);
+  expect(front).toMatchObject({ label: "You're owed", amount: fmt(52000, "ZAR"), line: "across 1 group", setLimit: false, ring: { tone: "owed", fraction: 1 } });
+  expect(back).toMatchObject({ label: "You owe", amount: fmt(36700, "ZAR"), line: `of your ${fmt(100000, "ZAR")} limit`, ring: { tone: "owes" } });
+  expect(back?.ring?.fraction).toBeCloseTo(0.367);
 });
 
 test("the owed face lists extras first and says group for one", () => {
-  const { back } = coinFaces(totals({ owe: 100, owed: 500, owedExtras: [{ currency: "EUR", minor: 2000 }], owedGroups: 1 }), null);
-  expect(back).toMatchObject({ label: "You're owed", line: `and ${fmt(2000, "EUR")} · across 1 group` });
+  const { front } = coinFaces(totals({ owe: 100, owed: 500, owedExtras: [{ currency: "EUR", minor: 2000 }], owedGroups: 1 }), null);
+  expect(front).toMatchObject({ label: "You're owed", line: `and ${fmt(2000, "EUR")} · across 1 group` });
 });
 
-test("owed face has no ring when nothing is owed", () => {
-  expect(coinFaces(totals({ owe: 100 }), null).back?.ring).toBeNull();
+test("owing only opens on You owe with nothing to flip to, even when it's all in another currency", () => {
+  expect(coinFaces(totals({ owe: 100 }), null)).toMatchObject({ front: { label: "You owe", amount: fmt(100, "ZAR") }, back: null });
+  expect(coinFaces(totals({ oweExtras: [{ currency: "EUR", minor: 2000 }] }), R1000)).toMatchObject({
+    front: { label: "You owe", amount: fmt(0, "ZAR"), line: `and ${fmt(2000, "EUR")} · of your ${fmt(100000, "ZAR")} limit`, ring: { tone: "owes", fraction: 0 } },
+    back: null,
+  });
 });
 
 test("all square has no back", () => {
@@ -52,46 +63,22 @@ test("all square has no back", () => {
 });
 
 test("the owed side doesn't say across 0 groups", () => {
-  expect(coinFaces(totals({ owe: 100 }), null).back?.line).toBeNull();
+  expect(coinFaces(totals({ owedExtras: [{ currency: "EUR", minor: 2000 }] }), null).front).toMatchObject({ label: "You're owed", amount: fmt(0, "ZAR"), line: `and ${fmt(2000, "EUR")}` });
 });
 
-describe("with bills and pay", () => {
-  const { dayMonth } = require("@kitty/core");
-  const P = (p: Partial<import("../src/personal/totals").PersonalTotals>) => ({ unpaid: 0, committed: 0, pay: null, periodEnd: "2026-12-24", otherCurrency: 0, ...p });
-
-  test("You owe adds unpaid bills and says which part is which", () => {
-    const { front } = coinFaces(totals({ owe: 36700 }), null, P({ unpaid: 600000, committed: 600000 }));
-    expect(front).toMatchObject({ label: "You owe", amount: fmt(636700, "ZAR"), line: `${fmt(36700, "ZAR")} friends · ${fmt(600000, "ZAR")} bills` });
+describe("the limit screen's coin", () => {
+  test("says how much of the limit you owe friends, rounded down", () => {
+    const face = owingFace(totals({ owe: 36790, owed: 52000 }), R1000);
+    expect(face).toMatchObject({ amount: fmt(36790, "ZAR"), line: "36% of your limit", over: false });
+    expect(face.fraction).toBeCloseTo(0.3679);
   });
 
-  test("bills alone say so", () => {
-    const { front } = coinFaces(totals({}), null, P({ unpaid: 600000, committed: 600000 }));
-    expect(front).toMatchObject({ label: "You owe", amount: fmt(600000, "ZAR"), line: `${fmt(600000, "ZAR")} in bills` });
+  test("over the limit says by how much, with a full ring", () => {
+    expect(owingFace(totals({ owe: 112000 }), R1000)).toEqual({ amount: fmt(112000, "ZAR"), line: `${fmt(12000, "ZAR")} over your limit`, over: true, fraction: 1 });
   });
 
-  test("the limit counts bills unless told not to", () => {
-    const withBills = coinFaces(totals({ owe: 36700 }), R1000, P({ unpaid: 600000, committed: 600000 })).front;
-    expect(withBills).toMatchObject({ lineTone: "owes", ring: { tone: "owes", fraction: 1 } });
-    expect(withBills.line).toContain(`${fmt(536700, "ZAR")} over your limit`);
-    const friendsOnly = coinFaces(totals({ owe: 36700 }), R1000, P({ unpaid: 600000, committed: 600000 }), false).front;
-    expect(friendsOnly.line).toContain(`of your ${fmt(100000, "ZAR")} limit`);
-    expect(friendsOnly.ring?.fraction).toBeCloseTo(0.367);
-  });
-
-  test("with pay set, the front is what's left of it", () => {
-    const { front } = coinFaces(totals({ owe: 36700, owed: 52000 }), null, P({ unpaid: 680000, committed: 699900, pay: 1800000 }));
-    expect(front).toMatchObject({ label: "Left of your pay", amount: fmt(1063400, "ZAR"), line: `of ${fmt(1800000, "ZAR")} · until ${dayMonth("2026-12-24")}`, lineTone: "muted" });
-    expect(front.ring?.tone).toBe("left");
-    expect(front.ring?.fraction).toBeCloseTo(1063400 / 1800000);
-  });
-
-  test("past your pay it says by how much", () => {
-    const { front } = coinFaces(totals({ owe: 100000 }), null, P({ unpaid: 0, committed: 1820000, pay: 1800000 }));
-    expect(front).toMatchObject({ label: "Left of your pay", amount: fmt(0, "ZAR"), line: `${fmt(120000, "ZAR")} over your pay`, lineTone: "owes", ring: { tone: "owes", fraction: 1 } });
-  });
-
-  test("its back breaks down what you owe and what you're owed", () => {
-    const { back } = coinFaces(totals({ owe: 36700, owed: 52000 }), null, P({ unpaid: 680000, committed: 699900, pay: 1800000 }));
-    expect(back).toMatchObject({ label: "You owe", amount: fmt(716700, "ZAR"), line: `${fmt(36700, "ZAR")} friends · ${fmt(680000, "ZAR")} bills · you're owed ${fmt(52000, "ZAR")}` });
+  test("no limit, or one in another currency, draws no ring", () => {
+    expect(owingFace(totals({ owe: 36700 }), null)).toEqual({ amount: fmt(36700, "ZAR"), line: null, over: false, fraction: 0 });
+    expect(owingFace(totals({ main: "EUR", owe: 5000 }), R1000)).toEqual({ amount: fmt(5000, "EUR"), line: null, over: false, fraction: 0 });
   });
 });

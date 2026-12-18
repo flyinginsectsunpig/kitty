@@ -1,7 +1,7 @@
 import { Link } from "expo-router";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { coinTotals, localToday } from "@kitty/core";
+import { coinTotals } from "@kitty/core";
 import { OfflineNote } from "../../../components/OfflineNote";
 import { LoadState, Screen } from "../../../components/Screen";
 import { WaitingToSync } from "../../../components/WaitingToSync";
@@ -16,7 +16,6 @@ import { usePullToRefresh } from "../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { useOffline } from "../../../offline/OfflineProvider";
-import { personalTotals } from "../../../personal/totals";
 import { font, makeStyles, space } from "../../../theme";
 
 /**
@@ -30,15 +29,10 @@ export default function HomeScreen() {
   const { queue, syncNow, online } = useOffline();
   const groups = useCachedLoad("groups", () => ledger.GET("/groups"), [ledger]);
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
-  const { limit, countBills } = useOwingLimit();
-  // Bills and pay (piece 2). If they can't load, the coin still shows what you owe friends, as before.
-  const personal = useCachedLoad("personal", () => ledger.GET("/me/personal", { params: { query: { today: localToday() } } }), [ledger]);
-  const pull = usePullToRefresh(() => syncNow().finally(() => Promise.all([groups.reload(), personal.reload()])));
+  const { limit } = useOwingLimit();
+  const pull = usePullToRefresh(() => syncNow().finally(() => groups.reload()));
   useReloadOnReturn(groups.reload); // back from a group, a new group or the limit setting
-  useReloadOnReturn(personal.reload); // back from the Personal tab
-  // Either copy may be the offline one: say so, from the older of the two, so a stale "Left of your pay" never looks current.
-  const stale = [groups.offlineSince, personal.offlineSince].filter((t): t is number => t !== null);
-  const offlineSince = stale.length ? Math.min(...stale) : null;
+  const offlineSince = groups.offlineSince;
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
@@ -50,13 +44,12 @@ export default function HomeScreen() {
       <LoadState state={groups}>
         {(list) => {
           const totals = coinTotals(list);
-          const mine = personal.data ? personalTotals(personal.data, totals.main) : null;
-          if (list.length === 0) return <Welcome online={online} personal={mine} countBills={countBills} />;
-          const { front } = coinFaces(totals, limit, mine, countBills);
+          if (list.length === 0) return <Welcome online={online} />;
+          const { front } = coinFaces(totals, limit);
           return (
             <>
               <View style={styles.coin}>
-                <Coin totals={totals} limit={limit} personal={mine} countBills={countBills} />
+                <Coin totals={totals} limit={limit} />
                 {front.setLimit && (
                   <Link href="/limit" asChild>
                     <Pressable accessibilityRole="link" accessibilityLabel="Set a limit" hitSlop={12}>
