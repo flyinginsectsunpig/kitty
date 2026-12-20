@@ -2,12 +2,14 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Kitty.Ledger.Data;
 using Kitty.Ledger.Domain.Splits;
-using Kitty.Ledger.Features.Expenses;
 using Kitty.Ledger.Features.Planning;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+// The suite's own expense records share these names, so the API's are named through this alias.
+using Exp = Kitty.Ledger.Features.Expenses;
 
 namespace Kitty.Ledger.IntegrationTests;
 
@@ -16,7 +18,11 @@ namespace Kitty.Ledger.IntegrationTests;
 public class PlanFieldsTests(LedgerApiFactory factory)
 {
     private const string Month = "2026-12";
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+    // The API writes split methods as strings and the shared helpers' options don't, so expense bodies go through these.
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) },
+    };
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static string Plan(Guid g) => $"/groups/{g}/planning";
     private static string Expenses(Guid g) => $"/groups/{g}/expenses";
@@ -35,38 +41,44 @@ public class PlanFieldsTests(LedgerApiFactory factory)
         new(Guid.NewGuid(), p.Version, Month, "budget", null, "Budget", category, minor, Date: new(2026, 12, 1),
             BudgetPeriod: period, BudgetEndsOn: endsOn);
 
-    private static ExpenseWriteDto Spend(Guid me, string currency, long minor, DateOnly on, Guid? plan = null,
+    private static Exp.ExpenseWriteDto Spend(Guid me, string currency, long minor, DateOnly on, Guid? plan = null,
         string category = "groceries", string? rate = null) =>
-        new(Guid.NewGuid(), "Shop", category, currency, minor, on, [new PayerDto(me, minor)],
-            new SplitDto(SplitMethod.Equal, [new ParticipantDto(me, null)]), null, rate, plan);
+        new(Guid.NewGuid(), "Shop", category, currency, minor, on, [new Exp.PayerDto(me, minor)],
+            new Exp.SplitDto(SplitMethod.Equal, [new Exp.ParticipantDto(me, null)]), null, rate, plan);
 
-    private static ExpenseWriteDto Write(ExpenseDto e) =>
+    private static Exp.ExpenseWriteDto Write(Exp.ExpenseDto e) =>
         new(e.Id, e.Description, e.Category, e.Currency, e.AmountMinor, e.OccurredOn, e.Payers, e.Split, e.Version);
 
-    private static Task<HttpResponseMessage> Create(HttpClient c, Guid g, ExpenseWriteDto body) =>
-        c.PostJsonAsync(Expenses(g), body, Guid.NewGuid().ToString());
-
-    private static async Task<ExpenseDto> Created(HttpClient c, Guid g, ExpenseWriteDto body)
+    private static async Task<HttpResponseMessage> Send(HttpClient c, HttpMethod method, string url, Exp.ExpenseWriteDto body)
     {
-        var r = await Create(c, g, body);
-        var ok = r.StatusCode == HttpStatusCode.Created;
-        Assert.True(ok, r.StatusCode + " " + (ok ? "" : await r.Content.ReadAsStringAsync(Ct)));
-        return await r.ReadAsync<ExpenseDto>();
-    }
-
-    private static async Task<HttpResponseMessage> Edit(HttpClient c, Guid g, ExpenseWriteDto body)
-    {
-        using var request = new HttpRequestMessage(HttpMethod.Put, $"{Expenses(g)}/{body.Id}") { Content = JsonContent.Create(body, options: Json) };
+        using var request = new HttpRequestMessage(method, url) { Content = JsonContent.Create(body, options: Json) };
         request.Headers.Add("Idempotency-Key", Guid.NewGuid().ToString());
         return await c.SendAsync(request, Ct);
     }
 
-    private static async Task<ExpenseDto> Edited(HttpClient c, Guid g, ExpenseWriteDto body)
+    private static async Task<Exp.ExpenseDto> ReadExpense(HttpResponseMessage r) =>
+        (await r.Content.ReadFromJsonAsync<Exp.ExpenseDto>(Json, Ct))!;
+
+    private static Task<HttpResponseMessage> Create(HttpClient c, Guid g, Exp.ExpenseWriteDto body) =>
+        Send(c, HttpMethod.Post, Expenses(g), body);
+
+    private static async Task<Exp.ExpenseDto> Created(HttpClient c, Guid g, Exp.ExpenseWriteDto body)
+    {
+        var r = await Create(c, g, body);
+        var ok = r.StatusCode == HttpStatusCode.Created;
+        Assert.True(ok, r.StatusCode + " " + (ok ? "" : await r.Content.ReadAsStringAsync(Ct)));
+        return await ReadExpense(r);
+    }
+
+    private static Task<HttpResponseMessage> Edit(HttpClient c, Guid g, Exp.ExpenseWriteDto body) =>
+        Send(c, HttpMethod.Put, $"{Expenses(g)}/{body.Id}", body);
+
+    private static async Task<Exp.ExpenseDto> Edited(HttpClient c, Guid g, Exp.ExpenseWriteDto body)
     {
         var r = await Edit(c, g, body);
         var ok = r.StatusCode == HttpStatusCode.OK;
         Assert.True(ok, r.StatusCode + " " + (ok ? "" : await r.Content.ReadAsStringAsync(Ct)));
-        return await r.ReadAsync<ExpenseDto>();
+        return await ReadExpense(r);
     }
 
     [Fact]
@@ -193,7 +205,7 @@ public class PlanFieldsTests(LedgerApiFactory factory)
         Assert.Equal((Guid?)oneOff, tagged.PlanId);
 
         // A client that knows nothing of tags edits the amount: the tag stays.
-        var kept = await Edited(c, g, Write(tagged) with { AmountMinor = 6000, Payers = [new PayerDto(me, 6000)] });
+        var kept = await Edited(c, g, Write(tagged) with { AmountMinor = 6000, Payers = [new Exp.PayerDto(me, 6000)] });
         Assert.Equal(((Guid?)oneOff, 2), (kept.PlanId, kept.Version));
         Assert.Equal(6000, Used(await Read(c, g), oneOff));
 
@@ -224,6 +236,82 @@ public class PlanFieldsTests(LedgerApiFactory factory)
             .SingleAsync(e => e.Id == retagged.Id, Ct);
         Assert.Equal((Guid?)oneOff, stored.PlanId);
         Assert.NotNull(stored.DeletedAt);
+    }
+
+    [Fact]
+    public async Task Edits_recheck_a_kept_tag_and_still_let_one_that_no_longer_holds_be_cleared()
+    {
+        var c = factory.NewUser("Keeper");
+        var g = (await c.CreateGroupAsync()).Id;
+        var elsewhere = (await c.CreateGroupAsync()).Id;
+        var p = await Run(c, g, Budget(await Read(c, g), "groceries", 100000));
+        var (me, currency, closed) = (p.MeId, p.Currency, p.Items.Single().Id);
+        var foreignBudget = (await Run(c, elsewhere, Budget(await Read(c, elsewhere), "groceries", 100000))).Items.Single().Id;
+        var onClosed = await Created(c, g, Spend(me, currency, 1000, new(2026, 12, 10), closed));
+        var onForeign = await Created(c, g, Spend(me, currency, 2000, new(2026, 12, 11), closed));
+        // Closed, and retagged into another group as the API never would, in storage so this doesn't lean on planning's rules.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<LedgerDbContext>();
+            await db.PlanRecords.Where(r => r.Id == closed).ExecuteUpdateAsync(u => u.SetProperty(r => r.Cancelled, true), Ct);
+            await db.Expenses.Where(e => e.Id == onForeign.Id)
+                .ExecuteUpdateAsync(u => u.SetProperty(e => e.PlanId, (Guid?)foreignBudget), Ct);
+        }
+
+        // Leaving the tag out keeps it, so it is checked again and refused, as is naming it outright.
+        var refused = await Edit(c, g, Write(onClosed) with { Description = "Market" });
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("plan_changed", await refused.ReadCodeAsync());
+        Assert.Equal(HttpStatusCode.Conflict, (await Edit(c, g, Write(onClosed) with { PlanId = closed })).StatusCode);
+        refused = await Edit(c, g, Write(onForeign) with { Description = "Market" });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal("plan_tag_invalid", await refused.ReadCodeAsync());
+        Assert.Equal(0, Assert.Single((await Read(c, elsewhere)).Items).UsedMinor);
+
+        // Clearing needs only membership. The refusals saved nothing, so the first version still applies, once.
+        var cleared = await Edited(c, g, Write(onClosed) with { ClearPlan = true });
+        Assert.Equal(((Guid?)null, 2), (cleared.PlanId, cleared.Version));
+        cleared = await Edited(c, g, Write(onForeign) with { Description = "Market", ClearPlan = true });
+        Assert.Equal(((Guid?)null, 2, "Market"), (cleared.PlanId, cleared.Version, cleared.Description));
+        var stale = await Edit(c, g, Write(onClosed) with { ClearPlan = true });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("version_conflict", await stale.ReadCodeAsync());
+    }
+
+    [Fact]
+    public async Task Missing_rates_reach_as_far_as_an_until_budget_counts_and_count_each_expense_once()
+    {
+        var c = factory.NewUser("Rates");
+        var g = (await c.CreateGroupAsync()).Id;
+        var p = await Read(c, g);
+        var (me, currency) = (p.MeId, p.Currency);
+        var foreign = currency == "USD" ? "EUR" : "USD";
+        var trip = (await Run(c, g, Budget(p, "other", 100000, "until", new(2027, 1, 15)))).Items.Single().Id;
+
+        await Created(c, g, Spend(me, currency, 2000, new(2026, 12, 3), trip));
+        Exp.ExpenseDto[] unrated =
+        [
+            await Created(c, g, Spend(me, foreign, 1000, new(2026, 11, 20), trip, rate: "2.5")),
+            await Created(c, g, Spend(me, foreign, 1000, new(2026, 12, 6), trip, rate: "2.5")),
+            await Created(c, g, Spend(me, foreign, 1000, new(2027, 1, 10), trip, rate: "2.5")),
+            await Created(c, g, Spend(me, foreign, 1000, new(2026, 11, 21), rate: "2.5")),
+            await Created(c, g, Spend(me, foreign, 1000, new(2026, 11, 22), trip, rate: "2.5")),
+        ];
+        (await c.DeleteAsync($"{Expenses(g)}/{unrated[^1].Id}", null)).EnsureSuccessStatusCode();
+        var ids = unrated.Select(e => e.Id).ToList();
+        // As if each were saved while rates were unavailable.
+        await using (var scope = factory.Services.CreateAsyncScope())
+            await scope.ServiceProvider.GetRequiredService<LedgerDbContext>().Expenses.Where(e => ids.Contains(e.Id))
+                .ExecuteUpdateAsync(u => u.SetProperty(e => e.ConvertedAmountMinor, (long?)null), Ct);
+
+        // December: its own, plus the trip's November and January ones its total takes in; not the untagged or deleted
+        // November ones, and the December one only once. Without rates they add nothing to the total.
+        p = await Read(c, g);
+        Assert.Equal((2000L, 3), (Assert.Single(p.Items).UsedMinor, p.MissingRates));
+        // January sees the same three; November, before the trip shows, only its own tagged and untagged ones.
+        Assert.Equal(3, (await Read(c, g, "2027-01")).MissingRates);
+        Assert.Equal(2, (await Read(c, g, "2026-11")).MissingRates);
+        Assert.Equal(0, (await Read(c, g, "2027-02")).MissingRates);
     }
 
     [Fact]

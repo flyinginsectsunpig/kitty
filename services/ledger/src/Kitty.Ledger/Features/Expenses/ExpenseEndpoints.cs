@@ -87,15 +87,17 @@ public static class ExpenseEndpoints
         if (body.Version is null) return ApiError.Validation("version is required when updating an expense.");
         if (body.Version != expense.Version) return VersionConflict();
         if (body.PlanId is not null && body.ClearPlan) return BothPlanFields();
-        // Leaving planId out keeps the tag (older clients don't know it); a new tag, or a kept one on a moved date, is checked again.
+        // Leaving planId out keeps the tag (older clients don't know it). Any edit of a tagged expense, or one that tags or
+        // clears, runs under the group lock with membership rechecked; the resulting tag is checked whether new or kept, so a
+        // closed or foreign one is refused, while clearing needs only the membership. The version still guards the row.
         var planId = body.ClearPlan ? null : body.PlanId ?? expense.PlanId;
-        var checkTag = planId is not null && (planId != expense.PlanId || body.OccurredOn != expense.OccurredOn);
-        await using var tx = checkTag ? await db.Database.BeginTransactionAsync(ct) : null;
+        var touchesTag = planId is not null || expense.PlanId is not null || body.ClearPlan;
+        await using var tx = touchesTag ? await db.Database.BeginTransactionAsync(ct) : null;
         if (tx is not null && !await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
 
         var validation = await ValidateAsync(groupId, body with { Id = expenseId }, db, ct);
         if (validation is not ExpenseValidation.Valid valid) return Invalid(validation);
-        if (checkTag && planId is { } tag && await TagErrorAsync(groupId, tag, body.OccurredOn, db, ct) is { } tagError) return tagError;
+        if (planId is { } tag && await TagErrorAsync(groupId, tag, body.OccurredOn, db, ct) is { } tagError) return tagError;
 
         var groupCurrency = await GroupCurrencyAsync(db, groupId, ct);
         // Decided against the expense as stored: an unchanged currency and date keep their rate.

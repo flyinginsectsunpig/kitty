@@ -102,15 +102,21 @@ public static class PlanningEndpoints
         var until = board.Items.Where(i => i.Kind == "budget" && i.BudgetPeriod == BudgetPeriods.Until && Shown(i, first))
             .ToDictionary(i => i.Id, i => i.BudgetEndsOn!.Value);
         var spent = new Dictionary<Guid, long>();
+        var missing = month.Sum(t => t.Missing);
         if (until.Count > 0)
         {
             var ids = until.Keys.Select(id => (Guid?)id).ToList();
             var days = await db.Expenses.AsNoTracking().Where(e => e.GroupId == group.Id && e.DeletedAt == null && ids.Contains(e.PlanId))
                 .GroupBy(e => new { e.PlanId, e.OccurredOn })
-                .Select(g => new { g.Key.PlanId, g.Key.OccurredOn, Amount = g.Sum(e => e.Currency == currency ? e.AmountMinor : (e.ConvertedAmountMinor ?? 0)) })
+                .Select(g => new { g.Key.PlanId, g.Key.OccurredOn, Amount = g.Sum(e => e.Currency == currency ? e.AmountMinor : (e.ConvertedAmountMinor ?? 0)),
+                    Missing = g.Count(e => e.Currency != currency && e.ConvertedAmountMinor == null) })
                 .ToListAsync(ct);
             foreach (var day in days.Where(d => d.OccurredOn <= until[d.PlanId!.Value]))
+            {
                 spent[day.PlanId!.Value] = spent.GetValueOrDefault(day.PlanId!.Value) + day.Amount;
+                // Its total reaches outside the month, so its missing rates do too; the month's own are already counted.
+                if (day.OccurredOn < first || day.OccurredOn >= end) missing += day.Missing;
+            }
         }
         var categories = board.Items.ToDictionary(i => i.Id, i => i.Category);
         var active = board.Events.Where(e => !e.Reversed).ToLookup(e => e.ItemId);
@@ -136,7 +142,7 @@ public static class PlanningEndpoints
             e.Action, e.ActorId, e.AmountMinor, e.Date, e.ExpenseId ?? e.ReversesId, e.Reversed, e.Note, e.MemberId)).ToArray();
         return new PlanDto(board.Version, currency, first.ToString("yyyy-MM", CultureInfo.InvariantCulture),
             group.Kind == GroupKinds.Household, group.CoordinatorMemberId, me, board.Alerts.Any(a => a.MemberId == me), items, events,
-            group.Members.Where(m => m.FormerUserId != null).Select(m => m.Id).ToArray(), month.Sum(t => t.Missing));
+            group.Members.Where(m => m.FormerUserId != null).Select(m => m.Id).ToArray(), missing);
     }
 
     /// <summary>A monthly budget shows in its own month; an until budget from its first month through the month it ends.</summary>
