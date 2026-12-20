@@ -1,0 +1,329 @@
+import { planResources, PlanRequestError, type PlanResourceDetail, type PlanWrite } from "@kitty/core";
+import { randomUUID } from "expo-crypto";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { Button } from "../components/Button";
+import { Checkbox } from "../components/Checkbox";
+import { ErrorBanner } from "../components/ErrorBanner";
+import { OfflineNote } from "../components/OfflineNote";
+import { Card, Screen } from "../components/Screen";
+import { TextField } from "../components/TextField";
+import { useLivePlan } from "../hooks/useLivePlan";
+import { usePullToRefresh } from "../hooks/usePullToRefresh";
+import { useLedger } from "../ledger";
+import { readCache, writeCache } from "../offline/cache";
+import { listCacheName, listKey } from "../offline/listTicks";
+import { useOffline } from "../offline/OfflineProvider";
+import { font, makeStyles, radius, space } from "../theme";
+
+/** What the screen keeps of a list, on screen and on the phone: no prices, no activity, nothing about money. */
+type ListItemCopy = { id: string; text: string; quantity: number | null; position: number; ticked: boolean };
+type ListCopy = { version: number; title: string; items: ListItemCopy[] };
+
+function copyOf(detail: PlanResourceDetail): ListCopy {
+  const items = (detail.items ?? []).map(({ id, text, quantity, position, ticked }) => ({ id, text, quantity, position, ticked }));
+  return { version: detail.version, title: detail.plan.title, items: items.sort((a, b) => a.position - b.position) };
+}
+
+const isCopy = (v: unknown): v is ListCopy => {
+  const c = v as ListCopy | null;
+  return typeof c === "object" && c !== null && Number.isInteger(c.version) && typeof c.title === "string" && Array.isArray(c.items);
+};
+
+const kindOf = (e: unknown) => (e instanceof PlanRequestError ? e.kind : "network");
+const messageOf = (e: unknown) => (e instanceof PlanRequestError ? e.message : new PlanRequestError("network", 0, undefined, undefined).message);
+const label = (item: ListItemCopy) => (item.quantity !== null && item.quantity > 1 ? `${item.text} × ${item.quantity}` : item.text);
+
+/**
+ * One shared list (phase 4), for embedding in a route. Ticks work offline: they're saved on the phone for this account
+ * and sync on reconnect, foreground or pull to refresh, shown as waiting until then. Adding and reordering need a
+ * connection. It stays live through the plan hub, re-reading on each change, and never shows an older copy over a newer one.
+ */
+export function ListScreen({ groupId, planId }: { groupId: string; planId: string }) {
+  const styles = useStyles();
+  const ledger = useLedger();
+  const { userKey, online, ticks, tickItem, listCopies, listNotes, dismissListNote, forgetList, syncNow } = useOffline();
+  const plans = useMemo(() => planResources(ledger, groupId, randomUUID), [ledger, groupId]);
+  const key = listKey(groupId, planId);
+  const cacheName = listCacheName(groupId, planId);
+
+  const [list, setList] = useState<ListCopy | null>(null);
+  const [offlineSince, setOfflineSince] = useState<number | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [gone, setGone] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState<"add" | "order" | null>(null);
+  const shown = useRef(-1); // the version on screen: older answers never replace it
+  const fromCache = useRef(false); // what's on screen is the phone's copy (the offline note says so)
+  const latest = useRef(0);
+  const alive = useRef(true);
+  const adding = useRef<{ text: string; write: PlanWrite } | null>(null);
+
+  /** Shows `next` unless an equal or newer copy is already up; saved for offline when it came from the ledger. */
+  const accept = useCallback((next: ListCopy, savedAt: number | null) => {
+    if (next.version < shown.current || (savedAt !== null && next.version === shown.current)) return false;
+    shown.current = next.version;
+    fromCache.current = savedAt !== null;
+    setList(next);
+    setOfflineSince(savedAt);
+    setGone(false);
+    setLoadError(null);
+    if (savedAt === null && userKey) void writeCache(userKey, cacheName, next).catch((e) => console.warn("list: couldn't save the copy", e));
+    return true;
+  }, [userKey, cacheName]);
+
+  const goneNow = useCallback(() => {
+    shown.current = Number.MAX_SAFE_INTEGER; // nothing more of this list shows
+    setList(null);
+    setGone(true);
+    void forgetList(groupId, planId).catch((e) => console.warn("list: couldn't forget it", e));
+  }, [forgetList, groupId, planId]);
+
+  const load = useCallback(async () => {
+    const request = ++latest.current;
+    const current = () => alive.current && request === latest.current;
+    try {
+      const detail = await plans.get(planId);
+      if (!current()) return;
+      if (detail.plan.kind !== "list") return goneNow();
+      accept(copyOf(detail), null);
+    } catch (e) {
+      if (!current()) return;
+      const kind = kindOf(e);
+      if (kind === "forbidden" || kind === "not-found") return goneNow();
+      if (kind === "network" && fromCache.current) return; // still offline: the note already says so
+      const copy = kind === "network" && userKey ? await readCache<unknown>(userKey, cacheName).catch(() => null) : null;
+      if (!current()) return;
+      if (copy && isCopy(copy.data) && accept(copy.data, copy.savedAt)) return;
+      setLoadError(messageOf(e));
+    }
+  }, [plans, planId, userKey, cacheName, accept, goneNow]);
+
+  // A new account, group or list starts from nothing: never another account's copy.
+  useEffect(() => {
+    alive.current = true;
+    shown.current = -1;
+    fromCache.current = false;
+    adding.current = null;
+    setList(null);
+    setGone(false);
+    setLoadError(null);
+    setOfflineSince(null);
+    void load();
+    return () => {
+      alive.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userKey, groupId, planId]);
+
+  // What a sync read or changed: shown when newer; null means this user can't see the list any more. Only what syncs
+  // report after the screen opened: anything earlier is older than the screen's own load.
+  const synced = listCopies[key];
+  const before = useRef(synced);
+  useEffect(() => {
+    if (synced === before.current) return;
+    before.current = synced;
+    if (synced === null) goneNow();
+    else if (synced !== undefined) accept(copyOf(synced), null);
+  }, [synced, accept, goneNow]);
+
+  const { status } = useLivePlan(groupId, (version) => {
+    if (version === null || version > shown.current) void load();
+  }, !gone);
+
+  const pull = usePullToRefresh(() => syncNow().finally(load));
+
+  const waiting = useMemo(
+    () => new Map(ticks.filter((t) => t.groupId === groupId && t.planId === planId).map((t) => [t.itemId, t.ticked])),
+    [ticks, groupId, planId],
+  );
+  const connected = online && offlineSince === null;
+
+  const fail = (e: unknown) => {
+    const kind = kindOf(e);
+    if (kind === "forbidden" || kind === "not-found") return goneNow();
+    if (kind === "conflict") void load(); // show what changed; they decide again
+    setActionError(messageOf(e));
+  };
+
+  const toggle = async (item: ListItemCopy) => {
+    setActionError(null);
+    const now = waiting.get(item.id) ?? item.ticked;
+    try {
+      await tickItem({ groupId, planId, itemId: item.id, ticked: !now, observed: item.ticked });
+    } catch {
+      setActionError("Couldn't save that tick on this phone. Try again.");
+    }
+  };
+
+  const add = async () => {
+    const text = draft.trim();
+    if (!text || !list || busy) return;
+    // A retry of the same words resends the same write, so a lost reply can't add it twice.
+    if (adding.current?.text !== text) adding.current = { text, write: plans.addItem(planId, { version: list.version, text }) };
+    const { write } = adding.current;
+    setBusy("add");
+    setActionError(null);
+    try {
+      const detail = await write.send();
+      adding.current = null;
+      setDraft("");
+      accept(copyOf(detail), null);
+    } catch (e) {
+      const err = e instanceof PlanRequestError ? e : null;
+      const sameAgain = !err || err.kind === "network" || err.code === "request_in_progress";
+      if (!sameAgain && adding.current?.write === write) adding.current = null;
+      fail(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const move = async (index: number, by: -1 | 1) => {
+    if (!list || busy) return;
+    const order = list.items.map((i) => i.id);
+    const [moved] = order.splice(index, 1);
+    if (moved === undefined) return;
+    order.splice(index + by, 0, moved);
+    setBusy("order");
+    setActionError(null);
+    try {
+      accept(copyOf(await plans.reorderItems(planId, { version: list.version, itemIds: order }).send()), null);
+    } catch (e) {
+      fail(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (gone) {
+    return (
+      <Screen>
+        <View style={styles.center} accessibilityRole="alert">
+          <Text style={styles.muted}>This list is no longer available.</Text>
+        </View>
+      </Screen>
+    );
+  }
+
+  if (!list) {
+    return (
+      <Screen>
+        {loadError ? (
+          <View style={styles.center}>
+            <ErrorBanner message={loadError} />
+            <Button title="Try again" variant="secondary" onPress={() => void load()} />
+          </View>
+        ) : (
+          <View style={styles.center}>
+            <ActivityIndicator accessibilityLabel="Loading the list" />
+          </View>
+        )}
+      </Screen>
+    );
+  }
+
+  const note = listNotes[key];
+  const pendingCount = waiting.size;
+  return (
+    <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
+      <Text accessibilityRole="header" style={styles.title}>{list.title}</Text>
+      {offlineSince !== null && <OfflineNote since={offlineSince} />}
+      {offlineSince === null && !online && (
+        <View style={styles.offline} accessibilityRole="alert">
+          <Text style={styles.small}>Offline · ticks save on this phone and sync when you're back</Text>
+        </View>
+      )}
+      {loadError && <ErrorBanner message={loadError} />}
+      <ErrorBanner message={actionError} />
+      {note && (
+        <Card>
+          <Text style={styles.body} accessibilityRole="alert">{note}</Text>
+          <Button title="OK" variant="secondary" accessibilityLabel="Dismiss the sync note" onPress={() => dismissListNote(key)} />
+        </Card>
+      )}
+      {pendingCount > 0 && (
+        <View style={styles.waiting} accessibilityLiveRegion="polite">
+          <Text style={styles.small}>{pendingCount === 1 ? "1 tick waiting to sync" : `${pendingCount} ticks waiting to sync`}</Text>
+          {online && <Button title="Sync now" variant="secondary" onPress={() => void syncNow()} />}
+        </View>
+      )}
+
+      {list.items.length === 0 ? (
+        <Card>
+          <Text style={styles.muted}>Nothing on this list yet.</Text>
+        </Card>
+      ) : (
+        <View style={styles.card}>
+          {list.items.map((item, i) => {
+            const pending = waiting.has(item.id);
+            const ticked = waiting.get(item.id) ?? item.ticked;
+            return (
+              <View key={item.id} style={[styles.row, i > 0 && styles.line]}>
+                <View style={styles.grow}>
+                  <Checkbox
+                    label={label(item)}
+                    checked={ticked}
+                    accessibilityLabel={pending ? `${label(item)}, waiting to sync` : label(item)}
+                    onChange={() => void toggle(item)}
+                  />
+                  {pending && <Text style={styles.small}>Waiting to sync</Text>}
+                </View>
+                <Mover label={`Move ${item.text} up`} glyph="↑" disabled={!connected || busy !== null || i === 0} onPress={() => void move(i, -1)} />
+                <Mover
+                  label={`Move ${item.text} down`}
+                  glyph="↓"
+                  disabled={!connected || busy !== null || i === list.items.length - 1}
+                  onPress={() => void move(i, 1)}
+                />
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      <Card>
+        <TextField label="New item" value={draft} onChangeText={setDraft} editable={connected} returnKeyType="done" onSubmitEditing={() => void add()} />
+        <Button title="Add" onPress={() => void add()} disabled={!connected || draft.trim() === ""} busy={busy === "add"} />
+        {!connected && <Text style={styles.small}>Adding and reordering need a connection.</Text>}
+        {connected && status === "offline" && <Text style={styles.small}>Live updates paused · pull to refresh</Text>}
+      </Card>
+    </Screen>
+  );
+}
+
+function Mover({ label: name, glyph, disabled, onPress }: { label: string; glyph: string; disabled: boolean; onPress: () => void }) {
+  const styles = useStyles();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={name}
+      accessibilityState={{ disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      hitSlop={6}
+      style={({ pressed }) => [styles.mover, pressed && styles.pressed, disabled && styles.off]}
+    >
+      <Text style={styles.glyph}>{glyph}</Text>
+    </Pressable>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  center: { gap: space.md, paddingVertical: space.xxl, alignItems: "stretch", justifyContent: "center" },
+  title: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  muted: { color: c.muted, fontSize: font.base, textAlign: "center" },
+  body: { fontSize: font.base, color: c.text },
+  small: { fontSize: font.sm, color: c.muted },
+  offline: { paddingVertical: space.sm, paddingHorizontal: space.md, borderRadius: radius.field, backgroundColor: c.border },
+  waiting: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md, padding: space.md, borderRadius: radius.field, backgroundColor: c.warnBg },
+  card: { backgroundColor: c.card, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, overflow: "hidden" },
+  row: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingVertical: space.xs, paddingHorizontal: space.md, minHeight: 56 },
+  line: { borderTopWidth: 1, borderColor: c.border },
+  grow: { flex: 1 },
+  mover: { width: 44, height: 44, borderRadius: radius.field, alignItems: "center", justifyContent: "center" },
+  pressed: { backgroundColor: c.brand50 },
+  off: { opacity: 0.4 },
+  glyph: { fontSize: font.lg, color: c.text },
+}));
