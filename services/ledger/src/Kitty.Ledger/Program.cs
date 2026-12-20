@@ -76,6 +76,7 @@ builder.Services.AddSingleton(new Azure.Storage.Blobs.BlobServiceClient(builder.
     ?? throw new InvalidOperationException("Connection string 'blobs' (receipt photo storage) is not configured.")));
 builder.Services.AddSingleton<ReceiptBlobs>();
 builder.Services.AddScoped<PlanWriter>();
+builder.Services.AddSingleton<PlanNotifier>();
 builder.Services.AddScoped<PlanningCalendar>();
 builder.Services.AddHostedService<PlanningWorker>();
 builder.Services.AddSingleton<DocumentStorage>();
@@ -181,6 +182,8 @@ ListenTokens.Map(group, guestTable);
 app.MapGrpcService<RecurringGrpcService>().RequireHost($"*:{grpcPort}").RequireAuthorization("pulse");
 app.MapGrpcService<NotifyGrpcService>().RequireHost($"*:{grpcPort}").RequireAuthorization("pulse");
 app.MapHub<TableHub>(TableHub.Path).AllowAnonymous().RequireCors("hub"); // JoinSession does the authorization
+// Members' bearer tokens only, closed when they expire; JoinGroup checks the group.
+app.MapHub<PlanHub>(PlanHub.Path, o => o.CloseOnAuthenticationExpiration = true).RequireAuthorization().RequireCors("hub");
 app.MapInvites(group);
 
 app.Run();

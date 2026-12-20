@@ -356,6 +356,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/groups/{groupId}/plans/{planId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddListItem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/items/{itemId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["SetListItem"];
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/items/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: operations["ReorderListItems"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["CheckoutList"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/groups/{groupId}/open-items": {
         parameters: {
             query?: never;
@@ -1022,6 +1086,17 @@ export interface components {
             before: null | components["schemas"]["JsonElement"];
             after: null | components["schemas"]["JsonElement"];
         };
+        AddListItemRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            text: null | string;
+            /** Format: int32 */
+            quantity?: null | number;
+            /** Format: int64 */
+            estimatedPriceMinor?: null | number;
+        };
         AddMemberDto: {
             displayName: string;
         };
@@ -1040,6 +1115,28 @@ export interface components {
             /** Format: int64 */
             amountMinor: number;
         };
+        CheckoutListRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            mode: null | components["schemas"]["CheckoutMode"];
+            /** Format: int64 */
+            amountMinor: number;
+            /** Format: date */
+            date: null | string;
+            tickedIds: null | string[];
+            /** Format: uuid */
+            budgetId?: null | string;
+            /** Format: uuid */
+            potId?: null | string;
+            weights?: null | {
+                [key: string]: number;
+            };
+            note?: null | string;
+        };
+        /** @enum {unknown} */
+        CheckoutMode: "split" | "household" | "pot" | null;
         ClaimantDto: {
             kind: string;
             /** Format: uuid */
@@ -1310,6 +1407,20 @@ export interface components {
             /** Format: date-time */
             expiresAt: string;
         };
+        ListItemDto: {
+            /** Format: uuid */
+            id: string;
+            text: string;
+            /** Format: int32 */
+            quantity: null | number;
+            /** Format: int64 */
+            estimatedPriceMinor: null | number;
+            /** Format: uuid */
+            addedById: string;
+            /** Format: int32 */
+            position: number;
+            ticked: boolean;
+        };
         MapGuestDto: {
             /** Format: uuid */
             memberId: null | string;
@@ -1563,6 +1674,8 @@ export interface components {
             note: string;
             /** Format: uuid */
             memberId: null | string;
+            /** Format: uuid */
+            listItemId?: null | string;
         };
         PlanItemDto: {
             /** Format: uuid */
@@ -1642,6 +1755,7 @@ export interface components {
             activity: components["schemas"]["PlanEventDto"][];
             /** Format: int32 */
             missingRates: number;
+            items?: null | components["schemas"]["ListItemDto"][];
         };
         PlanResourceDto: {
             /** Format: uuid */
@@ -1674,9 +1788,13 @@ export interface components {
             budgetPeriod: null | string;
             /** Format: date */
             budgetEndsOn: null | string;
+            /** Format: int32 */
+            itemCount?: null | number;
+            /** Format: int32 */
+            itemsLeft?: null | number;
         };
         /** @enum {unknown} */
-        PlanResourceKind: "bill" | "budget" | "pot";
+        PlanResourceKind: "bill" | "budget" | "pot" | "list";
         PlanResourceListDto: {
             /** Format: int32 */
             version: number;
@@ -1783,6 +1901,13 @@ export interface components {
             /** Format: uuid */
             memberId: string;
         };
+        ReorderListItemsRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            itemIds: null | string[];
+        };
         ReplaceChargesDto: {
             charges: components["schemas"]["ChargeWriteDto"][];
         };
@@ -1795,6 +1920,13 @@ export interface components {
             /** Format: int32 */
             version: number;
             received: boolean;
+        };
+        SetListItemRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            ticked: null | boolean;
         };
         SettlementDto: {
             /** Format: uuid */
@@ -2766,6 +2898,115 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PlanReversalRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    AddListItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddListItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    SetListItem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+                itemId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetListItemRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    ReorderListItems: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReorderListItemsRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    CheckoutList: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CheckoutListRequest"];
             };
         };
         responses: {

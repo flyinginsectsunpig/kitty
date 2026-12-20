@@ -56,7 +56,8 @@ public static class PlanningEndpoints
 
     /// <summary>
     /// Applies one plan operation under the group lock: membership rechecked, the operation resolved on the locked board
-    /// (null when its plan is not there), then the board version and operation ID matched before the writer runs.
+    /// (null when its plan is not there), then the board version and operation ID matched before the writer runs. Once it
+    /// commits, the group's current members hear the new version.
     /// </summary>
     internal static async Task<IResult> CommitAsync(Guid groupId, CallerContext caller, DateOnly first, DateOnly today,
         LedgerDbContext db, PlanWriter writer, Func<PlanBoard, PlanCommand?> resolve, bool targetless,
@@ -83,6 +84,8 @@ public static class PlanningEndpoints
             await db.SaveChangesAsync(ct);
             var result = await respond(group, board);
             await tx.CommitAsync(ct);
+            // Only once committed, and never failing it: the change stands whether or not anyone hears of it.
+            await PlanNotifier.AfterCommitAsync(db, groupId, board.Version);
             return result;
         }
         catch (PlanProblem ex) { return ApiError.Validation(ex.Message); }
