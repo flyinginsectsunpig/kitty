@@ -33,3 +33,4 @@ export * from "./bill/tip";
 export * from "./documents";
 export * from "./planning";
 export * from "./plan-form";
+export * from "./plan-resources";
