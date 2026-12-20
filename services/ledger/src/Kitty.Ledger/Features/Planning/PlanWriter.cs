@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Kitty.Ledger.Features.Planning;
 
-public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox outbox, Notifier notifier, TimeProvider clock)
+public sealed partial class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox outbox, Notifier notifier, TimeProvider clock)
 {
     private static void Require(bool valid, string message)
     {
@@ -171,8 +171,8 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
     private const int MaxListItems = 500;
 
     /// <summary>
-    /// Every change to a list's items, on the locked board. Only this list's items are found, so another list's or group's
-    /// never change. Finishing a shop and realtime delivery belong here, in the same transaction as the change.
+    /// Every change to a list's items but finishing a shop (Shopping.cs), on the locked board. Only this list's items are
+    /// found, so another list's or group's never change. Realtime delivery belongs here, in the same transaction as the change.
     /// </summary>
     private void ChangeItems(PlanBoard board, PlanRecord list, PlanEntry entry, ListChange change)
     {
@@ -240,10 +240,16 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         if (item.Kind == "list" || cmd.List is not null)
         {
             // A list holds no money: only its own typed routes reach it, to rename or close it under the usual manager rules
-            // or to change its items. Money operations, and anything /planning sends, never apply to it.
+            // or to change its items, finishing a shop included. Other money operations, and anything /planning sends, never apply to it.
             Require(item.Kind == "list", "Only a list has items.");
-            Require(cmd.List is not null && cmd.Action is "rename" or "cancel" or "add_item" or "tick_item" or "untick_item" or "reorder_items",
-                "A list holds no money.");
+            Require(cmd.List is not null && cmd.Action is "rename" or "cancel" or "add_item" or "tick_item" or "untick_item" or "reorder_items"
+                or "checkout", "A list holds no money.");
+            // Finishing a shop is the one list change that moves money, and only its typed route carries what it needs.
+            if (cmd.Action == "checkout")
+            {
+                await CheckoutAsync(group, board, caller, cmd, item, entry, ct);
+                return;
+            }
             if (cmd.Action is not ("rename" or "cancel"))
             {
                 ChangeItems(board, item, entry, cmd.List!);
@@ -330,21 +336,28 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         }
     }
 
-    private async Task ExpenseAsync(Group group, PlanRecord item, CallerContext caller, PlanEntry entry, PlanCommand cmd, CancellationToken ct)
+    private async Task ExpenseAsync(Group group, PlanRecord item, CallerContext caller, PlanEntry entry, PlanCommand cmd, CancellationToken ct) =>
+        entry.ExpenseId = await NewExpenseAsync(group, item.Title, item.Category, null, caller, entry.Date, cmd.AmountMinor, cmd.Weights, ct);
+
+    /// <summary>One ordinary expense the caller paid, split by weights or theirs alone, and tagged to a budget when one is given.</summary>
+    private async Task<Guid> NewExpenseAsync(Group group, string title, string category, Guid? budget, CallerContext caller,
+        DateOnly date, long amount, Dictionary<Guid, long>? split, CancellationToken ct)
     {
         var me = caller.Member.Id;
-        var weights = cmd.Weights is { Count: > 0 } ? cmd.Weights : new Dictionary<Guid, long> { [me] = 1 };
-        var body = new ExpenseWriteDto(Guid.NewGuid(), item.Title, item.Category, group.BaseCurrency.Trim(),
-            cmd.AmountMinor, entry.Date, [new PayerDto(me, cmd.AmountMinor)],
-            new SplitDto(SplitMethod.Shares, weights.Select(w => new ParticipantDto(w.Key, w.Value)).ToArray()), null);
+        var weights = split is { Count: > 0 } ? split : new Dictionary<Guid, long> { [me] = 1 };
+        var body = new ExpenseWriteDto(Guid.NewGuid(), title, category, group.BaseCurrency.Trim(),
+            amount, date, [new PayerDto(me, amount)],
+            new SplitDto(SplitMethod.Shares, weights.Select(w => new ParticipantDto(w.Key, w.Value)).ToArray()), null, PlanId: budget);
         if (ExpenseValidator.Validate(body, group.Members.Where(m => m.FormerUserId == null).Select(m => m.Id).ToHashSet())
             is not ExpenseValidation.Valid valid) throw new PlanProblem("Check the participants and positive share weights.");
         var expense = ExpenseEndpoints.NewExpense(group.Id, body, valid.Shares, caller.User.Id, clock.NowMicros());
+        // On the entity as well, so the tag holds however the factory reads a body's.
+        expense.PlanId = budget;
         db.Expenses.Add(expense);
         audit.Record(caller.User.Id, group.Id, ExpenseEndpoints.EntityType, expense.Id, AuditActions.Created, null, expense.ToDto());
         outbox.ExpenseChanged(group.Id, expense.Id, ExpenseChanged.Types.Change.Created);
         await notifier.ExpenseAddedAsync(expense, caller.User.Id, ct);
-        entry.ExpenseId = expense.Id;
+        return expense.Id;
     }
 
     private async Task LinkAsync(Group group, PlanEntry entry, PlanCommand cmd, CancellationToken ct)

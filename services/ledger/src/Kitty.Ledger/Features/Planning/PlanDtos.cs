@@ -15,13 +15,21 @@ public sealed record PlanCommand(Guid Id, int Version, string Month, string Acti
 {
     /// <summary>Set only by the typed list routes; internal, so no /planning body can carry one or reach a list.</summary>
     internal ListChange? List { get; init; }
+    /// <summary>Set only by the typed checkout route, so neither /planning nor any other route can finish a shop.</summary>
+    internal CheckoutChange? Checkout { get; init; }
 }
 
 /// <summary>What a list operation names: the item to set, a new item's details, or every item in its new order.</summary>
 internal sealed record ListChange(Guid? ItemId = null, string? Text = null, int? Quantity = null,
     long? EstimatedPriceMinor = null, Guid[]? Order = null);
 
+/// <summary>What finishing a shop names: how it is paid, every item ticked now, and the budget or pot it uses.</summary>
+internal sealed record CheckoutChange(CheckoutMode Mode, Guid[] Ticked, Guid? BudgetId = null, Guid? PotId = null);
+
 public enum PlanResourceKind { Bill, Budget, Pot, List }
+
+/// <summary>How a finished shop is paid: split between members by weight, the shopper's own in a household, or from a pot.</summary>
+public enum CheckoutMode { Split, Household, Pot }
 
 /// <summary>Who keeps a pot's money: each member what they put in (savings), or one holder (a collection).</summary>
 public enum PotCustody { Members, Holder }
@@ -67,3 +75,10 @@ public sealed record AddListItemRequest(Guid Id, int Version, string? Text, int?
 public sealed record SetListItemRequest(Guid Id, int Version, bool? Ticked);
 /// <summary>Every item on the list exactly once, first to last.</summary>
 public sealed record ReorderListItemsRequest(Guid Id, int Version, Guid[]? ItemIds);
+/// <summary>
+/// Finishes a shop. AmountMinor is the receipt total in the group's currency as the shopper confirms it, never the estimates
+/// added up; TickedIds is every item ticked now, exactly. Split by Weights, the shopper's own in a household, or spent from
+/// a pot the shopper holds; BudgetId tags the expense to an open budget covering Date.
+/// </summary>
+public sealed record CheckoutListRequest(Guid Id, int Version, CheckoutMode? Mode, long AmountMinor, DateOnly? Date, Guid[]? TickedIds,
+    Guid? BudgetId = null, Guid? PotId = null, Dictionary<Guid, long>? Weights = null, string? Note = null);
