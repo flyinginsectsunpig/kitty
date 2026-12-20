@@ -4,6 +4,22 @@
  */
 
 export interface paths {
+    "/me/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListMyPlans"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/table-sessions/{sessionId}/join": {
         parameters: {
             query?: never;
@@ -190,6 +206,150 @@ export interface paths {
         get: operations["ReadGroupPlan"];
         put?: never;
         post: operations["ChangeGroupPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["ListPlans"];
+        put?: never;
+        post: operations["CreatePlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: operations["GetPlan"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch: operations["UpdatePlan"];
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/contributions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddPlanContribution"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/pledges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddPlanPledge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/payments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddPlanPayment"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/spends": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddPlanSpend"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/refunds": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddPlanRefund"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/withdrawals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddPlanWithdrawal"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/groups/{groupId}/plans/{planId}/reversals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["AddPlanReversal"];
         delete?: never;
         options?: never;
         head?: never;
@@ -922,6 +1082,31 @@ export interface components {
             /** Format: uuid */
             memberId: null | string;
         };
+        CreatePlanRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            kind: null | components["schemas"]["PlanResourceKind"];
+            title: null | string;
+            category?: null | string;
+            /** Format: int64 */
+            targetMinor?: null | number;
+            /** Format: date */
+            dueOn?: null | string;
+            /** @default false */
+            monthly: boolean;
+            /** @default false */
+            estimated: boolean;
+            /** Format: uuid */
+            holderId?: null | string;
+            /** Format: int64 */
+            askPerMemberMinor?: null | number;
+            budgetPeriod?: null | string;
+            /** Format: date */
+            budgetEndsOn?: null | string;
+            month?: null | string;
+        };
         CreateTableSessionDto: {
             /** Format: uuid */
             id: string;
@@ -998,6 +1183,8 @@ export interface components {
             fxRateSource: null | string;
             /** Format: int64 */
             convertedAmountMinor: null | number;
+            /** Format: uuid */
+            planId?: null | string;
         };
         ExpenseLineDto: {
             /** Format: uuid */
@@ -1033,6 +1220,10 @@ export interface components {
             /** Format: int32 */
             version: null | number;
             fxRate?: null | string;
+            /** Format: uuid */
+            planId?: null | string;
+            /** @default false */
+            clearPlan: boolean;
         };
         FolderDto: {
             /** Format: int32 */
@@ -1149,6 +1340,15 @@ export interface components {
             /** Format: int64 */
             minor: number;
             text: string;
+        };
+        MyPlanDto: {
+            /** Format: uuid */
+            groupId: string;
+            groupName: string;
+            groupKind: string;
+            currency: string;
+            plan: components["schemas"]["PlanResourceDto"];
+            needsYou: boolean;
         };
         NetDto: {
             currency: string;
@@ -1311,6 +1511,22 @@ export interface components {
             };
             /** @default false */
             pooled: boolean;
+            budgetPeriod?: null | string;
+            /** Format: date */
+            budgetEndsOn?: null | string;
+            /** Format: int64 */
+            askPerMemberMinor?: null | number;
+        };
+        PlanContributionRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            amountMinor: number;
+            /** Format: date */
+            date?: null | string;
+            note?: null | string;
         };
         PlanDto: {
             /** Format: int32 */
@@ -1369,7 +1585,149 @@ export interface components {
             /** Format: uuid */
             holderId: null | string;
             closed: boolean;
+            budgetPeriod?: null | string;
+            /** Format: date */
+            budgetEndsOn?: null | string;
+            /** Format: int64 */
+            askPerMemberMinor?: null | number;
         };
+        PlanPaymentRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            amountMinor: number;
+            /** Format: date */
+            date?: null | string;
+            note?: null | string;
+            /** Format: uuid */
+            expenseId?: null | string;
+            /** @default false */
+            pooled: boolean;
+            weights?: null | {
+                [key: string]: number;
+            };
+        };
+        PlanPledgeRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            amountMinor: number;
+            note?: null | string;
+        };
+        PlanRefundRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: uuid */
+            memberId: string;
+            /** Format: int64 */
+            amountMinor: number;
+            /** Format: date */
+            date?: null | string;
+            note?: null | string;
+        };
+        PlanResourceDetailDto: {
+            /** Format: int32 */
+            version: number;
+            currency: string;
+            month: string;
+            /** Format: uuid */
+            meId: string;
+            plan: components["schemas"]["PlanResourceDto"];
+            activity: components["schemas"]["PlanEventDto"][];
+            /** Format: int32 */
+            missingRates: number;
+        };
+        PlanResourceDto: {
+            /** Format: uuid */
+            id: string;
+            kind: components["schemas"]["PlanResourceKind"];
+            title: string;
+            category: string;
+            /** Format: int64 */
+            targetMinor: null | number;
+            /** Format: int64 */
+            usedMinor: number;
+            /** Format: int64 */
+            remainingMinor: null | number;
+            /** Format: date */
+            dueOn: null | string;
+            monthly: boolean;
+            estimated: boolean;
+            /** Format: uuid */
+            claimedBy: null | string;
+            /** Format: uuid */
+            holderId: null | string;
+            closed: boolean;
+            custody: null | components["schemas"]["PotCustody"];
+            /** Format: int64 */
+            pledgedMinor: number;
+            /** Format: int64 */
+            askPerMemberMinor: null | number;
+            /** Format: int64 */
+            askLeftMinor: null | number;
+            budgetPeriod: null | string;
+            /** Format: date */
+            budgetEndsOn: null | string;
+        };
+        /** @enum {unknown} */
+        PlanResourceKind: "bill" | "budget" | "pot";
+        PlanResourceListDto: {
+            /** Format: int32 */
+            version: number;
+            currency: string;
+            month: string;
+            household: boolean;
+            /** Format: uuid */
+            coordinatorId: null | string;
+            /** Format: uuid */
+            meId: string;
+            plans: components["schemas"]["PlanResourceDto"][];
+            /** Format: int32 */
+            missingRates: number;
+        };
+        PlanReversalRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: uuid */
+            entryId: string;
+            note?: null | string;
+        };
+        PlanSpendRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            amountMinor: number;
+            /** Format: date */
+            date?: null | string;
+            note?: null | string;
+            /** Format: uuid */
+            expenseId?: null | string;
+            /** @default false */
+            pooled: boolean;
+        };
+        PlanWithdrawalRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            /** Format: int64 */
+            amountMinor: number;
+            /** Format: date */
+            date?: null | string;
+            note?: null | string;
+        };
+        /** @enum {unknown} */
+        PotCustody: "members" | "holder" | null;
         PreviewShareDto: {
             kind: string;
             /** Format: uuid */
@@ -1644,6 +2002,14 @@ export interface components {
             displayName: null | string;
             paymentDetails: null | string;
         };
+        UpdatePlanRequest: {
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            version: number;
+            title?: null | string;
+            closed?: null | boolean;
+        };
         WrappedBankerDto: {
             name: string;
             /** Format: int32 */
@@ -1708,6 +2074,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    ListMyPlans: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyPlanDto"][];
+                };
+            };
+        };
+    };
     JoinTableAsGuest: {
         parameters: {
             query?: never;
@@ -2099,6 +2485,297 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PlanDto"];
+                };
+            };
+        };
+    };
+    ListPlans: {
+        parameters: {
+            query?: {
+                month?: string;
+            };
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceListDto"];
+                };
+            };
+        };
+    };
+    CreatePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    GetPlan: {
+        parameters: {
+            query?: {
+                month?: string;
+            };
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    UpdatePlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePlanRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    AddPlanContribution: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanContributionRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    AddPlanPledge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanPledgeRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    AddPlanPayment: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanPaymentRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    AddPlanSpend: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanSpendRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    AddPlanRefund: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanRefundRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    AddPlanWithdrawal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanWithdrawalRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
+                };
+            };
+        };
+    };
+    AddPlanReversal: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                groupId: string;
+                planId: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanReversalRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PlanResourceDetailDto"];
                 };
             };
         };

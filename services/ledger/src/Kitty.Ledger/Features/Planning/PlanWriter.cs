@@ -22,8 +22,12 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
     private static void Positive(long value) =>
         Require(value is > 0 and <= SplitCalculator.MaxTotalMinor, "Enter a positive amount within the expense limit.");
 
-    public async Task ApplyAsync(Group group, PlanBoard board, CallerContext caller, PlanCommand cmd,
-        DateOnly month, DateOnly today, CancellationToken ct)
+    public Task ApplyAsync(Group group, PlanBoard board, CallerContext caller, PlanCommand cmd,
+        DateOnly month, DateOnly today, CancellationToken ct) => ApplyAsync(group, board, caller, cmd, month, today, false, ct);
+
+    /// <summary>Only typed plan creation passes targetless, so the legacy route never makes a pot without a target.</summary>
+    internal async Task ApplyAsync(Group group, PlanBoard board, CallerContext caller, PlanCommand cmd,
+        DateOnly month, DateOnly today, bool targetless, CancellationToken ct)
     {
         var me = caller.Member.Id;
         var date = cmd.Date ?? today;
@@ -63,7 +67,7 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
             case "collection":
             case "budget":
             case "goal":
-                Create(group, board, entry, cmd, month);
+                Create(group, board, entry, cmd, month, targetless);
                 break;
             default:
                 var item = board.Items.SingleOrDefault(i => i.Id == cmd.ItemId)
@@ -107,9 +111,10 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         target.PaymentDetails = null;
     }
 
-    private void Create(Group group, PlanBoard board, PlanEntry entry, PlanCommand cmd, DateOnly month)
+    private void Create(Group group, PlanBoard board, PlanEntry entry, PlanCommand cmd, DateOnly month, bool targetless)
     {
-        Positive(cmd.AmountMinor);
+        // Only a new pot may leave its target out; it stores zero, which no record from before pots could hold.
+        if (!targetless || cmd.Action != "collection" || cmd.AmountMinor != 0) Positive(cmd.AmountMinor);
         var title = cmd.Title?.Trim() ?? "";
         Require(title.Length is > 0 and <= 120, "Enter a title up to 120 characters.");
         var category = cmd.Category ?? "other";
@@ -128,16 +133,22 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
                 i.Category == category && i.DueOn == month), "A budget for this category already exists this month.");
         var holder = cmd.Action == "collection" ? cmd.MemberId ?? entry.ActorId : (Guid?)null;
         Require(holder == null || group.Members.Any(m => m.Id == holder && m.UserId != null), "Choose an active collector.");
+        Require(cmd.AskPerMemberMinor is null || cmd.Action == "collection" && cmd.AskPerMemberMinor is > 0 and <= SplitCalculator.MaxTotalMinor,
+            "Only a collection asks each member for an amount, positive and within the expense limit.");
         var item = new PlanRecord
         {
             GroupId = group.Id, Id = cmd.Id, Title = title, Category = category, Kind = cmd.Action, CreatorId = entry.ActorId,
             AmountMinor = cmd.AmountMinor, DueOn = cmd.Action == "budget" ? month : cmd.DueOn, HolderId = holder,
-            Estimated = cmd.Estimated, SeriesId = cmd.Monthly ? cmd.Id : null, BudgetPeriod = period, BudgetEndsOn = cmd.BudgetEndsOn
+            Estimated = cmd.Estimated, SeriesId = cmd.Monthly ? cmd.Id : null, BudgetPeriod = period, BudgetEndsOn = cmd.BudgetEndsOn,
+            AskPerMemberMinor = cmd.AskPerMemberMinor
         };
         db.PlanRecords.Add(item);
         entry.ItemId = item.Id;
         entry.MemberId = holder;
     }
+
+    /// <summary>The most a collection may take in or be pledged: its target, or the expense limit for a pot without one.</summary>
+    private static long Cap(PlanRecord i) => i.Kind == "collection" && i.AmountMinor == 0 ? SplitCalculator.MaxTotalMinor : i.AmountMinor;
 
     private static long HeldBy(IEnumerable<PlanEntry> entries, Guid member) =>
         entries.Where(e => !e.Reversed && e.ActorId == member).Sum(e => e.Action switch
@@ -145,7 +156,7 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
             "contribute" => e.AmountMinor, "withdraw" or "spend" => -e.AmountMinor, _ => 0L
         });
 
-    private static long Credited(IEnumerable<PlanEntry> entries, Guid member) =>
+    internal static long Credited(IEnumerable<PlanEntry> entries, Guid member) =>
         entries.Where(e => !e.Reversed).Sum(e => e.Action switch
         {
             "deposit" when e.ActorId == member => e.AmountMinor,
@@ -184,6 +195,11 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
                 item.AmountMinor = cmd.AmountMinor;
                 item.Estimated = false;
                 return;
+            case "rename":
+                var title = cmd.Title?.Trim() ?? "";
+                Require(manager && title.Length is > 0 and <= 120, "Only the creator or coordinator can rename it, up to 120 characters.");
+                item.Title = title;
+                return;
             case "reverse":
                 await ReverseAsync(group, item, entries, entry, caller, cmd, ct);
                 return;
@@ -201,7 +217,8 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
                 else await ExpenseAsync(group, item, caller, entry, cmd, ct);
                 break;
             case "deposit":
-                Require(item.Kind == "collection" && cmd.AmountMinor <= remaining, "The collection would exceed its target.");
+                // Remaining is the target less what is in; against the cap it is the room left, uncapped pots included.
+                Require(item.Kind == "collection" && cmd.AmountMinor <= Cap(item) - item.AmountMinor + remaining, "The collection would exceed its target.");
                 entry.MemberId = item.HolderId;
                 break;
             case "refund":
@@ -214,7 +231,7 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
                 Require(item.Kind == "goal" && cmd.AmountMinor <= remaining, "Check the savings target and remaining amount.");
                 break;
             case "pledge":
-                Require(item.Kind == "goal" && cmd.AmountMinor <= item.AmountMinor, "Pledge up to the savings target.");
+                Require(item.Kind is "goal" or "collection" && cmd.AmountMinor <= Cap(item), "Pledge up to the target.");
                 foreach (var old in entries.Where(e => e.Action == "pledge" && e.ActorId == me))
                 {
                     old.Reversed = true;
@@ -280,7 +297,7 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         if (item.Kind == "collection")
         {
             var net = entries.Where(e => !e.Reversed).Sum(e => e.Action == "deposit" ? e.AmountMinor : e.Action == "refund" ? -e.AmountMinor : 0);
-            Require(net <= item.AmountMinor && Credited(entries, original.ActorId) >= 0 &&
+            Require(net <= Cap(item) && Credited(entries, original.ActorId) >= 0 &&
                 net >= entries.Where(e => e.Action == "spend" && !e.Reversed).Sum(e => e.AmountMinor), "Reverse dependent transactions first.");
         }
         if (original.Action != "pay" || original.ExpenseId == null) return;

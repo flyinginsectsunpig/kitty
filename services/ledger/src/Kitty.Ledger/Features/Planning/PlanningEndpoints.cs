@@ -22,7 +22,7 @@ public static class PlanningEndpoints
     internal static IQueryable<PlanBoard> Boards(LedgerDbContext db) =>
         db.PlanBoards.Include(b => b.Items).Include(b => b.Events).Include(b => b.Alerts).AsSplitQuery();
 
-    private static bool Month(string? value, DateOnly today, out DateOnly first) =>
+    internal static bool Month(string? value, DateOnly today, out DateOnly first) =>
         DateOnly.TryParseExact((value ?? today.ToString("yyyy-MM", CultureInfo.InvariantCulture)) + "-01",
             "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out first) && first.Year is >= 1900 and <= 9998;
 
@@ -50,6 +50,18 @@ public static class PlanningEndpoints
         if (!Month(body.Month, today, out var first) || body.Id == Guid.Empty || body.Note?.Length > 200)
             return ApiError.Validation("Check month, operation ID and note length.");
         var caller = GroupMemberFilter.CallerMember(http);
+        return await CommitAsync(groupId, caller, first, today, db, writer, _ => body, false,
+            async (group, board) => Results.Ok(await ViewAsync(db, group, board, caller.Member.Id, first, ct)), ct);
+    }
+
+    /// <summary>
+    /// Applies one plan operation under the group lock: membership rechecked, the operation resolved on the locked board
+    /// (null when its plan is not there), then the board version and operation ID matched before the writer runs.
+    /// </summary>
+    internal static async Task<IResult> CommitAsync(Guid groupId, CallerContext caller, DateOnly first, DateOnly today,
+        LedgerDbContext db, PlanWriter writer, Func<PlanBoard, PlanCommand?> resolve, bool targetless,
+        Func<Group, PlanBoard, Task<IResult>> respond, CancellationToken ct)
+    {
         try
         {
             await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -64,13 +76,14 @@ public static class PlanningEndpoints
                 board = new PlanBoard { GroupId = groupId };
                 db.PlanBoards.Add(board);
             }
+            if (resolve(board) is not { } body) return ApiError.NotFound();
             if (board.Version != body.Version || board.Events.Any(e => e.Id == body.Id))
                 return ApiError.Conflict("plan_changed", "Refresh the plan before trying again.");
-            await writer.ApplyAsync(group, board, caller, body, first, today, ct);
+            await writer.ApplyAsync(group, board, caller, body, first, today, targetless, ct);
             await db.SaveChangesAsync(ct);
-            var result = await ViewAsync(db, group, board, caller.Member.Id, first, ct);
+            var result = await respond(group, board);
             await tx.CommitAsync(ct);
-            return Results.Ok(result);
+            return result;
         }
         catch (PlanProblem ex) { return ApiError.Validation(ex.Message); }
         catch (DbUpdateConcurrencyException) { return ApiError.Conflict("plan_changed"); }
@@ -83,7 +96,7 @@ public static class PlanningEndpoints
     internal static Task LockAsync(LedgerDbContext db, Guid groupId, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Groups\" WHERE \"Id\" = {groupId} FOR UPDATE", ct);
 
-    private static async Task<PlanDto> ViewAsync(LedgerDbContext db, Group group, PlanBoard board, Guid me, DateOnly first, CancellationToken ct)
+    internal static async Task<PlanDto> ViewAsync(LedgerDbContext db, Group group, PlanBoard board, Guid me, DateOnly first, CancellationToken ct)
     {
         var currency = group.BaseCurrency.Trim();
         var end = first.AddMonths(1);
@@ -146,7 +159,7 @@ public static class PlanningEndpoints
     }
 
     /// <summary>A monthly budget shows in its own month; an until budget from its first month through the month it ends.</summary>
-    private static bool Shown(PlanRecord i, DateOnly first) => i.Kind != "budget" ||
+    internal static bool Shown(PlanRecord i, DateOnly first) => i.Kind != "budget" ||
         (i.BudgetPeriod == BudgetPeriods.Until ? i.DueOn <= first && i.BudgetEndsOn >= first : i.DueOn == first);
 
     internal static (long Used, long Remaining) Amounts(PlanRecord i, IEnumerable<PlanEntry> entries)
