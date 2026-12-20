@@ -278,6 +278,11 @@ export function createListTicks({ storage, uuid, now = Date.now }: { storage: Ti
           result.dropped.push({ groupId, planId, itemId, reason: step.drop });
           continue;
         }
+        // The account may have changed while the decision was saved: the saved request waits for this user's next sync.
+        if (!active()) {
+          result.stopped = true;
+          break lists;
+        }
         let detail: PlanResourceDetail;
         try {
           detail = await transport.tick(groupId, planId, itemId, step.send);
@@ -305,11 +310,12 @@ export function createListTicks({ storage, uuid, now = Date.now }: { storage: Ti
     return result;
   }
 
-  // One replay at a time. Calls made while one runs share the single replay queued after it, which reads the queue
-  // afresh: ticks made meanwhile are sent, and many triggers at once send each tick once.
+  // One replay at a time. Calls made while one runs share the single replay queued after it for the same user, which
+  // reads the queue afresh: ticks made meanwhile are sent, and many triggers at once send each tick once. Another
+  // user's call never joins it: it queues its own, so no one is handed another account's result.
   type Queued = { args: [string, TickTransport, () => boolean]; done: Promise<ReplayResult> };
   let running: Promise<unknown> = Promise.resolve();
-  let queued: Queued | null = null;
+  const queued = new Map<string, Queued>();
 
   /**
    * Sends this user's waiting ticks. `active` is asked before every request: once it says no (the account changed)
@@ -320,19 +326,20 @@ export function createListTicks({ storage, uuid, now = Date.now }: { storage: Ti
     if (!transport || typeof transport.get !== "function" || typeof transport.tick !== "function") {
       throw new TypeError("A list replay needs a way to reach the ledger.");
     }
-    if (queued) {
-      queued.args = [user, transport, active];
-      return queued.done;
+    const waiting = queued.get(user);
+    if (waiting) {
+      waiting.args = [user, transport, active];
+      return waiting.done;
     }
     const slot: Queued = {
       args: [user, transport, active],
-      // Runs once the replay before it has settled, by which time `slot` is the one waiting.
+      // Runs once the replay before it has settled, by which time `slot` is the one waiting for this user.
       done: running.then(() => {
-        if (queued === slot) queued = null;
+        if (queued.get(user) === slot) queued.delete(user);
         return pass(...slot.args);
       }),
     };
-    queued = slot;
+    queued.set(user, slot);
     running = slot.done.catch(() => {});
     return slot.done;
   }

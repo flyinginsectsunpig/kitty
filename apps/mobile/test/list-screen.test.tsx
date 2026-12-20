@@ -101,7 +101,8 @@ type Item = { id: string; text: string; quantity: number | null; estimatedPriceM
 
 /**
  * One list on the ledger: `down` drops every request, `member` false is a removed member's 404, `hold` keeps every read
- * waiting until it settles, and `gets` scripts the next reads' answers.
+ * waiting until it settles, `holdWrites` every write, and `gets` scripts the next reads' answers. `answered` goes up as
+ * the app reads a write's reply: what it does with the reply follows within that turn.
  */
 function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{ id: MILK, text: "Milk" }, { id: EGGS, text: "Eggs", ticked: true }]) {
   const state = {
@@ -111,6 +112,8 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
     tickConflict: false,
     dropNextWrite: false,
     hold: null as Promise<void> | null,
+    holdWrites: null as Promise<void> | null,
+    answered: 0,
     gets: [] as (() => Promise<Response>)[],
     items: items.map((it, n): Item => ({ id: it.id, text: it.text, quantity: 1, estimatedPriceMinor: 2999, addedById: ME, position: n, ticked: it.ticked ?? false })),
   };
@@ -124,7 +127,14 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
     if (state.down) throw new TypeError("Network request failed");
     return state.member ? null : json(404, { code: "not_found" });
   };
-  const write = (apply: (body: any) => void): Handler => async (req) => {
+  const answered = (res: Response) => {
+    for (const read of ["json", "text"] as const) {
+      const body = res[read].bind(res);
+      Object.assign(res, { [read]: () => body().finally(() => void (state.answered += 1)) });
+    }
+    return res;
+  };
+  const land = async (apply: (body: any) => void, req: Request) => {
     const refused = reach();
     if (refused) return refused;
     if (state.dropNextWrite) {
@@ -136,6 +146,10 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
     apply(body);
     state.version += 1;
     return json(200, detail());
+  };
+  const write = (apply: (body: any) => void): Handler => async (req) => {
+    await state.holdWrites;
+    return answered(await land(apply, req));
   };
   const routes: Record<string, Handler> = {
     [`GET ${base}`]: async () => {
@@ -161,9 +175,13 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
 async function mount(server: ReturnType<typeof listServer>, { sub = "alice", online = true } = {}) {
   if (!online) network.getNetworkStateAsync.mockResolvedValue({ isConnected: false, isInternetReachable: false });
   const store = memoryStore();
-  await store.set("kitty.tokens", JSON.stringify({ accessToken: fakeAccessToken(sub), refreshToken: "r", expiresAt: Math.floor(Date.now() / 1000) + 3600 }));
+  const tokens = (user: string) => ({ accessToken: fakeAccessToken(user), refreshToken: "r", expiresAt: Math.floor(Date.now() / 1000) + 3600 });
+  await store.set("kitty.tokens", JSON.stringify(tokens(sub)));
+  const client = fakeAuthClient();
+  const auth: Session = { current: null };
   await render(
-    <AuthProvider client={fakeAuthClient()} store={store}>
+    <AuthProvider client={client} store={store}>
+      <Probe into={auth} />
       <LedgerProvider client={server.client}>
         <OfflineProvider>
           <SignedIn>
@@ -173,11 +191,24 @@ async function mount(server: ReturnType<typeof listServer>, { sub = "alice", onl
       </LedgerProvider>
     </AuthProvider>,
   );
+  return {
+    /** Another account signs in on this phone while the list is open. */
+    async switchTo(user: string) {
+      jest.mocked(client.login).mockResolvedValueOnce({ kind: "signedIn", tokens: tokens(user) });
+      await act(async () => void (await auth.current!.login({ email: `${user}@example.com`, password: "pw" })));
+    },
+  };
 }
 
 /** As the app's signed-in routes: the screen mounts once the account is known. */
 function SignedIn({ children }: { children: ReactNode }) {
   return useAuth().userKey ? <>{children}</> : null;
+}
+
+type Session = { current: ReturnType<typeof useAuth> | null };
+function Probe({ into }: { into: Session }) {
+  into.current = useAuth();
+  return null;
 }
 
 const box = (name: string | RegExp) => screen.getByRole("checkbox", { name });
@@ -400,5 +431,57 @@ describe("adding and reordering", () => {
     expect(screen.getByText("Adding and reordering need a connection.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Move Milk down" })).toBeDisabled();
+  });
+});
+
+describe("switching accounts", () => {
+  const posts = (s: ReturnType<typeof listServer>) => s.calls.filter((c) => c.method === "POST");
+
+  test("the next account's screen starts afresh: no draft, error or retry carries over", async () => {
+    const server = listServer();
+    server.state.dropNextWrite = true;
+    const { switchTo } = await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await fireEvent.changeText(screen.getByLabelText("New item"), "Bread");
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText(OFFLINE)).toBeTruthy();
+
+    await switchTo("bob");
+    await screen.findByRole("checkbox", { name: "Milk" });
+    expect(screen.getByLabelText("New item").props.value).toBe("");
+    expect(screen.queryByText(OFFLINE)).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText("New item"), "Bread");
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("checkbox", { name: "Bread" })).toBeTruthy();
+    expect(posts(server)).toHaveLength(2);
+    expect(posts(server)[1]!.body.id).not.toBe(posts(server)[0]!.body.id); // bob's own write, not alice's retry
+  });
+
+  test("a reply to the last account's add lands nowhere: not on the next account's screen, draft or phone", async () => {
+    const server = listServer();
+    const { switchTo } = await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(async () => expect((await readCache<typeof cachedMilk>("alice", listCacheName(G, P)))?.data.version).toBe(7));
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.changeText(screen.getByLabelText("New item"), "Bread");
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    await waitFor(() => expect(posts(server)).toHaveLength(1));
+
+    await switchTo("bob");
+    await screen.findByRole("checkbox", { name: "Milk" });
+    expect(screen.getByRole("button", { name: "Add" })).not.toBeBusy();
+    await fireEvent.changeText(screen.getByLabelText("New item"), "Butter");
+
+    await act(async () => release());
+    await waitFor(() => expect(server.state.answered).toBeGreaterThan(0)); // alice's add landed and the app read the reply
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(server.state.version).toBe(8);
+    expect(screen.queryByRole("checkbox", { name: "Bread" })).toBeNull();
+    expect(names()).toEqual(["Milk", "Eggs"]);
+    expect(screen.getByLabelText("New item").props.value).toBe("Butter");
+    expect((await readCache<typeof cachedMilk>("alice", listCacheName(G, P)))?.data.version).toBe(7);
+    expect((await readCache<typeof cachedMilk>("bob", listCacheName(G, P)))?.data.version).toBe(7);
   });
 });

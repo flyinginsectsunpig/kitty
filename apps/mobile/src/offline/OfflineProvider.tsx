@@ -29,6 +29,9 @@ const DROPPED: Record<TickDrop["reason"], string> = {
 /** One account's list state: its waiting ticks, the copies and notes its syncs left. */
 type ListState = { user: string | null; ticks: QueuedTick[]; copies: Record<string, PlanResourceDetail | null>; notes: Record<string, string> };
 const NO_LISTS: ListState = { user: null, ticks: [], copies: {}, notes: {} };
+/** One account's queued expenses, as its last refresh read them. */
+type QueueState = { user: string | null; items: QueueItem[] };
+const NO_QUEUE: QueueState = { user: null, items: [] };
 
 type OfflineValue = {
   /** The signed-in user's key for offline data (null when signed out: then nothing is cached or queued). */
@@ -70,7 +73,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   const { userKey, signOut, beforeSignOut } = useAuth();
   const ledger = useLedger();
   const [online, setOnline] = useState(true);
-  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const [queueState, setQueueState] = useState<QueueState>(NO_QUEUE);
   const [syncing, setSyncing] = useState(false);
   const [version, setVersion] = useState(0);
   const [listState, setListState] = useState<ListState>(NO_LISTS);
@@ -80,7 +83,8 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     signedIn.current = userKey;
   }, [userKey]);
-  // List state is kept with its account and shown only to that account, from the first render after a switch.
+  // Queue and list state are kept with their account and shown only to that account, from the first render after a switch.
+  const queue = queueState.user === userKey ? queueState.items : NO_QUEUE.items;
   const mine = listState.user === userKey ? listState : NO_LISTS;
   const updateLists = useCallback((user: string, change: (was: ListState) => Partial<ListState>) => {
     if (signedIn.current !== user) return; // a slow answer for the last account
@@ -91,11 +95,12 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
-    const items = userKey ? await listQueue(userKey) : [];
-    const waiting = userKey ? await listTicks.pending(userKey) : [];
-    if (!live.current) return;
-    setQueue(items);
-    if (userKey) updateLists(userKey, () => ({ ticks: waiting }));
+    const user = userKey;
+    const items = user ? await listQueue(user) : [];
+    const waiting = user ? await listTicks.pending(user) : [];
+    if (!live.current || signedIn.current !== user) return; // read for the last account: never shown to this one
+    setQueueState({ user, items });
+    if (user) updateLists(user, () => ({ ticks: waiting }));
   }, [userKey, updateLists]);
 
   /** Replays this user's list ticks. Never throws. */

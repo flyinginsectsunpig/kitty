@@ -40,6 +40,13 @@ const label = (item: ListItemCopy) => (item.quantity !== null && item.quantity >
  * connection. It stays live through the plan hub, re-reading on each change, and never shows an older copy over a newer one.
  */
 export function ListScreen({ groupId, planId }: { groupId: string; planId: string }) {
+  const { userKey } = useOffline();
+  // A new account, group or list is a new screen: no draft, busy state, copy or error carries over, and replies to the
+  // last one's requests land on a screen that's gone.
+  return <ListView key={`${userKey}:${listKey(groupId, planId)}`} groupId={groupId} planId={planId} />;
+}
+
+function ListView({ groupId, planId }: { groupId: string; planId: string }) {
   const styles = useStyles();
   const ledger = useLedger();
   const { userKey, online, ticks, tickItem, listCopies, listNotes, dismissListNote, forgetList, syncNow } = useOffline();
@@ -62,6 +69,7 @@ export function ListScreen({ groupId, planId }: { groupId: string; planId: strin
 
   /** Shows `next` unless an equal or newer copy is already up; saved for offline when it came from the ledger. */
   const accept = useCallback((next: ListCopy, savedAt: number | null) => {
+    if (!alive.current) return false; // a late reply for a screen that's gone: never saved under its account again
     if (next.version < shown.current || (savedAt !== null && next.version === shown.current)) return false;
     shown.current = next.version;
     fromCache.current = savedAt !== null;
@@ -100,22 +108,15 @@ export function ListScreen({ groupId, planId }: { groupId: string; planId: strin
     }
   }, [plans, planId, userKey, cacheName, accept, goneNow]);
 
-  // A new account, group or list starts from nothing: never another account's copy.
+  // Keyed by account, group and list (ListScreen), so this runs once per screen: it starts from nothing.
   useEffect(() => {
     alive.current = true;
-    shown.current = -1;
-    fromCache.current = false;
-    adding.current = null;
-    setList(null);
-    setGone(false);
-    setLoadError(null);
-    setOfflineSince(null);
     void load();
     return () => {
       alive.current = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userKey, groupId, planId]);
+  }, []);
 
   // What a sync read or changed: shown when newer; null means this user can't see the list any more. Only what syncs
   // report after the screen opened: anything earlier is older than the screen's own load.
@@ -167,10 +168,12 @@ export function ListScreen({ groupId, planId }: { groupId: string; planId: strin
     setActionError(null);
     try {
       const detail = await write.send();
+      if (!alive.current) return; // another account or list is on screen now
       adding.current = null;
       setDraft("");
       accept(copyOf(detail), null);
     } catch (e) {
+      if (!alive.current) return;
       const err = e instanceof PlanRequestError ? e : null;
       const sameAgain = !err || err.kind === "network" || err.code === "request_in_progress";
       if (!sameAgain && adding.current?.write === write) adding.current = null;
@@ -191,7 +194,7 @@ export function ListScreen({ groupId, planId }: { groupId: string; planId: strin
     try {
       accept(copyOf(await plans.reorderItems(planId, { version: list.version, itemIds: order }).send()), null);
     } catch (e) {
-      fail(e);
+      if (alive.current) fail(e); // a failure for a screen that's gone tells no one
     } finally {
       setBusy(null);
     }

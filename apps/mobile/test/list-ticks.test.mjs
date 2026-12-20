@@ -287,6 +287,38 @@ describe("identity", () => {
     assert.equal(ledger.gets().length, 1);
     assert.equal(ledger.patches().length, 0);
   });
+
+  test("switching accounts while a tick's request is saved sends nothing; it goes later as the very same request", async () => {
+    const { storage, ticks, ledger, transport } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    // Hold the storage read that decides the tick, after the list was read: the account changes meanwhile.
+    const read = storage.readJson;
+    let release;
+    let held = false;
+    storage.readJson = async (key) => {
+      if (!held && ledger.gets().length === 1) {
+        held = true;
+        await new Promise((r) => (release = r));
+      }
+      return read(key);
+    };
+    let signedIn = "alice";
+    const replaying = ticks.replay("alice", transport, () => signedIn === "alice");
+    await until(() => held, "the decision's storage read");
+    signedIn = "bob";
+    release();
+    const result = await replaying;
+    assert.deepEqual([result.stopped, result.sent], [true, 0]);
+    assert.equal(ledger.patches().length, 0, "nothing sent once another account signed in");
+    const [saved] = await ticks.pending("alice");
+    assert.deepEqual(saved.sent, { id: saved.id, version: V, ticked: true }, "kept for alice, saved before it would have gone");
+
+    signedIn = "alice";
+    assert.equal((await ticks.replay("alice", transport, () => signedIn === "alice")).sent, 1);
+    assert.deepEqual(ledger.patches().map((c) => c.body), [saved.sent]);
+    assert.equal(ledger.version(), V + 1, "applied once");
+    assert.deepEqual(await ticks.pending("alice"), []);
+  });
 });
 
 describe("replaying", () => {
@@ -529,6 +561,33 @@ describe("concurrent changes", () => {
     await Promise.all([running, ...next]);
     assert.equal(ledger.gets().length, 1, "the follow-up found nothing left and read nothing");
     assert.equal(ledger.patches().length, 1);
+  });
+
+  test("another account's trigger while a replay runs queues its own: no one gets the other's result", async () => {
+    const { storage, ticks, ledger, transport } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    await ticks.tick("bob", tick(I1, true, false, P2, G2));
+    let release;
+    ledger.script.push({ hold: new Promise((r) => (release = r)) });
+    const running = ticks.replay("alice", transport);
+    await until(() => ledger.gets().length === 1, "alice's first replay to start");
+    await ticks.tick("alice", tick(I2, true)); // for alice's follow-up
+
+    const alice = ticks.replay("alice", transport);
+    const bob = ticks.replay("bob", transport);
+    assert.notEqual(alice, bob);
+    assert.equal(ticks.replay("alice", transport), alice, "alice's triggers still share her one follow-up");
+    release();
+
+    assert.equal((await running).sent, 1);
+    const [mine, theirs] = await Promise.all([alice, bob]);
+    assert.equal(mine.sent, 1);
+    assert.deepEqual(Object.keys(mine.lists), [listKey(G, P)]);
+    assert.equal(theirs.sent, 1);
+    assert.deepEqual(Object.keys(theirs.lists), [listKey(G2, P2)]);
+    assert.deepEqual([ledger.ticked(I1), ledger.ticked(I2), ledger.ticked(I1, P2, G2)], [true, true, true]);
+    assert.deepEqual(ledger.patches().map((c) => c.params.path.groupId), [G, G, G2]);
+    assert.deepEqual([stored(storage, "alice"), stored(storage, "bob")], [[], []]);
   });
 });
 
