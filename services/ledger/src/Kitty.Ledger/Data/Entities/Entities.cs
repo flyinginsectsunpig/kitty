@@ -94,6 +94,8 @@ public sealed class Expense
     /// <summary>The schedule and period pulse added this for; null for expenses people added.</summary>
     public Guid? RecurringScheduleId { get; set; }
     public DateOnly? RecurringPeriod { get; set; }
+    /// <summary>The budget this expense is tagged to; a plain id checked against the group when written, not a foreign key.</summary>
+    public Guid? PlanId { get; set; }
     public List<ExpensePayer> Payers { get; set; } = [];
     public List<ExpenseShare> Shares { get; set; } = [];
 }

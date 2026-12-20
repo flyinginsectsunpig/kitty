@@ -48,7 +48,18 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
             e.HasMany(x => x.Events).WithOne().HasForeignKey(x => x.GroupId);
             e.HasMany(x => x.Alerts).WithOne().HasForeignKey(x => x.GroupId);
         });
-        b.Entity<PlanRecord>().HasIndex(x => new { x.SeriesId, x.DueOn }).IsUnique();
+        b.Entity<PlanRecord>(e =>
+        {
+            e.HasIndex(x => new { x.SeriesId, x.DueOn }).IsUnique();
+            e.Property(x => x.BudgetPeriod).HasMaxLength(10);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_PlanRecords_AskPerMemberMinor", "\"AskPerMemberMinor\" IS NULL OR \"AskPerMemberMinor\" > 0");
+                // Only an until budget has an end date, and it always has one.
+                t.HasCheckConstraint("CK_PlanRecords_BudgetEndsOn", "(\"BudgetEndsOn\" IS NOT NULL) = (\"BudgetPeriod\" IS NOT DISTINCT FROM 'until')");
+                t.HasCheckConstraint("CK_PlanRecords_BudgetPeriod", "\"BudgetPeriod\" IS NULL OR (\"Kind\" = 'budget' AND \"BudgetPeriod\" IN ('monthly', 'until'))");
+            });
+        });
         b.Entity<PlanAlert>().HasKey(x => new { x.GroupId, x.MemberId });
         b.Entity<PlanEntry>(e =>
         {
@@ -125,6 +136,8 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
             e.HasIndex(x => new { x.GroupId, x.OccurredOn, x.CreatedAt, x.Id });
             // One expense per schedule period, deleted ones included: a period someone deleted is not added again.
             e.HasIndex(x => new { x.RecurringScheduleId, x.RecurringPeriod }).IsUnique();
+            // A budget tag is a plain id checked on write under the group lock: no foreign key, so nothing cascades from a plan.
+            e.HasIndex(x => x.PlanId).HasFilter("\"PlanId\" IS NOT NULL");
             e.HasOne<Group>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Restrict);
             e.OwnsMany(x => x.Payers, p =>
             {

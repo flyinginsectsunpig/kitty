@@ -87,34 +87,61 @@ public static class PlanningEndpoints
     {
         var currency = group.BaseCurrency.Trim();
         var end = first.AddMonths(1);
-        var totals = await db.Expenses.AsNoTracking().Where(e => e.GroupId == group.Id && e.DeletedAt == null &&
-            e.OccurredOn >= first && e.OccurredOn < end).GroupBy(e => e.Category)
-            .Select(g => new { Category = g.Key, Amount = g.Sum(e => e.Currency == currency ? e.AmountMinor : (e.ConvertedAmountMinor ?? 0)),
+        // A tag to one of this board's budgets counts toward that budget alone; everything else counts by category.
+        var budgets = board.Items.Where(i => i.Kind == "budget").Select(i => i.Id).ToHashSet();
+        var month = await db.Expenses.AsNoTracking().Where(e => e.GroupId == group.Id && e.DeletedAt == null &&
+            e.OccurredOn >= first && e.OccurredOn < end).GroupBy(e => new { e.Category, e.PlanId })
+            .Select(g => new { g.Key.Category, g.Key.PlanId, Amount = g.Sum(e => e.Currency == currency ? e.AmountMinor : (e.ConvertedAmountMinor ?? 0)),
                 Missing = g.Count(e => e.Currency != currency && e.ConvertedAmountMinor == null) })
-            .ToDictionaryAsync(x => x.Category, ct);
+            .ToListAsync(ct);
+        var totals = month.Where(t => t.PlanId is not { } id || !budgets.Contains(id)).GroupBy(t => t.Category)
+            .ToDictionary(g => g.Key, g => g.Sum(t => t.Amount));
+        var tagged = month.Where(t => t.PlanId is { } id && budgets.Contains(id)).GroupBy(t => t.PlanId!.Value)
+            .ToDictionary(g => g.Key, g => g.Sum(t => t.Amount));
+        // An until budget counts its tagged spending on every date up to and including its end, whatever the month.
+        var until = board.Items.Where(i => i.Kind == "budget" && i.BudgetPeriod == BudgetPeriods.Until && Shown(i, first))
+            .ToDictionary(i => i.Id, i => i.BudgetEndsOn!.Value);
+        var spent = new Dictionary<Guid, long>();
+        if (until.Count > 0)
+        {
+            var ids = until.Keys.Select(id => (Guid?)id).ToList();
+            var days = await db.Expenses.AsNoTracking().Where(e => e.GroupId == group.Id && e.DeletedAt == null && ids.Contains(e.PlanId))
+                .GroupBy(e => new { e.PlanId, e.OccurredOn })
+                .Select(g => new { g.Key.PlanId, g.Key.OccurredOn, Amount = g.Sum(e => e.Currency == currency ? e.AmountMinor : (e.ConvertedAmountMinor ?? 0)) })
+                .ToListAsync(ct);
+            foreach (var day in days.Where(d => d.OccurredOn <= until[d.PlanId!.Value]))
+                spent[day.PlanId!.Value] = spent.GetValueOrDefault(day.PlanId!.Value) + day.Amount;
+        }
         var categories = board.Items.ToDictionary(i => i.Id, i => i.Category);
         var active = board.Events.Where(e => !e.Reversed).ToLookup(e => e.ItemId);
         var outflows = board.Events.Where(e => !e.Reversed && e.Action is "pay" or "spend" && e.ExpenseId == null &&
             e.Date >= first && e.Date < end).GroupBy(e => categories[e.ItemId!.Value]).ToDictionary(g => g.Key, g => g.Sum(e => e.AmountMinor));
-        var items = board.Items.Where(i => i.Kind != "budget" || i.DueOn == first)
+        var items = board.Items.Where(i => Shown(i, first))
             .OrderBy(i => i.DueOn ?? DateOnly.MaxValue).ThenBy(i => i.Id).Select(i =>
         {
             var (used, remaining) = Amounts(i, active[i.Id]);
             if (i.Kind == "budget")
             {
-                used = (totals.GetValueOrDefault(i.Category)?.Amount ?? 0) + outflows.GetValueOrDefault(i.Category);
+                // Monthly: the month's untagged category spending, pooled outflows and anything tagged to it. Until: its tagged spending.
+                used = i.BudgetPeriod == BudgetPeriods.Until ? spent.GetValueOrDefault(i.Id)
+                    : totals.GetValueOrDefault(i.Category) + outflows.GetValueOrDefault(i.Category) + tagged.GetValueOrDefault(i.Id);
                 remaining = FinanceRules.BudgetLeft(i.AmountMinor, used);
             }
             return new PlanItemDto(i.Id, i.Kind, i.Title, i.Category, i.AmountMinor, used, remaining, i.DueOn,
                 i.SeriesId != null, i.Estimated, i.ClaimedBy, i.HolderId,
-                i.Cancelled || (i.Kind == "bill" && !i.Estimated && remaining == 0));
+                i.Cancelled || (i.Kind == "bill" && !i.Estimated && remaining == 0),
+                i.Kind == "budget" ? i.BudgetPeriod ?? BudgetPeriods.Monthly : null, i.BudgetEndsOn, i.AskPerMemberMinor);
         }).ToArray();
         var events = board.Events.OrderByDescending(e => e.Sequence).Select(e => new PlanEventDto(e.Id, e.ItemId,
             e.Action, e.ActorId, e.AmountMinor, e.Date, e.ExpenseId ?? e.ReversesId, e.Reversed, e.Note, e.MemberId)).ToArray();
         return new PlanDto(board.Version, currency, first.ToString("yyyy-MM", CultureInfo.InvariantCulture),
             group.Kind == GroupKinds.Household, group.CoordinatorMemberId, me, board.Alerts.Any(a => a.MemberId == me), items, events,
-            group.Members.Where(m => m.FormerUserId != null).Select(m => m.Id).ToArray(), totals.Values.Sum(t => t.Missing));
+            group.Members.Where(m => m.FormerUserId != null).Select(m => m.Id).ToArray(), month.Sum(t => t.Missing));
     }
+
+    /// <summary>A monthly budget shows in its own month; an until budget from its first month through the month it ends.</summary>
+    private static bool Shown(PlanRecord i, DateOnly first) => i.Kind != "budget" ||
+        (i.BudgetPeriod == BudgetPeriods.Until ? i.DueOn <= first && i.BudgetEndsOn >= first : i.DueOn == first);
 
     internal static (long Used, long Remaining) Amounts(PlanRecord i, IEnumerable<PlanEntry> entries)
     {

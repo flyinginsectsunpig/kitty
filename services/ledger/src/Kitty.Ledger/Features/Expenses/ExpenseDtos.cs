@@ -11,6 +11,7 @@ public sealed record ParticipantDto(Guid MemberId, long? Value);
 
 public sealed record SplitDto(SplitMethod Method, IReadOnlyList<ParticipantDto> Participants);
 
+/// <summary>PlanId tags a budget; leaving it out of an edit keeps the current tag, and ClearPlan removes it.</summary>
 public sealed record ExpenseWriteDto(
     Guid Id,
     string Description,
@@ -21,7 +22,9 @@ public sealed record ExpenseWriteDto(
     IReadOnlyList<PayerDto> Payers,
     SplitDto Split,
     int? Version,
-    string? FxRate = null);
+    string? FxRate = null,
+    Guid? PlanId = null,
+    bool ClearPlan = false);
 
 public sealed record ShareDto(Guid MemberId, long AmountMinor);
 
@@ -42,7 +45,8 @@ public sealed record ExpenseDto(
     string? FxRate,
     DateOnly? FxRateDate,
     string? FxRateSource,
-    long? ConvertedAmountMinor);
+    long? ConvertedAmountMinor,
+    Guid? PlanId = null);
 
 public sealed record ExpensePageDto(IReadOnlyList<ExpenseDto> Items, string? NextCursor);
 
@@ -58,6 +62,6 @@ public static class ExpenseMapping
             new SplitDto(e.SplitMethod, shares.Select(s => new ParticipantDto(s.MemberId, s.InputValue)).ToList()),
             shares.Select(s => new ShareDto(s.MemberId, s.AmountMinor)).ToList(),
             e.Version, e.CreatedByUserId, e.CreatedAt, e.UpdatedAt,
-            e.FxRate is { } rate ? Domain.Fx.FxRate.Format(rate) : null, e.FxRateDate, e.FxRateSource, e.ConvertedAmountMinor);
+            e.FxRate is { } rate ? Domain.Fx.FxRate.Format(rate) : null, e.FxRateDate, e.FxRateSource, e.ConvertedAmountMinor, e.PlanId);
     }
 }

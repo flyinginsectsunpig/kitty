@@ -24,6 +24,19 @@ public sealed class PlanRecord
     public Guid? SeriesId { get; set; }
     public bool Estimated { get; set; }
     public bool Cancelled { get; set; }
+    /// <summary>What each member is asked to put in; stored ahead of pots, which will write it.</summary>
+    public long? AskPerMemberMinor { get; set; }
+    /// <summary>One of <see cref="BudgetPeriods.All"/> on a budget; null on budgets from before periods existed, which are monthly.</summary>
+    public string? BudgetPeriod { get; set; }
+    /// <summary>The last day, inclusive, an until budget counts tagged spending; null for every other record.</summary>
+    public DateOnly? BudgetEndsOn { get; set; }
+}
+
+public static class BudgetPeriods
+{
+    public const string Monthly = "monthly";
+    public const string Until = "until";
+    public static readonly IReadOnlySet<string> All = new HashSet<string>([Monthly, Until], StringComparer.Ordinal);
 }
 
 public sealed class PlanEntry

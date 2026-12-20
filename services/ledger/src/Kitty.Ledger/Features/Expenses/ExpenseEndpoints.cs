@@ -8,6 +8,7 @@ using Kitty.Ledger.Domain.Splits;
 using Kitty.Ledger.Features.Fx;
 using Kitty.Ledger.Features.Groups;
 using Kitty.Ledger.Features.Notifications;
+using Kitty.Ledger.Features.Planning;
 using Kitty.Ledger.Infrastructure;
 using Kitty.Ledger.Infrastructure.Audit;
 using Kitty.Ledger.Infrastructure.Errors;
@@ -41,10 +42,16 @@ public static class ExpenseEndpoints
         // "Already saved" comes first: a phone replaying an expense whose first save landed (its idempotency record long
         // gone) must hear that, even if the body would no longer pass, or it would invite entering it twice.
         if (await db.Expenses.AnyAsync(x => x.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
+        if (body.PlanId is not null && body.ClearPlan) return BothPlanFields();
+        // A tag is checked under the group lock planning writes take, so its budget can't close or its member leave meanwhile.
+        await using var tx = body.PlanId is null ? null : await db.Database.BeginTransactionAsync(ct);
+        if (tx is not null && !await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
         var validation = await ValidateAsync(groupId, body, db, ct);
         if (validation is not ExpenseValidation.Valid valid) return Invalid(validation);
 
         var expense = NewExpense(groupId, body, valid.Shares, caller.User.Id, clock.NowMicros());
+        if (body.PlanId is { } planId && await TagErrorAsync(groupId, planId, expense.OccurredOn, db, ct) is { } tagError) return tagError;
+        expense.PlanId = body.PlanId;
         var groupCurrency = await GroupCurrencyAsync(db, groupId, ct);
         var decision = await rates.DecideAsync(expense.Currency, groupCurrency, expense.OccurredOn, body.FxRate, null, ct);
         if (ApplyRate(expense, decision, groupCurrency) is { } rateError) return rateError;
@@ -55,6 +62,7 @@ public static class ExpenseEndpoints
         outbox.ExpenseChanged(groupId, expense.Id, ExpenseChanged.Types.Change.Created);
         await notifier.ExpenseAddedAsync(expense, caller.User.Id, ct);
         await db.SaveChangesAsync(ct);
+        if (tx is not null) await tx.CommitAsync(ct);
         LedgerTelemetry.CountExpenseCreated(expense.SplitMethod);
         return Results.Created($"/groups/{groupId}/expenses/{expense.Id}", dto);
     }
@@ -78,9 +86,16 @@ public static class ExpenseEndpoints
             return ApiError.Conflict(ErrorCodes.EditInTable, "This expense was split at the table. Delete it and split the bill again.");
         if (body.Version is null) return ApiError.Validation("version is required when updating an expense.");
         if (body.Version != expense.Version) return VersionConflict();
+        if (body.PlanId is not null && body.ClearPlan) return BothPlanFields();
+        // Leaving planId out keeps the tag (older clients don't know it); a new tag, or a kept one on a moved date, is checked again.
+        var planId = body.ClearPlan ? null : body.PlanId ?? expense.PlanId;
+        var checkTag = planId is not null && (planId != expense.PlanId || body.OccurredOn != expense.OccurredOn);
+        await using var tx = checkTag ? await db.Database.BeginTransactionAsync(ct) : null;
+        if (tx is not null && !await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
 
         var validation = await ValidateAsync(groupId, body with { Id = expenseId }, db, ct);
         if (validation is not ExpenseValidation.Valid valid) return Invalid(validation);
+        if (checkTag && planId is { } tag && await TagErrorAsync(groupId, tag, body.OccurredOn, db, ct) is { } tagError) return tagError;
 
         var groupCurrency = await GroupCurrencyAsync(db, groupId, ct);
         // Decided against the expense as stored: an unchanged currency and date keep their rate.
@@ -95,6 +110,7 @@ public static class ExpenseEndpoints
         expense.AmountMinor = body.AmountMinor;
         expense.OccurredOn = body.OccurredOn;
         expense.SplitMethod = body.Split.Method;
+        expense.PlanId = planId;
         expense.Version = body.Version.Value + 1;
         expense.UpdatedAt = clock.NowMicros();
         expense.Payers.Clear();
@@ -108,6 +124,7 @@ public static class ExpenseEndpoints
         try
         {
             await db.SaveChangesAsync(ct);
+            if (tx is not null) await tx.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -164,6 +181,32 @@ public static class ExpenseEndpoints
     {
         var memberIds = await db.Members.Where(m => m.GroupId == groupId && m.FormerUserId == null).Select(m => m.Id).ToListAsync(ct);
         return ExpenseValidator.Validate(body, memberIds.ToHashSet());
+    }
+
+    private const string PlanTagInvalid = "plan_tag_invalid";
+
+    private static IResult BothPlanFields() =>
+        ApiError.Validation("Send planId to tag the expense or clearPlan to untag it, not both.");
+
+    /// <summary>Takes the group lock planning writes take, then checks the caller is still an active member.</summary>
+    private static async Task<bool> LockedMemberAsync(Guid groupId, CallerContext caller, LedgerDbContext db, CancellationToken ct)
+    {
+        await PlanningEndpoints.LockAsync(db, groupId, ct);
+        return await db.Members.AsNoTracking().AnyAsync(m => m.GroupId == groupId && m.Id == caller.Member.Id &&
+            m.UserId == caller.User.Id && m.FormerUserId == null, ct);
+    }
+
+    /// <summary>Null when the tag names an open budget of this group covering the date; unknown, foreign and non-budget ids look alike.</summary>
+    private static async Task<IResult?> TagErrorAsync(Guid groupId, Guid planId, DateOnly occurredOn, LedgerDbContext db, CancellationToken ct)
+    {
+        var plan = await db.PlanRecords.AsNoTracking().SingleOrDefaultAsync(p => p.Id == planId && p.GroupId == groupId, ct);
+        if (plan is not { Kind: "budget", DueOn: { } start })
+            return ApiError.BadRequest(PlanTagInvalid, "Tag the expense with a budget in this group.");
+        if (plan.Cancelled) return ApiError.Conflict("plan_changed", "That budget was closed. Refresh the plan and choose another.");
+        var covered = plan.BudgetPeriod == BudgetPeriods.Until
+            ? occurredOn <= plan.BudgetEndsOn
+            : occurredOn >= start && occurredOn < start.AddMonths(1);
+        return covered ? null : ApiError.BadRequest(PlanTagInvalid, "That budget doesn't cover the expense's date.");
     }
 
     private static IResult Invalid(ExpenseValidation validation) =>

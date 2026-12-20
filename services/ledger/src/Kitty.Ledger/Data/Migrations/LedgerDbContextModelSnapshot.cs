@@ -136,6 +136,9 @@ namespace Kitty.Ledger.Data.Migrations
                     b.Property<DateOnly>("OccurredOn")
                         .HasColumnType("date");
 
+                    b.Property<Guid?>("PlanId")
+                        .HasColumnType("uuid");
+
                     b.Property<DateOnly?>("RecurringPeriod")
                         .HasColumnType("date");
 
@@ -155,6 +158,9 @@ namespace Kitty.Ledger.Data.Migrations
                         .HasColumnType("integer");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PlanId")
+                        .HasFilter("\"PlanId\" IS NOT NULL");
 
                     b.HasIndex("RecurringScheduleId", "RecurringPeriod")
                         .IsUnique();
@@ -607,6 +613,16 @@ namespace Kitty.Ledger.Data.Migrations
                     b.Property<long>("AmountMinor")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("AskPerMemberMinor")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateOnly?>("BudgetEndsOn")
+                        .HasColumnType("date");
+
+                    b.Property<string>("BudgetPeriod")
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
                     b.Property<bool>("Cancelled")
                         .HasColumnType("boolean");
 
@@ -650,7 +666,14 @@ namespace Kitty.Ledger.Data.Migrations
                     b.HasIndex("SeriesId", "DueOn")
                         .IsUnique();
 
-                    b.ToTable("PlanRecords");
+                    b.ToTable("PlanRecords", t =>
+                        {
+                            t.HasCheckConstraint("CK_PlanRecords_AskPerMemberMinor", "\"AskPerMemberMinor\" IS NULL OR \"AskPerMemberMinor\" > 0");
+
+                            t.HasCheckConstraint("CK_PlanRecords_BudgetEndsOn", "(\"BudgetEndsOn\" IS NOT NULL) = (\"BudgetPeriod\" IS NOT DISTINCT FROM 'until')");
+
+                            t.HasCheckConstraint("CK_PlanRecords_BudgetPeriod", "\"BudgetPeriod\" IS NULL OR (\"Kind\" = 'budget' AND \"BudgetPeriod\" IN ('monthly', 'until'))");
+                        });
                 });
 
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.PushDevice", b =>

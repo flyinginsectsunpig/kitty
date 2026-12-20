@@ -117,16 +117,22 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         Require(!cmd.Monthly || (cmd.Action == "bill" && cmd.DueOn != null), "Monthly bills need a first due date.");
         Require(cmd.DueOn is null || cmd.DueOn.Value.Year is >= 1900 and <= 9998, "Check the due date.");
         Require(!cmd.Estimated || cmd.Action == "bill", "Only bills can be estimates.");
-        if (cmd.Action == "budget")
-            Require(!board.Items.Any(i => i.Kind == "budget" && !i.Cancelled && i.Category == category && i.DueOn == month),
-                "A budget for this category already exists this month.");
+        // A budget is monthly unless it runs until a date; only an until budget has an end, no earlier than this month.
+        var period = cmd.Action == "budget" ? cmd.BudgetPeriod ?? BudgetPeriods.Monthly : cmd.BudgetPeriod;
+        Require(period is null || (cmd.Action == "budget" && BudgetPeriods.All.Contains(period)),
+            "Choose a monthly budget or one that runs until a date.");
+        Require(period == BudgetPeriods.Until ? cmd.BudgetEndsOn is { } ends && ends >= month && ends.Year <= 9998 : cmd.BudgetEndsOn is null,
+            "Only a budget that runs until a date takes an end date, on or after this month.");
+        if (period == BudgetPeriods.Monthly)
+            Require(!board.Items.Any(i => i.Kind == "budget" && !i.Cancelled && i.BudgetPeriod != BudgetPeriods.Until &&
+                i.Category == category && i.DueOn == month), "A budget for this category already exists this month.");
         var holder = cmd.Action == "collection" ? cmd.MemberId ?? entry.ActorId : (Guid?)null;
         Require(holder == null || group.Members.Any(m => m.Id == holder && m.UserId != null), "Choose an active collector.");
         var item = new PlanRecord
         {
             GroupId = group.Id, Id = cmd.Id, Title = title, Category = category, Kind = cmd.Action, CreatorId = entry.ActorId,
             AmountMinor = cmd.AmountMinor, DueOn = cmd.Action == "budget" ? month : cmd.DueOn, HolderId = holder,
-            Estimated = cmd.Estimated, SeriesId = cmd.Monthly ? cmd.Id : null
+            Estimated = cmd.Estimated, SeriesId = cmd.Monthly ? cmd.Id : null, BudgetPeriod = period, BudgetEndsOn = cmd.BudgetEndsOn
         };
         db.PlanRecords.Add(item);
         entry.ItemId = item.Id;
