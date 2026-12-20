@@ -13,6 +13,7 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
     public DbSet<PlanBoard> PlanBoards => Set<PlanBoard>();
     public DbSet<PlanEntry> PlanEntries => Set<PlanEntry>();
     public DbSet<PlanRecord> PlanRecords => Set<PlanRecord>();
+    public DbSet<PlanListItem> PlanListItems => Set<PlanListItem>();
     public DbSet<DocumentFolder> DocumentFolders => Set<DocumentFolder>();
     public DbSet<SupportingDocument> SupportingDocuments => Set<SupportingDocument>();
     public DbSet<PaymentResponse> PaymentResponses => Set<PaymentResponse>();
@@ -47,6 +48,7 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
             e.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.GroupId);
             e.HasMany(x => x.Events).WithOne().HasForeignKey(x => x.GroupId);
             e.HasMany(x => x.Alerts).WithOne().HasForeignKey(x => x.GroupId);
+            e.HasMany(x => x.ListItems).WithOne().HasForeignKey(x => x.GroupId);
         });
         b.Entity<PlanRecord>(e =>
         {
@@ -58,9 +60,24 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
                 // Only an until budget has an end date, and it always has one.
                 t.HasCheckConstraint("CK_PlanRecords_BudgetEndsOn", "(\"BudgetEndsOn\" IS NOT NULL) = (\"BudgetPeriod\" IS NOT DISTINCT FROM 'until')");
                 t.HasCheckConstraint("CK_PlanRecords_BudgetPeriod", "\"BudgetPeriod\" IS NULL OR (\"Kind\" = 'budget' AND \"BudgetPeriod\" IN ('monthly', 'until'))");
+                // A list holds no money: no target and no ask.
+                t.HasCheckConstraint("CK_PlanRecords_List", "\"Kind\" <> 'list' OR (\"AmountMinor\" = 0 AND \"AskPerMemberMinor\" IS NULL)");
             });
         });
         b.Entity<PlanAlert>().HasKey(x => new { x.GroupId, x.MemberId });
+        b.Entity<PlanListItem>(e =>
+        {
+            e.Property(x => x.Text).HasMaxLength(120);
+            e.HasIndex(x => new { x.PlanId, x.Position });
+            // Its list must exist and is never deleted under it; the writer finds items only on their own group's locked board.
+            e.HasOne<PlanRecord>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_PlanListItems_EstimatedPriceMinor", "\"EstimatedPriceMinor\" IS NULL OR \"EstimatedPriceMinor\" >= 0");
+                t.HasCheckConstraint("CK_PlanListItems_Position", "\"Position\" >= 0");
+                t.HasCheckConstraint("CK_PlanListItems_Quantity", "\"Quantity\" IS NULL OR \"Quantity\" > 0");
+            });
+        });
         b.Entity<PlanEntry>(e =>
         {
             e.HasIndex(x => new { x.GroupId, x.Sequence }).IsUnique();

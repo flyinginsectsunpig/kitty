@@ -69,6 +69,11 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
             case "goal":
                 Create(group, board, entry, cmd, month, targetless);
                 break;
+            case "list":
+                // Only the typed list route marks a list, so /planning cannot make one.
+                Require(cmd.List is not null, "Unknown planning operation.");
+                CreateList(group, entry, cmd);
+                break;
             default:
                 var item = board.Items.SingleOrDefault(i => i.Id == cmd.ItemId)
                     ?? throw new PlanProblem("Choose an item in this group.");
@@ -147,6 +152,67 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         entry.MemberId = holder;
     }
 
+    /// <summary>A list holds no money: a title and category, nothing that could make it read as a bill, budget or pot.</summary>
+    private void CreateList(Group group, PlanEntry entry, PlanCommand cmd)
+    {
+        Require(cmd is { AmountMinor: 0, DueOn: null, Monthly: false, Estimated: false, MemberId: null, AskPerMemberMinor: null,
+            BudgetPeriod: null, BudgetEndsOn: null }, "A list has no target, due date, holder, ask or budget period.");
+        var title = cmd.Title?.Trim() ?? "";
+        Require(title.Length is > 0 and <= 120, "Enter a title up to 120 characters.");
+        var category = cmd.Category ?? "other";
+        Require(Categories.All.Contains(category), "Choose an existing expense category.");
+        db.PlanRecords.Add(new PlanRecord
+        {
+            GroupId = group.Id, Id = cmd.Id, Title = title, Category = category, Kind = "list", CreatorId = entry.ActorId
+        });
+        entry.ItemId = cmd.Id;
+    }
+
+    private const int MaxListItems = 500;
+
+    /// <summary>
+    /// Every change to a list's items, on the locked board. Only this list's items are found, so another list's or group's
+    /// never change. Finishing a shop and realtime delivery belong here, in the same transaction as the change.
+    /// </summary>
+    private void ChangeItems(PlanBoard board, PlanRecord list, PlanEntry entry, ListChange change)
+    {
+        var items = board.ListItems.Where(i => i.PlanId == list.Id).OrderBy(i => i.Position).ThenBy(i => i.Id).ToList();
+        switch (entry.Action)
+        {
+            case "add_item":
+                var text = change.Text?.Trim() ?? "";
+                Require(text.Length is > 0 and <= 120, "Enter an item up to 120 characters.");
+                Require(change.Quantity is null or (> 0 and <= 9999), "Enter a quantity from 1 to 9999, or none.");
+                Require(change.EstimatedPriceMinor is null or (>= 0 and <= SplitCalculator.MaxTotalMinor),
+                    "Enter an estimated price of zero or more within the expense limit, or none.");
+                Require(items.Count < MaxListItems, $"A list holds up to {MaxListItems} items.");
+                // The operation ID names the item, last on the list.
+                db.PlanListItems.Add(new PlanListItem
+                {
+                    Id = entry.Id, GroupId = list.GroupId, PlanId = list.Id, Text = text, Quantity = change.Quantity,
+                    EstimatedPriceMinor = change.EstimatedPriceMinor, AddedById = entry.ActorId,
+                    Position = items.Count == 0 ? 0 : items[^1].Position + 1
+                });
+                entry.ListItemId = entry.Id;
+                return;
+            case "tick_item":
+            case "untick_item":
+                var item = items.SingleOrDefault(i => i.Id == change.ItemId) ?? throw new PlanProblem("Choose an item on this list.");
+                // The state asked for, never a toggle: a repeat or a crossed request leaves it as that request sent it.
+                item.Ticked = entry.Action == "tick_item";
+                entry.ListItemId = item.Id;
+                return;
+            case "reorder_items":
+                var order = change.Order ?? throw new PlanProblem("Send every item on this list once, in the new order.");
+                Require(order.Length == items.Count && order.ToHashSet().SetEquals(items.Select(i => i.Id)),
+                    "Send every item on this list once, in the new order.");
+                var byId = items.ToDictionary(i => i.Id);
+                for (var position = 0; position < order.Length; position++) byId[order[position]].Position = position;
+                return;
+            default: throw new PlanProblem("Unknown planning operation.");
+        }
+    }
+
     /// <summary>The most a collection may take in or be pledged: its target, or the expense limit for a pot without one.</summary>
     private static long Cap(PlanRecord i) => i.Kind == "collection" && i.AmountMinor == 0 ? SplitCalculator.MaxTotalMinor : i.AmountMinor;
 
@@ -171,6 +237,19 @@ public sealed class PlanWriter(LedgerDbContext db, AuditWriter audit, Outbox out
         var entries = board.Events.Where(e => e.ItemId == item.Id && !e.Reversed).ToList();
         var (used, remaining) = PlanningEndpoints.Amounts(item, entries);
         Require(!item.Cancelled || cmd.Action == "stop", "This record is closed.");
+        if (item.Kind == "list" || cmd.List is not null)
+        {
+            // A list holds no money: only its own typed routes reach it, to rename or close it under the usual manager rules
+            // or to change its items. Money operations, and anything /planning sends, never apply to it.
+            Require(item.Kind == "list", "Only a list has items.");
+            Require(cmd.List is not null && cmd.Action is "rename" or "cancel" or "add_item" or "tick_item" or "untick_item" or "reorder_items",
+                "A list holds no money.");
+            if (cmd.Action is not ("rename" or "cancel"))
+            {
+                ChangeItems(board, item, entry, cmd.List!);
+                return;
+            }
+        }
         switch (cmd.Action)
         {
             case "claim":

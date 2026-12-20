@@ -7,6 +7,7 @@ public sealed class PlanBoard
     public List<PlanRecord> Items { get; } = [];
     public List<PlanEntry> Events { get; } = [];
     public List<PlanAlert> Alerts { get; } = [];
+    public List<PlanListItem> ListItems { get; } = [];
 }
 
 public sealed class PlanRecord
@@ -45,6 +46,8 @@ public sealed class PlanEntry
     public Guid GroupId { get; set; }
     public int Sequence { get; set; }
     public Guid? ItemId { get; set; }
+    /// <summary>The list item a list entry changed; a plain id, null on every other entry.</summary>
+    public Guid? ListItemId { get; set; }
     public Guid ActorId { get; set; }
     public Guid? MemberId { get; set; }
     public required string Action { get; set; }
@@ -61,4 +64,23 @@ public sealed class PlanAlert
     public Guid GroupId { get; set; }
     public Guid MemberId { get; set; }
     public DateOnly? LastSent { get; set; }
+}
+
+/// <summary>
+/// One thing to get on a shared list, a plan record of kind 'list' in the same group. Its price is only an estimate:
+/// nothing is spent or owed for it until a shop is finished.
+/// </summary>
+public sealed class PlanListItem
+{
+    public Guid Id { get; set; }
+    public Guid GroupId { get; set; }
+    public Guid PlanId { get; set; }
+    public required string Text { get; set; }
+    public int? Quantity { get; set; }
+    public long? EstimatedPriceMinor { get; set; }
+    /// <summary>The member who added it; a plain id, kept after they leave.</summary>
+    public Guid AddedById { get; set; }
+    /// <summary>Its place on the list from 0; the writer keeps one list's positions distinct.</summary>
+    public int Position { get; set; }
+    public bool Ticked { get; set; }
 }

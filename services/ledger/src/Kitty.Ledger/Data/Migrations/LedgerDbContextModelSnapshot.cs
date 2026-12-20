@@ -574,6 +574,9 @@ namespace Kitty.Ledger.Data.Migrations
                     b.Property<Guid?>("ItemId")
                         .HasColumnType("uuid");
 
+                    b.Property<Guid?>("ListItemId")
+                        .HasColumnType("uuid");
+
                     b.Property<Guid?>("MemberId")
                         .HasColumnType("uuid");
 
@@ -602,6 +605,54 @@ namespace Kitty.Ledger.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("PlanEntries");
+                });
+
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanListItem", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("AddedById")
+                        .HasColumnType("uuid");
+
+                    b.Property<long?>("EstimatedPriceMinor")
+                        .HasColumnType("bigint");
+
+                    b.Property<Guid>("GroupId")
+                        .HasColumnType("uuid");
+
+                    b.Property<Guid>("PlanId")
+                        .HasColumnType("uuid");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("Quantity")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<bool>("Ticked")
+                        .HasColumnType("boolean");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("GroupId");
+
+                    b.HasIndex("PlanId", "Position");
+
+                    b.ToTable("PlanListItems", t =>
+                        {
+                            t.HasCheckConstraint("CK_PlanListItems_EstimatedPriceMinor", "\"EstimatedPriceMinor\" IS NULL OR \"EstimatedPriceMinor\" >= 0");
+
+                            t.HasCheckConstraint("CK_PlanListItems_Position", "\"Position\" >= 0");
+
+                            t.HasCheckConstraint("CK_PlanListItems_Quantity", "\"Quantity\" IS NULL OR \"Quantity\" > 0");
+                        });
                 });
 
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanRecord", b =>
@@ -673,6 +724,8 @@ namespace Kitty.Ledger.Data.Migrations
                             t.HasCheckConstraint("CK_PlanRecords_BudgetEndsOn", "(\"BudgetEndsOn\" IS NOT NULL) = (\"BudgetPeriod\" IS NOT DISTINCT FROM 'until')");
 
                             t.HasCheckConstraint("CK_PlanRecords_BudgetPeriod", "\"BudgetPeriod\" IS NULL OR (\"Kind\" = 'budget' AND \"BudgetPeriod\" IN ('monthly', 'until'))");
+
+                            t.HasCheckConstraint("CK_PlanRecords_List", "\"Kind\" <> 'list' OR (\"AmountMinor\" = 0 AND \"AskPerMemberMinor\" IS NULL)");
                         });
                 });
 
@@ -1307,6 +1360,21 @@ namespace Kitty.Ledger.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanListItem", b =>
+                {
+                    b.HasOne("Kitty.Ledger.Data.Entities.PlanBoard", null)
+                        .WithMany("ListItems")
+                        .HasForeignKey("GroupId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("Kitty.Ledger.Data.Entities.PlanRecord", null)
+                        .WithMany()
+                        .HasForeignKey("PlanId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.PlanRecord", b =>
                 {
                     b.HasOne("Kitty.Ledger.Data.Entities.PlanBoard", null)
@@ -1461,6 +1529,8 @@ namespace Kitty.Ledger.Data.Migrations
                     b.Navigation("Events");
 
                     b.Navigation("Items");
+
+                    b.Navigation("ListItems");
                 });
 
             modelBuilder.Entity("Kitty.Ledger.Data.Entities.ReceiptItem", b =>

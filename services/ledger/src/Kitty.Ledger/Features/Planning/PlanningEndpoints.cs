@@ -20,7 +20,7 @@ public static class PlanningEndpoints
     internal static DateOnly Today(TimeProvider clock) => DateOnly.FromDateTime(clock.GetUtcNow().ToOffset(TimeSpan.FromHours(2)).DateTime);
 
     internal static IQueryable<PlanBoard> Boards(LedgerDbContext db) =>
-        db.PlanBoards.Include(b => b.Items).Include(b => b.Events).Include(b => b.Alerts).AsSplitQuery();
+        db.PlanBoards.Include(b => b.Items).Include(b => b.Events).Include(b => b.Alerts).Include(b => b.ListItems).AsSplitQuery();
 
     internal static bool Month(string? value, DateOnly today, out DateOnly first) =>
         DateOnly.TryParseExact((value ?? today.ToString("yyyy-MM", CultureInfo.InvariantCulture)) + "-01",
@@ -96,9 +96,16 @@ public static class PlanningEndpoints
     internal static Task LockAsync(LedgerDbContext db, Guid groupId, CancellationToken ct) =>
         db.Database.ExecuteSqlInterpolatedAsync($"SELECT 1 FROM \"Groups\" WHERE \"Id\" = {groupId} FOR UPDATE", ct);
 
-    internal static async Task<PlanDto> ViewAsync(LedgerDbContext db, Group group, PlanBoard board, Guid me, DateOnly first, CancellationToken ct)
+    internal static Task<PlanDto> ViewAsync(LedgerDbContext db, Group group, PlanBoard board, Guid me, DateOnly first, CancellationToken ct) =>
+        ViewAsync(db, group, board, me, first, false, ct);
+
+    /// <summary>The month's plan; lists, which hold no money, and what was done to them only when the typed routes ask.</summary>
+    internal static async Task<PlanDto> ViewAsync(LedgerDbContext db, Group group, PlanBoard board, Guid me, DateOnly first,
+        bool lists, CancellationToken ct)
     {
         var currency = group.BaseCurrency.Trim();
+        // /planning never shows a list or its activity, so an old client cannot take one for a bill, budget or pot.
+        var hidden = board.Items.Where(i => !lists && i.Kind == "list").Select(i => (Guid?)i.Id).ToHashSet();
         var end = first.AddMonths(1);
         // A tag to one of this board's budgets counts toward that budget alone; everything else counts by category.
         var budgets = board.Items.Where(i => i.Kind == "budget").Select(i => i.Id).ToHashSet();
@@ -135,7 +142,7 @@ public static class PlanningEndpoints
         var active = board.Events.Where(e => !e.Reversed).ToLookup(e => e.ItemId);
         var outflows = board.Events.Where(e => !e.Reversed && e.Action is "pay" or "spend" && e.ExpenseId == null &&
             e.Date >= first && e.Date < end).GroupBy(e => categories[e.ItemId!.Value]).ToDictionary(g => g.Key, g => g.Sum(e => e.AmountMinor));
-        var items = board.Items.Where(i => Shown(i, first))
+        var items = board.Items.Where(i => Shown(i, first) && !hidden.Contains(i.Id))
             .OrderBy(i => i.DueOn ?? DateOnly.MaxValue).ThenBy(i => i.Id).Select(i =>
         {
             var (used, remaining) = Amounts(i, active[i.Id]);
@@ -151,8 +158,8 @@ public static class PlanningEndpoints
                 i.Cancelled || (i.Kind == "bill" && !i.Estimated && remaining == 0),
                 i.Kind == "budget" ? i.BudgetPeriod ?? BudgetPeriods.Monthly : null, i.BudgetEndsOn, i.AskPerMemberMinor);
         }).ToArray();
-        var events = board.Events.OrderByDescending(e => e.Sequence).Select(e => new PlanEventDto(e.Id, e.ItemId,
-            e.Action, e.ActorId, e.AmountMinor, e.Date, e.ExpenseId ?? e.ReversesId, e.Reversed, e.Note, e.MemberId)).ToArray();
+        var events = board.Events.Where(e => !hidden.Contains(e.ItemId)).OrderByDescending(e => e.Sequence).Select(e => new PlanEventDto(e.Id, e.ItemId,
+            e.Action, e.ActorId, e.AmountMinor, e.Date, e.ExpenseId ?? e.ReversesId, e.Reversed, e.Note, e.MemberId, e.ListItemId)).ToArray();
         return new PlanDto(board.Version, currency, first.ToString("yyyy-MM", CultureInfo.InvariantCulture),
             group.Kind == GroupKinds.Household, group.CoordinatorMemberId, me, board.Alerts.Any(a => a.MemberId == me), items, events,
             group.Members.Where(m => m.FormerUserId != null).Select(m => m.Id).ToArray(), missing);
