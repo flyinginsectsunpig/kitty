@@ -10,7 +10,7 @@ import { fakeLedger, json } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
 const GROUP = "0b4f9e1c-6c55-4c1d-9b0e-2f2a9a1f7e11";
-// The tab bar labels each tab "Home, tab, 1 of 3" (a button for accessibility, as React Navigation draws it).
+// The tab bar labels each tab "Home, tab, 1 of 4" (a button for accessibility, as React Navigation draws it).
 const routes = {
   index: Index,
   "(app)/(tabs)/_layout": TabsLayout,
@@ -21,9 +21,10 @@ const routes = {
   "(app)/groups/[id]/index": () => <Text>Group home</Text>,
   "(app)/groups/[id]/planning": () => <Text>Planning board</Text>,
 };
-const FLAT = { id: GROUP, name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [] };
+const FLAT = { id: GROUP, name: "Flat 4B", baseCurrency: "ZAR", kind: "casual", memberCount: 3, myNet: [] };
 const ledger = (groups: unknown[] = [FLAT]) =>
   fakeLedger({
+    "GET /me/plans": () => json(200, []),
     "GET /groups": () => json(200, groups),
     "GET /me": () => json(200, { id: "m1", displayName: "Sam Smith", email: "sam@example.com" }),
   }).client;
@@ -46,21 +47,23 @@ test("the Groups and Me tabs show the groups list and the account", async () => 
   expect(app.getPathname()).toBe("/account");
 });
 
-test("the Plans tab opens a group's planning board, without the tab bar", async () => {
+test("the Plans tab opens the dealer with an existing group available", async () => {
   const { app } = await renderApp(routes, ledger(), "/home");
   await fireEvent.press(await screen.findByRole("button", { name: /^Plans, tab/ }));
+  await fireEvent.press(await screen.findByRole("button", { name: "Start a plan" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "List: Shop together" }));
+  expect(await screen.findByRole("radio", { name: /Flat 4B/ })).toBeTruthy();
   expect(app.getPathname()).toBe("/plans");
-  await fireEvent.press(await screen.findByRole("link", { name: "Plan with Flat 4B" }));
-  expect(await screen.findByText("Planning board")).toBeTruthy();
-  expect(app.getPathname()).toBe(`/groups/${GROUP}/planning`);
-  expect(screen.queryByRole("button", { name: /^Home, tab/ })).toBeNull();
+  expect(screen.queryByText("Planning board")).toBeNull();
 });
 
-test("with no groups, Plans offers to start one", async () => {
-  await renderApp(routes, ledger([]), "/plans");
-  expect(await screen.findByText(/^No groups to plan with yet/)).toBeTruthy();
-  expect(screen.getByRole("link", { name: "New group" })).toBeTruthy();
-  expect(screen.queryByRole("link", { name: /^Plan with / })).toBeNull();
+test("with no groups, Plans starts one inline", async () => {
+  const { app } = await renderApp(routes, ledger([]), "/plans");
+  await fireEvent.press(await screen.findByRole("button", { name: "Start a plan" }));
+  await fireEvent.press(await screen.findByRole("button", { name: "List: Shop together" }));
+  expect(await screen.findByRole("radio", { name: "New group", selected: true })).toBeTruthy();
+  expect(screen.getByLabelText("Group name")).toBeTruthy();
+  expect(app.getPathname()).toBe("/plans");
 });
 
 test("a link straight to a group opens it, without the tab bar", async () => {
