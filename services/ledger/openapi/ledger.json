@@ -283,6 +283,36 @@
         }
       }
     },
+    "/groups/with-plan": {
+      "post": {
+        "tags": [
+          "Groups"
+        ],
+        "operationId": "CreateGroupWithPlan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupWithPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupWithPlanDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/groups/{groupId}": {
       "get": {
         "tags": [
@@ -3937,6 +3967,21 @@
           }
         }
       },
+      "CreateGroupWithPlanRequest": {
+        "required": [
+          "group",
+          "plan"
+        ],
+        "type": "object",
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/CreateGroupDto"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/CreatePlanRequest"
+          }
+        }
+      },
       "CreateInviteDto": {
         "required": [
           "memberId"
@@ -4650,6 +4695,21 @@
               "string"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "GroupWithPlanDto": {
+        "required": [
+          "group",
+          "plan"
+        ],
+        "type": "object",
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupDto"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanResourceDetailDto"
           }
         }
       },

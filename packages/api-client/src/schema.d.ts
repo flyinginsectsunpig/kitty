@@ -132,6 +132,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/groups/with-plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["CreateGroupWithPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/groups/{groupId}": {
         parameters: {
             query?: never;
@@ -1175,6 +1191,10 @@ export interface components {
             colour?: null | string;
             kind?: null | string;
         };
+        CreateGroupWithPlanRequest: {
+            group: components["schemas"]["CreateGroupDto"];
+            plan: components["schemas"]["CreatePlanRequest"];
+        };
         CreateInviteDto: {
             /** Format: uuid */
             memberId: null | string;
@@ -1370,6 +1390,10 @@ export interface components {
             kind: string;
             /** Format: uuid */
             coordinatorMemberId: null | string;
+        };
+        GroupWithPlanDto: {
+            group: components["schemas"]["GroupDto"];
+            plan: components["schemas"]["PlanResourceDetailDto"];
         };
         GuestJoinDto: {
             /** Format: uuid */
@@ -2444,6 +2468,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GroupDto"];
+                };
+            };
+        };
+    };
+    CreateGroupWithPlan: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateGroupWithPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GroupWithPlanDto"];
                 };
             };
         };
