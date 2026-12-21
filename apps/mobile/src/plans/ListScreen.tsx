@@ -15,6 +15,8 @@ import { readCache, writeCache } from "../offline/cache";
 import { listCacheName, listKey } from "../offline/listTicks";
 import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, radius, space } from "../theme";
+import { ListCheckout } from "./ListCheckout";
+import { blocked, createCheckoutSubmitter, type CheckoutReview } from "./listCheckoutModel";
 
 /** What the screen keeps of a list, on screen and on the phone: no prices, no activity, nothing about money. */
 type ListItemCopy = { id: string; text: string; quantity: number | null; position: number; ticked: boolean };
@@ -36,8 +38,9 @@ const label = (item: ListItemCopy) => (item.quantity !== null && item.quantity >
 
 /**
  * One shared list (phase 4), for embedding in a route. Ticks work offline: they're saved on the phone for this account
- * and sync on reconnect, foreground or pull to refresh, shown as waiting until then. Adding and reordering need a
- * connection. It stays live through the plan hub, re-reading on each change, and never shows an older copy over a newer one.
+ * and sync on reconnect, foreground or pull to refresh, shown as waiting until then. Adding, reordering and finishing
+ * the shop need a connection. It stays live through the plan hub, re-reading on each change, and never shows an older
+ * copy over a newer one.
  */
 export function ListScreen({ groupId, planId }: { groupId: string; planId: string }) {
   const { userKey } = useOffline();
@@ -66,6 +69,13 @@ function ListView({ groupId, planId }: { groupId: string; planId: string }) {
   const latest = useRef(0);
   const alive = useRef(true);
   const adding = useRef<{ text: string; write: PlanWrite } | null>(null);
+  const [shopping, setShopping] = useState(false);
+  const [shopNote, setShopNote] = useState<string | null>(null);
+  const reachable = useRef(false);
+  // One per screen, so a shop sent without an answer stays the one to send again, however often the form closes.
+  const [submitter] = useState(() =>
+    createCheckoutSubmitter({ start: (request) => plans.checkout(planId, request), online: () => reachable.current }),
+  );
 
   /** Shows `next` unless an equal or newer copy is already up; saved for offline when it came from the ledger. */
   const accept = useCallback((next: ListCopy, savedAt: number | null) => {
@@ -140,6 +150,17 @@ function ListView({ groupId, planId }: { groupId: string; planId: string }) {
     [ticks, groupId, planId],
   );
   const connected = online && offlineSince === null;
+  useEffect(() => {
+    reachable.current = connected;
+  }, [connected]);
+
+  const fresh = useCallback((detail: PlanResourceDetail) => void accept(copyOf(detail), null), [accept]);
+  const shopped = useCallback((detail: PlanResourceDetail, shop: CheckoutReview) => {
+    if (!alive.current) return;
+    accept(copyOf(detail), null); // the ledger's answer: the ticked items gone, the rest where they were
+    setShopping(false);
+    setShopNote(`Shop recorded: ${shop.amountText} · ${shop.destination}.`);
+  }, [accept]);
 
   const fail = (e: unknown) => {
     const kind = kindOf(e);
@@ -229,6 +250,8 @@ function ListView({ groupId, planId }: { groupId: string; planId: string }) {
 
   const note = listNotes[key];
   const pendingCount = waiting.size;
+  const unanswered = submitter.pending !== null;
+  const why = blocked({ connected, waitingTicks: pendingCount, ticked: list.items.filter((i) => i.ticked).length });
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <Text accessibilityRole="header" style={styles.title}>{list.title}</Text>
@@ -292,6 +315,28 @@ function ListView({ groupId, planId }: { groupId: string; planId: string }) {
         {!connected && <Text style={styles.small}>Adding and reordering need a connection.</Text>}
         {connected && status === "offline" && <Text style={styles.small}>Live updates paused · pull to refresh</Text>}
       </Card>
+
+      {shopping ? (
+        <ListCheckout
+          groupId={groupId}
+          planId={planId}
+          plans={plans}
+          submitter={submitter}
+          connected={connected}
+          waitingTicks={pendingCount}
+          shownVersion={list.version}
+          onFresh={fresh}
+          onDone={shopped}
+          onGone={goneNow}
+          onClose={() => setShopping(false)}
+        />
+      ) : (
+        <Card>
+          {shopNote && <Text style={styles.body} accessibilityLiveRegion="polite">{shopNote}</Text>}
+          <Button title="Done shopping" onPress={() => { setShopNote(null); setShopping(true); }} disabled={!unanswered && why !== null} />
+          {unanswered ? <Text style={styles.small}>Your last shop is waiting for an answer.</Text> : why && <Text style={styles.small}>{why}</Text>}
+        </Card>
+      )}
     </Screen>
   );
 }

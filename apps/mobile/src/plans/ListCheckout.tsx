@@ -1,0 +1,304 @@
+import type { GroupDto, LedgerClient } from "@kitty/api-client";
+import { inBox, PlanRequestError, type planResources, type PlanResourceDetail } from "@kitty/core";
+import { formatMoney, parseMoney } from "@kitty/money";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ActivityIndicator, Text, View } from "react-native";
+import { AmountInput } from "../components/AmountInput";
+import { Button } from "../components/Button";
+import { Checkbox } from "../components/Checkbox";
+import { Chips } from "../components/Chips";
+import { ErrorBanner } from "../components/ErrorBanner";
+import { Card } from "../components/Screen";
+import { useLedger } from "../ledger";
+import { font, makeStyles, radius, space } from "../theme";
+import {
+  checkoutContext,
+  MESSAGES,
+  newDraft,
+  review,
+  stale,
+  withScan,
+  type CheckoutContext,
+  type CheckoutDraft,
+  type CheckoutMoney,
+  type CheckoutOutcome,
+  type CheckoutReview,
+  type CheckoutSubmitter,
+  type Destination,
+} from "./listCheckoutModel";
+
+const money: CheckoutMoney = { parse: parseMoney, format: (minor, currency) => formatMoney(minor, currency), box: inBox };
+
+const today = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
+const kindOf = (e: unknown) => (e instanceof PlanRequestError ? e.kind : "network");
+const messageOf = (e: unknown) => (e instanceof PlanRequestError ? e.message : new PlanRequestError("network", 0, undefined, undefined).message);
+
+/** The group, its members and currency, failing as the plan client does. */
+async function readGroup(ledger: LedgerClient, groupId: string): Promise<GroupDto> {
+  let reply;
+  try {
+    reply = await ledger.GET("/groups/{groupId}", { params: { path: { groupId } } });
+  } catch (cause) {
+    throw new PlanRequestError("network", 0, undefined, undefined, cause);
+  }
+  if (reply.data) return reply.data;
+  const status = reply.response.status;
+  throw new PlanRequestError(status === 403 ? "forbidden" : status === 404 ? "not-found" : "http", status, undefined, undefined);
+}
+
+const destinationKey = (d: Destination) => (d.kind === "pot" ? `pot:${d.potId}` : d.kind);
+const destinationOf = (key: string): Destination =>
+  key.startsWith("pot:") ? { kind: "pot", potId: key.slice(4) } : key === "household" ? { kind: "household" } : { kind: "split" };
+
+type Props = {
+  groupId: string;
+  planId: string;
+  plans: ReturnType<typeof planResources>;
+  /** Kept by the list screen, so a shop without an answer outlives closing this. */
+  submitter: CheckoutSubmitter;
+  /** Online, with the ledger's copy on screen. */
+  connected: boolean;
+  waitingTicks: number;
+  /** The list version on screen: a new shop is checked against it. */
+  shownVersion: number;
+  /** Reads the total off a photo of the slip; null when the person backed out. */
+  readSlip?: () => Promise<number | null>;
+  /** A fresh copy of the list, read on the way in. */
+  onFresh: (detail: PlanResourceDetail) => void;
+  onDone: (detail: PlanResourceDetail, shop: CheckoutReview) => void;
+  onGone: () => void;
+  onClose: () => void;
+};
+
+/**
+ * Done shopping (phase 4), inside the list screen: the ticked items, the total paid, and how it was paid, checked on a
+ * review before one checkout request goes. Nothing is sent offline, with ticks still waiting, or against a list that
+ * moved on; a shop without an answer can only be sent again as it was.
+ */
+export function ListCheckout(props: Props) {
+  const { groupId, planId, plans, submitter, connected, waitingTicks, shownVersion, readSlip, onFresh, onDone, onGone, onClose } = props;
+  const styles = useStyles();
+  const ledger = useLedger();
+  const [ctx, setCtx] = useState<CheckoutContext | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [draft, setDraft] = useState<CheckoutDraft>(() => newDraft(today()));
+  const [shop, setShop] = useState<CheckoutReview | null>(submitter.pending);
+  const [pending, setPending] = useState(submitter.pending !== null);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const alive = useRef(true);
+  const latest = useRef(0);
+
+  const load = useCallback(async () => {
+    const request = ++latest.current;
+    const current = () => alive.current && request === latest.current;
+    setCtx(null);
+    setLoadError(null);
+    try {
+      const [detail, group, list] = await Promise.all([plans.get(planId), readGroup(ledger, groupId), plans.list()]);
+      if (!current()) return;
+      const next = checkoutContext(detail, group, list);
+      if ("problem" in next) return next.problem === "gone" ? onGone() : setLoadError(MESSAGES.currency);
+      onFresh(detail);
+      setCtx(next);
+    } catch (e) {
+      if (!current()) return;
+      const kind = kindOf(e);
+      if (kind === "forbidden" || kind === "not-found") return onGone();
+      setLoadError(messageOf(e));
+    }
+  }, [plans, planId, ledger, groupId, onFresh, onGone]);
+
+  useEffect(() => {
+    alive.current = true;
+    void load();
+    return () => {
+      alive.current = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const change = (next: Partial<CheckoutDraft>) => {
+    setError(null);
+    setDraft((d) => ({ ...d, ...next }));
+  };
+
+  const scan = async () => {
+    if (!readSlip || scanning || !ctx) return;
+    setScanning(true);
+    setError(null);
+    try {
+      const total = await readSlip();
+      if (alive.current && total !== null) setDraft((d) => withScan(d, total, ctx.currency, money));
+    } catch {
+      if (alive.current) setError("Couldn't read the slip. Type the total instead.");
+    } finally {
+      if (alive.current) setScanning(false);
+    }
+  };
+
+  const toReview = () => {
+    if (!ctx) return;
+    const checked = review(ctx, draft, money);
+    if ("error" in checked) return setError(checked.error);
+    setError(null);
+    setShop(checked);
+  };
+
+  const settle = (result: CheckoutOutcome) => {
+    setPending(submitter.pending !== null);
+    switch (result.kind) {
+      case "done":
+        return onDone(result.detail, result.review);
+      case "gone":
+        return onGone();
+      case "uncertain":
+      case "offline":
+        return setError(result.message);
+      case "stale":
+        setShop(null);
+        setError(result.message);
+        return void load();
+      case "refused":
+        setShop(null);
+        return setError(result.message);
+    }
+  };
+
+  const record = async () => {
+    if (!shop || sending || submitter.sending) return;
+    setError(null);
+    if (!submitter.pending) {
+      // A new shop: only against the ledger's list as it's on screen, with every tick in.
+      if (!connected) return setError(MESSAGES.offline);
+      if (waitingTicks > 0) return setError(MESSAGES.waiting);
+      if (stale(shop, shownVersion)) return settle({ kind: "stale", message: MESSAGES.stale });
+    }
+    setSending(true);
+    try {
+      const result = await (submitter.pending ? submitter.retry() : submitter.submit(shop));
+      if (alive.current) settle(result);
+    } finally {
+      if (alive.current) setSending(false);
+    }
+  };
+
+  const header = (
+    <Text accessibilityRole="header" style={styles.heading}>Done shopping</Text>
+  );
+
+  if (shop) {
+    return (
+      <Card>
+        {header}
+        <View accessible accessibilityLabel={`Check before recording: ${shop.amountText} for ${shop.items.length} ticked ${shop.items.length === 1 ? "item" : "items"}, ${shop.destination}`}>
+          <Text style={styles.small}>Check before recording</Text>
+          <Text style={styles.amount}>{shop.amountText}</Text>
+          <Text style={styles.body}>{shop.items.map((i) => i.label).join(", ")}</Text>
+          <Text style={styles.body}>{shop.destination}</Text>
+          <Text style={styles.small}>{shop.owing}</Text>
+          {shop.keeping > 0 && <Text style={styles.small}>{shop.keeping === 1 ? "1 unticked item stays on the list." : `${shop.keeping} unticked items stay on the list.`}</Text>}
+        </View>
+        <ErrorBanner message={error} />
+        {pending ? (
+          <>
+            <Button title="Send it again" accessibilityLabel="Send the same shop again" onPress={() => void record()} busy={sending} />
+            <Button title="Close" variant="secondary" onPress={onClose} disabled={sending} />
+          </>
+        ) : (
+          <>
+            <Button title={`Record ${shop.amountText}`} accessibilityLabel={`Record the shop: ${shop.amountText}`} onPress={() => void record()} busy={sending} />
+            <Button title="Back" variant="secondary" onPress={() => setShop(null)} disabled={sending} />
+          </>
+        )}
+      </Card>
+    );
+  }
+
+  if (!ctx) {
+    return (
+      <Card>
+        {header}
+        <ErrorBanner message={error} />
+        {loadError ? (
+          <>
+            <ErrorBanner message={loadError} />
+            <Button title="Try again" accessibilityLabel="Load the shop again" variant="secondary" onPress={() => void load()} />
+          </>
+        ) : (
+          <ActivityIndicator accessibilityLabel="Loading the shop" />
+        )}
+        <Button title="Cancel" variant="secondary" onPress={onClose} />
+      </Card>
+    );
+  }
+
+  const options = ["split", ...(ctx.household ? ["household"] : []), ...ctx.pots.map((p) => `pot:${p.id}`)];
+  const optionName = (key: string) => {
+    if (key === "split") return "Split with the group";
+    if (key === "household") return "Household · I paid";
+    return `From ${ctx.pots.find((p) => `pot:${p.id}` === key)?.title ?? "a pot"}`;
+  };
+  return (
+    <Card>
+      {header}
+      {ctx.items.length === 0 ? (
+        <Text style={styles.body}>{MESSAGES.nothing}</Text>
+      ) : (
+        <View accessible accessibilityLabel={`Bought: ${ctx.items.map((i) => i.label).join(", ")}`}>
+          <Text style={styles.small}>{ctx.items.length === 1 ? "1 ticked item" : `${ctx.items.length} ticked items`}</Text>
+          <Text style={styles.body}>{ctx.items.map((i) => i.label).join(", ")}</Text>
+        </View>
+      )}
+      {ctx.keeping > 0 && <Text style={styles.small}>Unticked items stay on the list.</Text>}
+
+      <View style={styles.field}>
+        <Text style={styles.small}>Total paid ({ctx.currency})</Text>
+        <AmountInput label="Total paid" currency={ctx.currency} value={draft.amount} onChange={(amount) => change({ amount })} style={styles.input} />
+      </View>
+      {readSlip && <Button title="Read the slip" variant="secondary" onPress={() => void scan()} busy={scanning} />}
+      {draft.scannedMinor !== null && (
+        <Checkbox label="I've checked this total against the slip" checked={draft.reviewed} onChange={(reviewed) => change({ reviewed })} />
+      )}
+
+      <Text style={styles.small}>Paid by you</Text>
+      <Chips
+        label="How was it paid?"
+        options={options}
+        value={destinationKey(draft.destination)}
+        onChange={(key) => change({ destination: destinationOf(key) })}
+        render={optionName}
+      />
+      {draft.destination.kind === "split" && (
+        <Text style={styles.small}>Split equally between everyone in the group, as usual.</Text>
+      )}
+
+      <ErrorBanner message={error} />
+      <Button title="Review" onPress={toReview} disabled={ctx.items.length === 0} />
+      <Button title="Cancel" variant="secondary" onPress={onClose} />
+    </Card>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  heading: { fontSize: font.lg, fontWeight: "700", color: c.text },
+  body: { fontSize: font.base, color: c.text },
+  small: { fontSize: font.sm, color: c.muted },
+  amount: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  field: { gap: space.xs },
+  input: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: c.fieldBorder,
+    borderRadius: radius.field,
+    paddingHorizontal: space.md,
+    fontSize: font.base,
+    color: c.text,
+    backgroundColor: c.card,
+  },
+}));
