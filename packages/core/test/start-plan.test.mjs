@@ -80,7 +80,9 @@ function setup() {
     made.push(id(0x1000 + made.length));
     return made.at(-1);
   };
-  return { ledger, made, uuid, build: (input = draft()) => startGroupWithPlan(ledger.transport, uuid, input) };
+  // Only an omitted draft falls back to draft(); an explicit undefined is passed through so validation can refuse it.
+  const build = (...args) => startGroupWithPlan(ledger.transport, uuid, args.length === 0 ? draft() : args[0]);
+  return { ledger, made, uuid, build };
 }
 
 async function failed(promise) {
@@ -376,6 +378,7 @@ describe("bad input fails before anything is sent", () => {
       { message: /plan ID/ });
     assert.throws(() => startGroupWithPlan(ledger.transport, () => id(2), { ...draft(), group: { ...draft().group, id: "" } }),
       { message: /group ID/ });
+    assert.equal(ledger.calls.length, 0);
   });
 });
 
