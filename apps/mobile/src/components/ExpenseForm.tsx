@@ -10,7 +10,7 @@ import {
   type Repeat,
 } from "@kitty/core";
 import { convertMinor, exponent, formatMoney, parseMoney, parseRate, previewSplit, supportedCurrencies, type SplitMethod } from "@kitty/money";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Keyboard, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import type { FormPerson } from "../group/people";
 import { useBand } from "../groups/colour";
@@ -22,6 +22,7 @@ import { Button } from "./Button";
 import { Chips } from "./Chips";
 import { DateField, openCalendar, shownDate } from "./DateField";
 import { ErrorBanner } from "./ErrorBanner";
+import { BudgetRow, hasBudgetRow, useBudgetTag, type BudgetSource } from "./ExpenseBudget";
 import { BigInput, FormPage } from "./FormPage";
 import { categoryIcon, Icon } from "./Icon";
 import { OptionRow } from "./OptionRow";
@@ -69,7 +70,7 @@ const withCommas = (form: ExpenseFormState): ExpenseFormState => ({
  * bottom. The same id and Idempotency-Key are kept until the save succeeds, so a retry after a dropped connection can't
  * create a second expense.
  */
-export function ExpenseForm({ group, title, onClose, note, after, members, initial, submitLabel, save, saveRecurring, onSaved, groupCurrency, fetchRate, saved, repeat: repeatOptions }: {
+export function ExpenseForm({ group, title, onClose, note, after, members, initial, submitLabel, save, saveRecurring, onSaved, groupCurrency, fetchRate, saved, repeat: repeatOptions, budget }: {
   group: { id: string; colour?: string | null };
   title: string;
   onClose: () => void;
@@ -89,6 +90,8 @@ export function ExpenseForm({ group, title, onClose, note, after, members, initi
   fetchRate: FetchRate;
   saved?: SavedRate;
   repeat?: RepeatOptions;
+  /** Offer a budget for a one-off expense to count against (absent: none is offered and the body keeps any tag). */
+  budget?: BudgetSource;
 }) {
   const styles = useStyles();
   const c = useColors();
@@ -96,7 +99,7 @@ export function ExpenseForm({ group, title, onClose, note, after, members, initi
   const [state, setState] = useState<ExpenseFormState>(() => withCommas(initial));
   const [startEmpty] = useState(initial.amount === "");
   const [repeat, setRepeat] = useState<Repeat>(repeatOptions?.initial ?? "none");
-  const [open, setOpen] = useState<"currency" | "category" | "repeat" | null>(null); // one at a time
+  const [open, setOpen] = useState<"currency" | "category" | "repeat" | "budget" | null>(null); // one at a time
   const toggle = (which: NonNullable<typeof open>) => setOpen((now) => (now === which ? null : which));
   const [endsOn, setEndsOn] = useState(repeatOptions?.endsOn ?? "");
   const [quote, setQuote] = useState<Quote>(null);
@@ -120,10 +123,14 @@ export function ExpenseForm({ group, title, onClose, note, after, members, initi
       clearTimeout(timer);
     };
   }, [foreign, keepsSaved, state.currency, state.occurredOn, fetchRate]);
-  const dto = useMemo(
-    () => (repeat === "none" ? toExpenseWriteDto(state) : toRecurringWriteDto(state, repeat, endsOn)),
-    [state, repeat, endsOn],
-  );
+  // A one-off only: a schedule never takes a budget, so nothing is read for it and its body has no tag fields.
+  const tag = useBudgetTag(budget, state.occurredOn, !!save && repeat === "none");
+  const { planId, clearPlan } = tag.fields;
+  const dto = useMemo(() => {
+    if (repeat !== "none") return toRecurringWriteDto(state, repeat, endsOn);
+    const expense = toExpenseWriteDto(state);
+    return "error" in expense ? expense : { ...expense, ...(planId === undefined ? {} : { planId }), clearPlan };
+  }, [state, repeat, endsOn, planId, clearPlan]);
 
   const preview = useMemo(() => {
     if ("error" in dto || dto.split.method === "itemized") return null;
@@ -145,18 +152,28 @@ export function ExpenseForm({ group, title, onClose, note, after, members, initi
           ? "Say what it was for."
           : !DATE.test(state.occurredOn)
             ? "Enter the date as YYYY-MM-DD."
-            : null;
+            : tag.problem;
 
+  // Set when the ledger refused the save for its budget, in words that say what to change.
+  const refusal = useRef<string | null>(null);
+  const { refuse } = tag;
   const action = useAction(
     useCallback(
-      (key: string) => (repeat === "none" ? save!(dto as ExpenseWriteDto, key) : saveRecurring!(dto as RecurringWriteDto, key)),
-      [save, saveRecurring, dto, repeat],
+      async (key: string) => {
+        if (repeat !== "none") return saveRecurring!(dto as RecurringWriteDto, key);
+        const result = await save!(dto as ExpenseWriteDto, key);
+        refusal.current = result.error === undefined ? null : refuse(result.error);
+        return result;
+      },
+      [save, saveRecurring, dto, repeat, refuse],
     ),
   );
 
   async function onSubmit() {
     if (problem) return action.setError(problem);
+    refusal.current = null;
     if ((await action.run()).ok) onSaved();
+    else if (refusal.current) action.setError(refusal.current);
   }
 
   const method = METHODS.find((m) => m.value === state.method)!;
@@ -329,6 +346,7 @@ export function ExpenseForm({ group, title, onClose, note, after, members, initi
             )}
           </OptionRow>
         )}
+        {budget && hasBudgetRow(tag) && <BudgetRow tag={tag} open={open === "budget"} onToggle={() => toggle("budget")} />}
       </ListCard>
       {after}
     </>

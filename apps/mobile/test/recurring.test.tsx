@@ -5,7 +5,7 @@ import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import RecurringScreen from "../src/app/(app)/groups/[id]/recurring/[scheduleId]";
 import { fakeLedger, json } from "./support/fake-ledger";
-import { G, groupRoutes, ME, SAM } from "./support/group";
+import { budget, G, groupRoutes, household, ME, planList, SAM } from "./support/group";
 import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
 
@@ -55,6 +55,33 @@ test("repeat monthly posts a schedule, not an expense", async () => {
   const post = calls.find((c) => c.method === "POST" && c.path === `/groups/${G}/recurring`)!;
   expect(post.body).toMatchObject({ description: "Rent", amountMinor: 1200000, frequency: "monthly", startsOn: "2026-12-31", endsOn: null });
   expect(post.headers.get("Idempotency-Key")).toBeTruthy();
+});
+
+test("a schedule takes no budget: one picked before Repeat is said to be unused and never sent", async () => {
+  const GROC = "a1111111-1111-4111-8111-111111111111";
+  const { client, calls } = fakeLedger(
+    groupRoutes({
+      [`GET /groups/${G}/plans`]: () => json(200, planList("2026-12", [budget(GROC, "Groceries", "2026-12-01")])),
+      [`POST /groups/${G}/recurring`]: () => json(201, schedule()),
+    }),
+  );
+  await renderApp(newRoutes, client, `/groups/${G}/expenses/new`);
+  await fireEvent.changeText(await screen.findByLabelText("What was it for?"), "Rent");
+  await fireEvent.changeText(screen.getByLabelText("Amount"), "12000");
+  await pickDate("Date", "2026-12-31");
+  await fireEvent.press(await screen.findByLabelText("Budget: None"));
+  await fireEvent.press(await screen.findByRole("radio", { name: "Groceries · Dec 2026" }));
+  await fireEvent.press(screen.getByLabelText(/^Repeat: /));
+  await fireEvent.press(screen.getByText("Every month"));
+
+  expect(screen.getByText("Repeating expenses aren't counted against a budget, so Groceries won't be used.")).toBeTruthy();
+  expect(screen.queryByLabelText(/^Budget: /)).toBeNull();
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  const posts = calls.filter((c) => c.method === "POST");
+  expect(posts.map((c) => c.path)).toEqual([`/groups/${G}/recurring`]);
+  expect(posts[0]!.body).not.toHaveProperty("planId");
+  expect(posts[0]!.body).not.toHaveProperty("clearPlan");
 });
 
 test("the rule line follows the date", async () => {
@@ -112,6 +139,22 @@ test("pause and resume call the ledger and refresh", async () => {
     `/groups/${G}/recurring/${S}/pause`,
     `/groups/${G}/recurring/${S}/resume`,
   ]);
+});
+
+test("a schedule's own screen offers no budget and reads none", async () => {
+  const { client, calls } = fakeLedger(groupRoutes({ [`GET /groups/${G}/recurring/${S}`]: () => json(200, schedule()) }));
+  await renderApp(scheduleRoutes, client, `/groups/${G}/recurring/${S}`);
+  expect(await screen.findByText("Repeating expense")).toBeTruthy();
+  expect(screen.queryByLabelText(/^Budget/)).toBeNull();
+  expect(calls.some((c) => c.path.startsWith(`/groups/${G}/plans`))).toBe(false);
+});
+
+test("a household's schedule keeps its own split, not the new-expense shares", async () => {
+  const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/recurring/${S}`]: () => json(200, schedule()) }, household));
+  await renderApp(scheduleRoutes, client, `/groups/${G}/recurring/${S}`);
+  expect(await screen.findByText("Repeating expense")).toBeTruthy();
+  expect(within(screen.getByLabelText("Split")).getByRole("radio", { name: "Equally" }).props.accessibilityState).toMatchObject({ selected: true });
+  expect(screen.queryByLabelText("Sam shares")).toBeNull();
 });
 
 test("a started schedule's date is read-only", async () => {

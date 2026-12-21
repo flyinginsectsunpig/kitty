@@ -6,6 +6,7 @@ import { useCallback, type ReactNode } from "react";
 import { Alert, Text } from "react-native";
 import { Button } from "../../../../../components/Button";
 import { ErrorBanner } from "../../../../../components/ErrorBanner";
+import { useBudgetSource } from "../../../../../components/ExpenseBudget";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
 import { FormPage } from "../../../../../components/FormPage";
 import { Card, LoadState } from "../../../../../components/Screen";
@@ -63,7 +64,9 @@ function Editor({ expense }: { expense: ExpenseDto }) {
   const close = useCloseForm();
   const back = () => router.dismissTo(`/groups/${group.id}`);
   const fetchRate = useFetchRate(group.id);
-  const path = { params: { path: { groupId: group.id, expenseId: expense.id } } };
+  // Its budget as saved: kept unless it's changed or removed on purpose.
+  const budget = useBudgetSource(group.id, expense.planId ?? null);
+  const path ={ params: { path: { groupId: group.id, expenseId: expense.id } } };
 
   const save = useCallback(
     (body: ExpenseWriteDto, key: string) => ledger.PUT("/groups/{groupId}/expenses/{expenseId}", { ...path, body, headers: { "Idempotency-Key": key } }),
@@ -119,6 +122,7 @@ function Editor({ expense }: { expense: ExpenseDto }) {
       save={save}
       onSaved={back}
       after={deleteButton}
+      budget={budget}
     />
   );
 }

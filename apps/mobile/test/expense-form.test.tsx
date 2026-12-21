@@ -6,8 +6,9 @@ import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import EditExpense from "../src/app/(app)/groups/[id]/expenses/[expenseId]";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
 import { sizeToFit } from "../src/components/FormPage";
+import { handOverDraft } from "../src/plain-entry/handOver";
 import { fakeLedger, json } from "./support/fake-ledger";
-import { G, groupRoutes, ME, SAM } from "./support/group";
+import { G, groupRoutes, household, ME, SAM } from "./support/group";
 import { fakeKeyboard } from "./support/keyboard";
 import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
@@ -397,6 +398,81 @@ test("Save stays above the keyboard", async () => {
   expect(room()).toBe(atRest + 300);
   await keyboard.down();
   expect(room()).toBe(atRest);
+});
+
+describe("the split a new expense starts with", () => {
+  const way = (name: string) => within(screen.getByLabelText("Split")).getByRole("radio", { name }).props.accessibilityState.selected;
+  const part = (name: string) => screen.getByRole("checkbox", { name }).props.accessibilityValue?.text;
+  const posted = (calls: { method: string; body: any }[]) => calls.filter((c) => c.method !== "GET").map((c) => c.body.split);
+
+  test("a household's is whole shares, 1 each, with each person's exact part named before anything is saved", async () => {
+    const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }, household));
+    await renderApp(routes, client, `/groups/${G}/expenses/new`);
+    await fillNew();
+    expect(way("Shares")).toBe(true);
+    expect(screen.getByLabelText("You shares").props.value).toBe("1");
+    expect(screen.getByLabelText("Sam shares").props.value).toBe("1");
+    expect(part("You")).toMatch(/^R\s50,00$/);
+    expect(part("Sam")).toMatch(/^R\s50,00$/);
+
+    await fireEvent.changeText(screen.getByLabelText("Sam shares"), "3");
+    expect(part("You")).toMatch(/^R\s25,00$/);
+    expect(part("Sam")).toMatch(/^R\s75,00$/);
+    expect(posted(calls)).toEqual([]); // nothing until Save
+
+    await fireEvent.press(screen.getByText(/^Save expense/));
+    expect(await screen.findByText("Group home")).toBeTruthy();
+    expect(posted(calls)).toEqual([{ method: "shares", participants: [{ memberId: ME, value: 1 }, { memberId: SAM, value: 3 }] }]);
+  });
+
+  test("a household's changed to equal stays equal", async () => {
+    const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }, household));
+    await renderApp(routes, client, `/groups/${G}/expenses/new`);
+    await fillNew();
+    await fireEvent.press(screen.getByText("Equally"));
+    await fireEvent.changeText(screen.getByLabelText("Amount"), "120");
+    expect(way("Equally")).toBe(true);
+    await fireEvent.press(screen.getByText(/^Save expense/));
+    expect(await screen.findByText("Group home")).toBeTruthy();
+    expect(posted(calls)).toEqual([{ method: "equal", participants: [{ memberId: ME, value: null }, { memberId: SAM, value: null }] }]);
+  });
+
+  test("a casual group's is equal", async () => {
+    const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
+    await renderApp(routes, client, `/groups/${G}/expenses/new`);
+    await fillNew();
+    expect(way("Equally")).toBe(true);
+    await fireEvent.press(screen.getByText(/^Save expense/));
+    expect(await screen.findByText("Group home")).toBeTruthy();
+    expect(posted(calls)).toEqual([{ method: "equal", participants: [{ memberId: ME, value: null }, { memberId: SAM, value: null }] }]);
+  });
+
+  test("a household's saved expense keeps its own split", async () => {
+    const { client } = fakeLedger(groupRoutes({ [`GET /groups/${G}/expenses/${E}`]: () => json(200, saved) }, household));
+    await renderApp(routes, client, `/groups/${G}/expenses/${E}`);
+    expect(await screen.findByDisplayValue("Dinner")).toBeTruthy();
+    expect(way("Equally")).toBe(true);
+    expect(screen.queryByLabelText("Sam shares")).toBeNull();
+  });
+
+  test("a household's draft from a sentence keeps the split it was read with", async () => {
+    handOverDraft({
+      intent: "expense",
+      groupId: G,
+      expense: {
+        description: "Pizza", category: "food", currency: "ZAR", amountMinor: 20000, occurredOn: "2026-12-12", payerMemberId: ME, split: "equal",
+        participants: [{ memberId: ME, name: "Zee", amountMinor: null }, { memberId: SAM, name: "Sam", amountMinor: null }],
+      },
+      issues: [],
+      members: [{ id: ME, displayName: "Zee" }, { id: SAM, displayName: "Sam" }],
+      groups: [],
+      parsed: null,
+    });
+    const { client } = fakeLedger(groupRoutes({}, household));
+    await renderApp(routes, client, `/groups/${G}/expenses/new?draft=1`);
+    expect(await screen.findByDisplayValue("Pizza")).toBeTruthy();
+    expect(way("Equally")).toBe(true);
+  });
 });
 
 test("the date is chosen from a calendar", async () => {

@@ -4,6 +4,7 @@ import { supportedCurrencies } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useMemo } from "react";
+import { useBudgetSource } from "../../../../../components/ExpenseBudget";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
 import { useGroup } from "../../../../../group/GroupContext";
 import { formPeople } from "../../../../../group/people";
@@ -36,7 +37,12 @@ export default function NewExpenseScreen() {
     }
     // payer: "Add the bill" after a roulette spin. All three: "Split it evenly" on an empty slip.
     const known = currency && supportedCurrencies.includes(currency) ? currency : group.baseCurrency;
-    const form = newExpenseForm({ id: randomUUID(), today: today(), currency: known, meId: me.id, memberIds: group.members.map((m) => m.id), payerId: payer });
+    const blank = newExpenseForm({ id: randomUUID(), today: today(), currency: known, meId: me.id, memberIds: group.members.map((m) => m.id), payerId: payer });
+    // A household starts by whole shares, 1 each, shown per person before saving; a casual group equally. Only here, at
+    // the start: a handed-over draft keeps its split, and anything changed afterwards stays as changed.
+    const form = group.kind === "household"
+      ? { ...blank, method: "shares" as const, participants: blank.participants.map((p) => ({ ...p, value: "1" })) }
+      : blank;
     return title ? { ...form, description: title.slice(0, 120) } : form;
   }, [group, me.id, draft, payer, title, currency]);
   const close = useCloseForm();
@@ -64,6 +70,7 @@ export default function NewExpenseScreen() {
   );
 
   const fetchRate = useFetchRate(group.id);
+  const budget = useBudgetSource(group.id, null);
   // Repeating schedules stay online-only.
   const saveRecurring = useCallback(
     async (body: RecurringWriteDto, key: string) =>
@@ -76,6 +83,6 @@ export default function NewExpenseScreen() {
   return (
     <ExpenseForm group={group} title="Add an expense" onClose={close} members={formPeople(group, me.id)} initial={initial} submitLabel="Save expense"
       save={save} onSaved={() => router.dismissTo(`/groups/${group.id}`)} groupCurrency={group.baseCurrency} fetchRate={fetchRate}
-      saveRecurring={saveRecurring} repeat={{ initial: "none", endsOn: "" }} />
+      saveRecurring={saveRecurring} repeat={{ initial: "none", endsOn: "" }} budget={budget} />
   );
 }
