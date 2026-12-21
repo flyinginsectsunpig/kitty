@@ -45,13 +45,15 @@ export type StartContext = { groups: readonly StartGroup[]; today: string; curre
 
 /**
  * The sheet as typed. Only what the kind takes is ever sent: `amount` is a pot's optional target, a budget's limit or a
- * bill's amount; `date` a pot's optional "needed by" or a bill's optional due date; `period` and `endsOn` a budget's.
- * `group` is an existing group's ID, NEW_GROUP, or null until chosen; the new group's fields count only for NEW_GROUP.
+ * bill's amount; `ask` a pot's optional ask of each person; `date` a pot's optional "needed by" or a bill's optional due
+ * date; `period` and `endsOn` a budget's. `group` is an existing group's ID, NEW_GROUP, or null until chosen; the new
+ * group's fields count only for NEW_GROUP.
  */
 export type StartForm = {
   kind: StartKind;
   title: string;
   amount: string;
+  ask: string;
   date: string;
   period: "monthly" | "until";
   endsOn: string;
@@ -77,6 +79,8 @@ export type StartReview = {
   currency: string;
   newGroup: boolean;
   amountText: string | null;
+  /** A pot's ask of each person, as shown, apart from its target. */
+  askText: string | null;
   /** The summary's lines, as shown. */
   lines: readonly string[];
   request: StartRequest;
@@ -89,6 +93,7 @@ export const MESSAGES = {
   offline: "Starting a plan needs a connection.",
   title: `Give it a name, up to ${MAX_TITLE} characters.`,
   target: "Enter a target above zero, or leave it empty.",
+  ask: "Enter what to ask each person, above zero, or leave it empty.",
   limit: "Enter the budget's limit, above zero.",
   bill: "Enter the bill's amount, above zero.",
   big: "That amount is more than Kitty can keep.",
@@ -104,6 +109,9 @@ export const MESSAGES = {
   uncertain: "Kitty didn't confirm the plan. It may already be saved: send the very same plan again (never saved twice), or check your plans.",
   busy: "Still starting your plan. Try again in a moment.",
 } as const;
+
+/** What a pot's ask is, under it on the summary: the ledger keeps it as a request only, met by money actually put in. */
+export const ASK_NOTE = "Only a request: it creates no debt and counts no money until someone puts money in";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -140,7 +148,7 @@ export function startGroups(list: unknown): StartGroup[] {
  */
 export function newForm(kind: StartKind, groups: readonly StartGroup[] | null, currency = "ZAR"): StartForm {
   return {
-    kind, title: "", amount: "", date: "", period: "monthly", endsOn: "", group: groups !== null && groups.length === 0 ? NEW_GROUP : null,
+    kind, title: "", amount: "", ask: "", date: "", period: "monthly", endsOn: "", group: groups !== null && groups.length === 0 ? NEW_GROUP : null,
     groupName: "", groupKind: "casual", currency,
   };
 }
@@ -152,12 +160,12 @@ export function currencyOf(form: StartForm, groups: readonly StartGroup[]): stri
 }
 
 /** Which fields the sheet shows for a kind. */
-export function fieldsOf(kind: StartKind): { amount: string | null; date: string | null; period: boolean } {
+export function fieldsOf(kind: StartKind): { amount: string | null; ask: string | null; date: string | null; period: boolean } {
   switch (kind) {
-    case "pot": return { amount: "Target (optional)", date: "Needed by (optional)", period: false };
-    case "budget": return { amount: "Limit", date: null, period: true };
-    case "bill": return { amount: "Amount", date: "Due on (optional)", period: false };
-    case "list": return { amount: null, date: null, period: false };
+    case "pot": return { amount: "Target (optional)", ask: "Ask each person (optional)", date: "Needed by (optional)", period: false };
+    case "budget": return { amount: "Limit", ask: null, date: null, period: true };
+    case "bill": return { amount: "Amount", ask: null, date: "Due on (optional)", period: false };
+    case "list": return { amount: null, ask: null, date: null, period: false };
   }
 }
 
@@ -194,7 +202,9 @@ export function check(form: StartForm, ctx: StartContext, money: StartMoney): St
   const body = planOf(form, title, where.currency, ctx.today, money);
   if ("error" in body) return body;
 
-  const shown = { kind: form.kind, title, groupName: where.groupName, groupKind: where.groupKind, currency: where.currency, amountText: body.amountText };
+  const shown = {
+    kind: form.kind, title, groupName: where.groupName, groupKind: where.groupKind, currency: where.currency, amountText: body.amountText, askText: body.askText,
+  };
   const lines = [`${CARDS[form.kind].name} · ${title}`, ...body.lines];
   if (where.existing) {
     lines.push(`In ${where.groupName} (${where.currency})`);
@@ -207,7 +217,7 @@ export function check(form: StartForm, ctx: StartContext, money: StartMoney): St
 
 /** The plan's body for its kind, and its lines on the summary: only the fields that kind takes. */
 function planOf(form: StartForm, title: string, currency: string, today: string, money: StartMoney):
-  { plan: PlanBody; amountText: string | null; lines: string[] } | { error: string } {
+  { plan: PlanBody; amountText: string | null; askText: string | null; lines: string[] } | { error: string } {
   const dated = (value: string) => value === "" || isDay(value);
   switch (form.kind) {
     case "pot": {
@@ -217,11 +227,22 @@ function planOf(form: StartForm, title: string, currency: string, today: string,
         if (typeof a !== "number") return a;
         target = a;
       }
+      let ask: number | null = null;
+      if (form.ask.trim() !== "") {
+        const a = amountOf(form.ask, currency, money, MESSAGES.ask);
+        if (typeof a !== "number") return a;
+        ask = a;
+      }
       if (!dated(form.date)) return { error: MESSAGES.date };
       const amountText = target === null ? null : money.format(target, currency);
+      const askText = ask === null ? null : money.format(ask, currency);
       const lines = [amountText === null ? "No target: put in what you like" : `Target ${amountText}`];
+      if (askText !== null) lines.push(`Asked of each person ${askText}`, ASK_NOTE);
       if (form.date !== "") lines.push(`Needed by ${dayText(form.date)}`);
-      return { plan: { kind: "pot", title, targetMinor: target, dueOn: form.date || null, monthly: false, estimated: false }, amountText, lines };
+      // No ask is left out, so the pot goes exactly as one without an ask always did; the ledger reads it as none.
+      const plan: PlanBody = { kind: "pot", title, targetMinor: target, dueOn: form.date || null, monthly: false, estimated: false,
+        ...(ask === null ? {} : { askPerMemberMinor: ask }) };
+      return { plan, amountText, askText, lines };
     }
     case "budget": {
       const a = amountOf(form.amount, currency, money, MESSAGES.limit);
@@ -233,7 +254,7 @@ function planOf(form: StartForm, title: string, currency: string, today: string,
       // Placed in the phone's month, so "this month" and the earliest end are the ones the person sees.
       const plan: PlanBody = { kind: "budget", title, targetMinor: a, monthly: false, estimated: false, budgetPeriod: until ? "until" : "monthly",
         budgetEndsOn: until ? form.endsOn : null, month };
-      return { plan, amountText, lines: [until ? `Limit ${amountText} until ${dayText(form.endsOn)}` : `Limit ${amountText} a month, from this month`] };
+      return { plan, amountText, askText: null, lines: [until ? `Limit ${amountText} until ${dayText(form.endsOn)}` : `Limit ${amountText} a month, from this month`] };
     }
     case "bill": {
       const a = amountOf(form.amount, currency, money, MESSAGES.bill);
@@ -242,11 +263,11 @@ function planOf(form: StartForm, title: string, currency: string, today: string,
       const amountText = money.format(a, currency);
       return {
         plan: { kind: "bill", title, targetMinor: a, dueOn: form.date || null, monthly: false, estimated: false },
-        amountText, lines: [`Amount ${amountText}`, form.date === "" ? "No due date" : `Due ${dayText(form.date)}`],
+        amountText, askText: null, lines: [`Amount ${amountText}`, form.date === "" ? "No due date" : `Due ${dayText(form.date)}`],
       };
     }
     case "list":
-      return { plan: { kind: "list", title, monthly: false, estimated: false }, amountText: null, lines: ["A shared list: no money changes hands"] };
+      return { plan: { kind: "list", title, monthly: false, estimated: false }, amountText: null, askText: null, lines: ["A shared list: no money changes hands"] };
   }
 }
 
@@ -268,7 +289,7 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 export function review(spec: StartSpec, board: Pick<PlanResourceList, "version" | "currency"> | null): StartReview | { error: string } {
   const shown = copy({
     kind: spec.kind, title: spec.title, groupName: spec.groupName, groupKind: spec.groupKind, currency: spec.currency, newGroup: spec.newGroup,
-    amountText: spec.amountText, lines: spec.lines,
+    amountText: spec.amountText, askText: spec.askText, lines: spec.lines,
   });
   if (spec.to === "new") {
     const request: StartRequest = { to: "new", draft: copy(spec.draft) };

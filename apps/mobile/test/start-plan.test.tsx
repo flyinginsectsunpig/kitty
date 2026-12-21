@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AccessibilityInfo, BackHandler, StyleSheet, Text } from "react-native";
 import Plans from "../src/app/(app)/(tabs)/plans";
 import { PlansScreen } from "../src/plans/PlansScreen";
-import { MESSAGES } from "../src/plans/startPlanModel";
+import { ASK_NOTE, MESSAGES } from "../src/plans/startPlanModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
@@ -19,6 +19,7 @@ const FLAT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
 const HOME = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
 const ME = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
 const R = (minor: number) => formatMoney(minor, "ZAR");
+const EUR = (minor: number) => formatMoney(minor, "EUR");
 /** Whitespace as the queries normalize it: the amount's no-break space is a plain one. */
 const plain = (text: string) => text.replace(/\s+/g, " ").trim();
 const slow = 15_000;
@@ -29,11 +30,12 @@ type Answer = { status: number; body?: unknown };
 type Info = { name: string; baseCurrency: string; kind: string };
 type Board = { version: number; currency: string; plans: Map<string, any> };
 
+/** As the ledger makes it: a new pot is a collection kept by its creator, and an ask is all left, as nothing is in yet. */
 const resource = (body: any) => ({
   id: body.id, kind: body.kind, title: String(body.title).trim(), category: body.category ?? "other", targetMinor: body.targetMinor ?? null, usedMinor: 0,
   remainingMinor: body.targetMinor ?? null, dueOn: body.dueOn ?? null, monthly: body.monthly, estimated: body.estimated, claimedBy: null,
-  holderId: body.kind === "pot" ? ME : null, closed: false, custody: body.kind === "pot" ? "holder" : null, pledgedMinor: 0, askPerMemberMinor: null,
-  askLeftMinor: null, budgetPeriod: body.budgetPeriod ?? null, budgetEndsOn: body.budgetEndsOn ?? null, itemCount: body.kind === "list" ? 0 : null,
+  holderId: body.kind === "pot" ? ME : null, closed: false, custody: body.kind === "pot" ? "holder" : null, pledgedMinor: 0,
+  askPerMemberMinor: body.askPerMemberMinor ?? null, askLeftMinor: body.askPerMemberMinor ?? null, budgetPeriod: body.budgetPeriod ?? null, budgetEndsOn: body.budgetEndsOn ?? null, itemCount: body.kind === "list" ? 0 : null,
   itemsLeft: body.kind === "list" ? 0 : null,
 });
 
@@ -387,6 +389,117 @@ describe("a new group with it", () => {
     await pressBack();
     expect(await screen.findByRole("button", { name: "Start a plan", expanded: false })).toBeTruthy();
     expect(screen.queryByText("Nothing on this list yet.")).toBeNull();
+  }, slow);
+});
+
+describe("a pot's ask of each person", () => {
+  const ASK = "Ask each person (optional)";
+
+  test("R12000 target, R3000 each in Flat 4: the ask apart from the target, no debt; an edit makes a new summary; one create, kept by me", async () => {
+    const server = startServer();
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill("Pot: Save up together", "Cape Town trip", "Flat 4", async () => {
+      expect(screen.getByText(`${ASK} · ZAR`)).toBeTruthy();
+      expect(screen.getByText(ASK_NOTE)).toBeTruthy();
+      await fireEvent.changeText(screen.getByLabelText("Target (optional)"), "12000");
+      await fireEvent.changeText(screen.getByLabelText(ASK), "2500");
+    });
+    await review();
+    expect(await screen.findByText(plain(`Asked of each person ${R(250000)}`))).toBeTruthy();
+
+    // Back to change it: the summary shown is never the one sent.
+    await fireEvent.press(screen.getByRole("button", { name: "Back to the plan" }));
+    expect(screen.getByLabelText(ASK).props.value).toBe(R(250000));
+    await fireEvent.changeText(screen.getByLabelText(ASK), "3000");
+    await review();
+    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Cape Town trip. Target ${R(1200000)}. Asked of each person ${R(300000)}. ${ASK_NOTE}. In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(screen.getByText(plain(`Target ${R(1200000)}`))).toBeTruthy();
+    expect(screen.getByText(plain(`Asked of each person ${R(300000)}`))).toBeTruthy();
+    expect(screen.getByText(ASK_NOTE)).toBeTruthy();
+    expect(screen.queryByText(plain(`Asked of each person ${R(250000)}`))).toBeNull();
+    expect(server.reads(`/groups/${FLAT}/plans`)).toBe(2);
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Cape Town trip in Flat 4" }));
+    expect(await screen.findByRole("header", { name: "Cape Town trip" }, { timeout: 3000 })).toBeTruthy();
+    const [post] = server.posts();
+    expect(server.posts()).toHaveLength(1);
+    expect(post!.path).toBe(`/groups/${FLAT}/plans`);
+    expect(post!.body).toEqual({
+      kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000, version: 4, id: post!.body.id,
+    });
+    expect(server.state.applied).toHaveLength(1);
+    // The plan as the ledger made it: asked of each person, nothing counted in, kept by its creator.
+    for (const fact of [`Asked of each person: ${R(300000)}`, `Your part left: ${R(300000)}`, "Kept by: You"]) expect(screen.getByLabelText(plain(fact))).toBeTruthy();
+  }, slow);
+
+  test("an ask that isn't an amount is said before anything is read or sent; blank sends none; a bill never takes it", async () => {
+    const server = startServer();
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill("Pot: Save up together", "Weekend away", "Flat 4", () => fireEvent.changeText(screen.getByLabelText(ASK), "0"));
+    await review();
+    expect(await screen.findByText(MESSAGES.ask)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText(ASK), "30,005"); // less than a cent
+    await review();
+    expect(await screen.findByText(MESSAGES.ask)).toBeTruthy();
+    expect(server.reads(`/groups/${FLAT}/plans`)).toBe(0);
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.changeText(screen.getByLabelText("Target (optional)"), "1500");
+    await fireEvent.changeText(screen.getByLabelText(ASK), "   ");
+    await review();
+    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(screen.queryByText(ASK_NOTE)).toBeNull();
+
+    // An ask typed on the pot, then a bill: it isn't shown, summarised or sent.
+    await fireEvent.press(screen.getByRole("button", { name: "Back to the plan" }));
+    await fireEvent.changeText(screen.getByLabelText(ASK), "3000");
+    await backOnSheet();
+    await fireEvent.press(screen.getByRole("button", { name: "Bill: Share something due" }));
+    await fireEvent.changeText(await screen.findByLabelText("Amount"), "1240");
+    expect(screen.queryByLabelText(ASK)).toBeNull();
+    await review();
+    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Weekend away. Amount ${R(124000)}. No due date. In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(screen.queryByText(ASK_NOTE)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Weekend away in Flat 4" }));
+    expect(await screen.findByRole("header", { name: "Weekend away" }, { timeout: 3000 })).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.posts()[0]!.body).toMatchObject({ kind: "bill", targetMinor: 124000 });
+    expect(server.posts()[0]!.body).not.toHaveProperty("askPerMemberMinor");
+  }, slow);
+
+  test("in a new group, in its currency: one /groups/with-plan for the group and its pot with the ask, kept by me", async () => {
+    const server = startServer();
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill("Pot: Save up together", "Cape Town trip", "New group", async () => {
+      await fireEvent.changeText(screen.getByLabelText("Group name"), "Cape Town");
+      await fireEvent.press(screen.getByRole("button", { name: "Change currency" }));
+      await fireEvent.press(screen.getByRole("radio", { name: "EUR" }));
+      expect(screen.getByText(`${ASK} · EUR`)).toBeTruthy();
+      await fireEvent.changeText(screen.getByLabelText("Target (optional)"), "12000");
+      await fireEvent.changeText(screen.getByLabelText(ASK), "3000");
+    });
+    await review();
+    expect(await screen.findByLabelText(plain(
+      `Check before starting: Pot · Cape Town trip. Target ${EUR(1200000)}. Asked of each person ${EUR(300000)}. ${ASK_NOTE}. In a new group: Cape Town · Casual · Table · EUR.`,
+    ))).toBeTruthy();
+    expect(screen.getByText("In EUR, the group's currency.")).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Cape Town trip in the new group Cape Town" }));
+    expect(await screen.findByRole("header", { name: "Cape Town trip" }, { timeout: 3000 })).toBeTruthy();
+    expect(server.posts().map((c) => c.path)).toEqual(["/groups/with-plan"]); // the group and its pot together, never two writes
+    const { body, headers } = server.posts()[0]!;
+    expect(body.group).toEqual({ name: "Cape Town", baseCurrency: "EUR", kind: "casual", id: body.group.id });
+    expect(body.plan).toEqual({
+      kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000, id: body.plan.id, version: 0,
+    });
+    expect(headers.get("Idempotency-Key")).toBe(body.group.id);
+    expect(server.state.applied).toHaveLength(1);
+    for (const fact of [`Asked of each person: ${EUR(300000)}`, `Your part left: ${EUR(300000)}`, "Kept by: You"]) expect(screen.getByLabelText(plain(fact))).toBeTruthy();
   }, slow);
 });
 

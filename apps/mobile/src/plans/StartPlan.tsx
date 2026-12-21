@@ -20,6 +20,7 @@ import { font, makeStyles, radius, space, useColors } from "../theme";
 import { localDay } from "./planFeed";
 import { PlannerKitty } from "./PlannerKitty";
 import {
+  ASK_NOTE,
   CARDS,
   check,
   confirmLabel,
@@ -314,7 +315,7 @@ function Summary({ review: r }: { review: StartReview }) {
       {r.lines.map((line, i) => (
         <Text key={i} style={i === 0 ? styles.heading : styles.body}>{line}</Text>
       ))}
-      {r.amountText !== null && <Text style={styles.small}>{`In ${r.currency}, the group's currency.`}</Text>}
+      {(r.amountText !== null || r.askText !== null) && <Text style={styles.small}>{`In ${r.currency}, the group's currency.`}</Text>}
     </View>
   );
 }
@@ -351,15 +352,8 @@ function PlanFields({ form, groups, loaded, onChange }: { form: StartForm; group
         </View>
       )}
 
-      {fields.amount !== null &&
-        (currency === null ? (
-          <Text style={styles.small}>{`${fields.amount}: choose a group first, as it's in the group's currency.`}</Text>
-        ) : (
-          <View style={styles.field}>
-            <Text style={styles.small}>{`${fields.amount} · ${currency}`}</Text>
-            <AmountInput label={fields.amount} currency={currency} value={form.amount} onChange={(amount) => onChange({ amount })} style={styles.input} />
-          </View>
-        ))}
+      {fields.amount !== null && <MoneyField label={fields.amount} currency={currency} value={form.amount} onChange={(amount) => onChange({ amount })} />}
+      {fields.ask !== null && <MoneyField label={fields.ask} currency={currency} value={form.ask} onChange={(ask) => onChange({ ask })} note={ASK_NOTE} />}
       {fields.date !== null && <DateField label={fields.date} value={form.date} onChange={(date) => onChange({ date })} optional />}
       {fields.period && (
         <>
@@ -374,6 +368,19 @@ function PlanFields({ form, groups, loaded, onChange }: { form: StartForm; group
         </>
       )}
     </>
+  );
+}
+
+/** An amount in the chosen group's currency, or a word to choose the group first. */
+function MoneyField({ label, currency, value, onChange, note }: { label: string; currency: string | null; value: string; onChange: (text: string) => void; note?: string }) {
+  const styles = useStyles();
+  if (currency === null) return <Text style={styles.small}>{`${label}: choose a group first, as it's in the group's currency.`}</Text>;
+  return (
+    <View style={styles.field}>
+      <Text style={styles.small}>{`${label} · ${currency}`}</Text>
+      <AmountInput label={label} currency={currency} value={value} onChange={onChange} style={styles.input} />
+      {note !== undefined && <Text style={styles.small}>{note}</Text>}
+    </View>
   );
 }
 

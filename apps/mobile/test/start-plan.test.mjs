@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { planResources } from "../../../packages/core/src/plan-resources.ts";
 import { startGroup } from "../../../packages/core/src/start-plan.ts";
 import {
-  CARDS, check, confirmLabel, createStartSubmitter, currencyOf, dayText, fieldsOf, isDay, MAX_MINOR, MESSAGES, NEW_GROUP, newForm, review,
+  ASK_NOTE, CARDS, check, confirmLabel, createStartSubmitter, currencyOf, dayText, fieldsOf, isDay, MAX_MINOR, MESSAGES, NEW_GROUP, newForm, review,
   START_KINDS, startGroups, summary,
 } from "../src/plans/startPlanModel.ts";
 
@@ -53,12 +53,19 @@ const reviewFor = (over = {}, board = { version: 4, currency: "ZAR" }) => {
   return r;
 };
 
+/** As the ledger makes it: a new pot is a collection kept by its creator, and an ask is all left, as nothing is in yet. */
 const resource = (body) => ({
   id: body.id, kind: body.kind, title: body.title.trim(), category: body.category ?? "other", targetMinor: body.targetMinor ?? null, usedMinor: 0,
   remainingMinor: body.targetMinor ?? null, dueOn: body.dueOn ?? null, monthly: body.monthly, estimated: body.estimated, claimedBy: null,
-  holderId: body.kind === "pot" ? ME : null, closed: false, custody: body.kind === "pot" ? "holder" : null, pledgedMinor: 0, askPerMemberMinor: null,
-  askLeftMinor: null, budgetPeriod: body.budgetPeriod ?? null, budgetEndsOn: body.budgetEndsOn ?? null, itemCount: null, itemsLeft: null,
+  holderId: body.kind === "pot" ? ME : null, closed: false, custody: body.kind === "pot" ? "holder" : null, pledgedMinor: 0,
+  askPerMemberMinor: body.askPerMemberMinor ?? null, askLeftMinor: body.askPerMemberMinor ?? null, budgetPeriod: body.budgetPeriod ?? null,
+  budgetEndsOn: body.budgetEndsOn ?? null, itemCount: null, itemsLeft: null,
 });
+/** PlanWriter.Create: only a pot (a collection) asks each member, positive and within SplitCalculator.MaxTotalMinor. */
+const askRefused = (plan) =>
+  plan.askPerMemberMinor != null && (plan.kind !== "pot" || !Number.isSafeInteger(plan.askPerMemberMinor) || plan.askPerMemberMinor <= 0 || plan.askPerMemberMinor > MAX_MINOR)
+    ? { status: 400, error: problem(400, "validation_failed", "Only a collection asks each member for an amount, positive and within the expense limit.") }
+    : null;
 
 /**
  * POST /groups/{groupId}/plans, POST /groups/with-plan and GET /groups/{groupId}/plans/{planId} as openapi-fetch hands them
@@ -85,6 +92,8 @@ function fakeLedger() {
       const { group, plan } = init.body;
       if (state.boards.has(group.id) || used(plan.id)) return { status: 409, error: problem(409, "already_exists") };
       if (!CURRENCIES.includes(group.baseCurrency)) return { status: 400, error: problem(400, "currency_unsupported", `'${group.baseCurrency}' is not a supported currency.`) };
+      const refused = askRefused(plan);
+      if (refused) return refused; // the group and its plan together, or neither
       const board = { version: 1, currency: group.baseCurrency, plans: new Map([[plan.id, resource(plan)]]) };
       state.boards.set(group.id, board);
       state.groups.set(group.id, { id: group.id, name: group.name.trim(), baseCurrency: group.baseCurrency, colour: null, kind: group.kind ?? "casual",
@@ -95,6 +104,8 @@ function fakeLedger() {
     const board = state.boards.get(init.params.path.groupId);
     if (!board) return { status: 404, error: problem(404, "not_found") };
     if (init.body.version !== board.version || used(init.body.id)) return { status: 409, error: problem(409, "plan_changed") };
+    const refused = askRefused(init.body);
+    if (refused) return refused;
     board.version += 1;
     board.plans.set(init.body.id, resource(init.body));
     state.applied.push(init.body);
@@ -193,7 +204,7 @@ describe("my groups and the form", () => {
     assert.equal(newForm("bill", []).group, NEW_GROUP);
     assert.equal(newForm("bill", null).group, null);
     assert.deepEqual(newForm("list", []), {
-      kind: "list", title: "", amount: "", date: "", period: "monthly", endsOn: "", group: NEW_GROUP, groupName: "", groupKind: "casual", currency: "ZAR",
+      kind: "list", title: "", amount: "", ask: "", date: "", period: "monthly", endsOn: "", group: NEW_GROUP, groupName: "", groupKind: "casual", currency: "ZAR",
     });
   });
 
@@ -205,11 +216,11 @@ describe("my groups and the form", () => {
     assert.equal(currencyOf(form({ group: GONE }), groups), null);
   });
 
-  test("each kind's fields: a pot's target and date are optional, a budget runs monthly or until, a list has none", () => {
-    assert.deepEqual(fieldsOf("pot"), { amount: "Target (optional)", date: "Needed by (optional)", period: false });
-    assert.deepEqual(fieldsOf("budget"), { amount: "Limit", date: null, period: true });
-    assert.deepEqual(fieldsOf("bill"), { amount: "Amount", date: "Due on (optional)", period: false });
-    assert.deepEqual(fieldsOf("list"), { amount: null, date: null, period: false });
+  test("each kind's fields: a pot's target, ask and date are optional, a budget runs monthly or until, a list has none", () => {
+    assert.deepEqual(fieldsOf("pot"), { amount: "Target (optional)", ask: "Ask each person (optional)", date: "Needed by (optional)", period: false });
+    assert.deepEqual(fieldsOf("budget"), { amount: "Limit", ask: null, date: null, period: true });
+    assert.deepEqual(fieldsOf("bill"), { amount: "Amount", ask: null, date: "Due on (optional)", period: false });
+    assert.deepEqual(fieldsOf("list"), { amount: null, ask: null, date: null, period: false });
   });
 
   test("dates are real calendar days the ledger takes", () => {
@@ -227,6 +238,7 @@ describe("checked as the ledger checks it", () => {
     assert.deepEqual(spec.plan, { kind: "pot", title: "Cape Town trip", targetMinor: null, dueOn: null, monthly: false, estimated: false });
     assert.deepEqual(spec.lines, ["Pot · Cape Town trip", "No target: put in what you like", "In Flat 4 (ZAR)"]);
     assert.equal(spec.amountText, null);
+    assert.equal(spec.askText, null);
     assert.ok(!("holderId" in spec.plan), "the ledger makes the caller its holder");
   });
 
@@ -315,6 +327,105 @@ describe("checked as the ledger checks it", () => {
   });
 });
 
+describe("a pot's ask of each person", () => {
+  const trip = { amount: "12000", ask: "3000" };
+
+  test("R12000 target, R3000 each: the ask in exact minor units, on its own line apart from the target, said to be no debt", () => {
+    const spec = specFor(trip);
+    assert.deepEqual(spec.plan, { kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000 });
+    assert.deepEqual([spec.amountText, spec.askText], ["ZAR 1200000", "ZAR 300000"]);
+    assert.deepEqual(spec.lines, ["Pot · Cape Town trip", "Target ZAR 1200000", "Asked of each person ZAR 300000", ASK_NOTE, "In Flat 4 (ZAR)"]);
+    assert.match(ASK_NOTE, /no debt/);
+    assert.match(ASK_NOTE, /counts no money/);
+    assert.ok(!("holderId" in spec.plan), "kept by its creator, as the ledger decides");
+  });
+
+  test("blank or spaces: no ask at all, sent exactly as a pot without one always was", () => {
+    for (const ask of ["", "   "]) {
+      const spec = specFor({ amount: "12000", ask });
+      assert.ok(!("askPerMemberMinor" in spec.plan), JSON.stringify(ask));
+      assert.equal(spec.askText, null);
+      assert.deepEqual(spec.lines, ["Pot · Cape Town trip", "Target ZAR 1200000", "In Flat 4 (ZAR)"]);
+    }
+  });
+
+  test("an ask without a target, as the ledger allows", () => {
+    const spec = specFor({ ask: "3000" });
+    assert.deepEqual([spec.plan.targetMinor, spec.plan.askPerMemberMinor], [null, 300000]);
+    assert.deepEqual(spec.lines.slice(1, 4), ["No target: put in what you like", "Asked of each person ZAR 300000", ASK_NOTE]);
+  });
+
+  test("when given, above zero, in whole minor units and within the ledger's limit; nothing else is checked first", () => {
+    for (const ask of ["0", "0,00", "abc", "-5", "1,234", "30.005"]) assert.deepEqual(check(form({ ...trip, ask }), ctx(), money), { error: MESSAGES.ask }, ask);
+    assert.deepEqual(check(form({ ...trip, ask: String(MAX_MINOR / 100 + 1) }), ctx(), money), { error: MESSAGES.big });
+    assert.equal(specFor({ ask: String(MAX_MINOR / 100) }).plan.askPerMemberMinor, MAX_MINOR);
+    // A parser handing back a fraction of a minor unit, or more than a number holds exactly, is never sent.
+    for (const parsed of [184.5, 2 ** 53, Infinity, -1]) {
+      assert.deepEqual(check(form({ ask: "1" }), ctx(), { ...money, parse: () => parsed }), { error: MESSAGES.ask }, String(parsed));
+    }
+    // A bad target is the first thing to fix, and a bad ask is still caught with a good target.
+    assert.deepEqual(check(form({ amount: "0", ask: "0" }), ctx(), money), { error: MESSAGES.target });
+    assert.deepEqual(check(form({ amount: "12000", ask: "x", date: "2026-02-30" }), ctx(), money), { error: MESSAGES.ask });
+  });
+
+  test("read in the group's own currency: no cents in yen, and the new group's currency for a new group", () => {
+    asked.length = 0;
+    assert.deepEqual(check(form({ group: TOKYO, ask: "3000,5" }), ctx(), money), { error: MESSAGES.ask });
+    const yen = specFor({ group: TOKYO, amount: "120000", ask: "30000" });
+    assert.deepEqual([yen.plan.targetMinor, yen.plan.askPerMemberMinor, yen.askText], [120000, 30000, "JPY 30000"]);
+    assert.deepEqual([...new Set(asked)], ["JPY"]);
+
+    asked.length = 0;
+    const fresh = specFor({ group: NEW_GROUP, groupName: "Trip", currency: "EUR", amount: "12000", ask: "30,50" });
+    assert.deepEqual(fresh.draft.plan, { kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 3050 });
+    assert.equal(fresh.lines[2], "Asked of each person EUR 3050");
+    assert.deepEqual([...new Set(asked)], ["EUR"]);
+  });
+
+  test("the group's currency changed since the ask was read: refused, to check it again", () => {
+    assert.deepEqual(review(specFor({ ask: "3000" }), { version: 4, currency: "JPY" }), { error: MESSAGES.currencyChanged });
+  });
+
+  test("never sent with a budget, bill or list, and never stops one, whatever the form still holds from the pot", () => {
+    for (const ask of ["3000", "abc", "0"]) {
+      const budget = specFor({ kind: "budget", title: "Groceries", amount: "3000", ask });
+      const bill = specFor({ kind: "bill", title: "Electricity", amount: "1240", ask });
+      const list = specFor({ kind: "list", title: "Saturday shop", ask });
+      for (const spec of [budget, bill, list]) {
+        assert.ok(!("askPerMemberMinor" in spec.plan), `${spec.kind} ${ask}`);
+        assert.equal(spec.askText, null);
+        assert.ok(!spec.lines.includes(ASK_NOTE));
+        assert.ok(!spec.lines.some((l) => l.startsWith("Asked of each person")));
+      }
+    }
+  });
+
+  test("the summary is its own frozen copy, ask included, and read out with it", () => {
+    const spec = specFor(trip);
+    const r = review(spec, { version: 4, currency: "ZAR" });
+    spec.plan.askPerMemberMinor = 1;
+    assert.equal(r.request.plan.askPerMemberMinor, 300000);
+    assert.equal(r.askText, "ZAR 300000");
+    assert.throws(() => { r.request.plan.askPerMemberMinor = 2; }, TypeError);
+    assert.equal(summary(r), `Check before starting: Pot · Cape Town trip. Target ZAR 1200000. Asked of each person ZAR 300000. ${ASK_NOTE}. In Flat 4 (ZAR).`);
+
+    const fresh = reviewFor({ ...trip, group: NEW_GROUP, groupName: "Trip" });
+    assert.equal(fresh.request.draft.plan.askPerMemberMinor, 300000);
+    assert.ok(Object.isFrozen(fresh.request.draft.plan));
+  });
+
+  test("an edit after the summary makes a new one: the old one keeps what it showed, the new one only what's typed now", () => {
+    const first = reviewFor({ ...trip, ask: "2500" });
+    const again = reviewFor(trip);
+    const none = reviewFor({ ...trip, ask: "" });
+    assert.equal(first.request.plan.askPerMemberMinor, 250000);
+    assert.equal(again.request.plan.askPerMemberMinor, 300000);
+    assert.ok(!("askPerMemberMinor" in none.request.plan));
+    assert.equal(none.askText, null);
+    assert.ok(!none.lines.includes(ASK_NOTE));
+  });
+});
+
 describe("the summary", () => {
   test("an existing group's plan goes at the board's version just read", () => {
     const r = reviewFor({ amount: "100" }, { version: 11, currency: "ZAR" });
@@ -386,6 +497,68 @@ describe("sending", () => {
       plan: { ...r.request.draft.plan, id: planId, version: 0 },
     });
     assert.ok(!("holderId" in call.body.plan));
+    assert.equal(ledger.state.applied.length, 1);
+  });
+
+  test("a pot asking R3000 each in an existing group: one create carrying the ask, kept by me as the ledger defaults", async () => {
+    const { ledger, made, submitter } = setup();
+    const r = reviewFor({ amount: "12000", ask: "3000" });
+    const result = await submitter.submit(r);
+    assert.equal(result.kind, "done");
+    assert.deepEqual(ledger.state.calls.map((c) => c.path), ["/groups/{groupId}/plans"]);
+    assert.deepEqual(ledger.state.calls[0].body, {
+      kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000, version: 4, id: made[0],
+    });
+    const { plan } = result.detail;
+    assert.deepEqual([plan.custody, plan.holderId, plan.targetMinor, plan.askPerMemberMinor, plan.askLeftMinor, plan.usedMinor, plan.pledgedMinor],
+      ["holder", ME, 1200000, 300000, 300000, 0, 0], "asked, but nothing counted as in");
+    assert.equal(ledger.state.applied.length, 1);
+  });
+
+  test("a pot asking R3000 each in a new group: one atomic /groups/with-plan request, the ask on its plan", async () => {
+    const { ledger, made, submitter } = setup();
+    const r = reviewFor({ group: NEW_GROUP, groupName: "Cape Town", amount: "12000", ask: "3000" });
+    const result = await submitter.submit(r);
+    assert.equal(result.kind, "done");
+    const [groupId, planId] = made;
+    assert.deepEqual(ledger.state.calls.map((c) => c.path), ["/groups/with-plan"]);
+    assert.deepEqual(ledger.state.calls[0].body, {
+      group: { name: "Cape Town", baseCurrency: "ZAR", kind: "casual", id: groupId },
+      plan: { kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000, id: planId, version: 0 },
+    });
+    assert.ok(!("holderId" in ledger.state.calls[0].body.plan));
+    const { plan } = result.detail;
+    assert.deepEqual([plan.custody, plan.holderId, plan.askPerMemberMinor, plan.askLeftMinor, plan.usedMinor], ["holder", ME, 300000, 300000, 0]);
+    assert.equal(ledger.state.applied.length, 1);
+  });
+
+  test("an ask the ledger refuses: nothing made, not even the new group, and nothing kept", async () => {
+    for (const to of ["existing", "new"]) {
+      const { ledger, submitter } = setup();
+      const r = reviewFor({ ask: "3000", ...(to === "new" ? { group: NEW_GROUP, groupName: "Trip" } : {}) });
+      const tooMuch = MAX_MINOR + 1;
+      const odd = to === "new"
+        ? { ...r, request: { ...r.request, draft: { ...r.request.draft, plan: { ...r.request.draft.plan, askPerMemberMinor: tooMuch } } } }
+        : { ...r, request: { ...r.request, plan: { ...r.request.plan, askPerMemberMinor: tooMuch } } };
+      const result = await submitter.submit(odd);
+      assert.equal(result.kind, "refused", to);
+      assert.match(result.message, /asks each member/);
+      assert.equal(submitter.pending, null);
+      assert.equal(ledger.state.applied.length, 0);
+      assert.equal(ledger.state.groups.size, 0);
+      assert.equal(ledger.state.calls.length, 1);
+    }
+  });
+
+  test("an ask whose reply was lost is sent again as it was, and made once", async () => {
+    const { ledger, submitter } = setup();
+    ledger.state.script.push({ after: "network" });
+    const r = reviewFor({ group: NEW_GROUP, groupName: "Trip", amount: "12000", ask: "3000" });
+    assert.equal((await submitter.submit(r)).kind, "uncertain");
+    assert.equal((await submitter.retry()).kind, "done");
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual(b.body, a.body);
+    assert.equal(b.body.plan.askPerMemberMinor, 300000);
     assert.equal(ledger.state.applied.length, 1);
   });
 
