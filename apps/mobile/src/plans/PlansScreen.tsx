@@ -1,39 +1,381 @@
-import { Link } from "expo-router";
-import { Pressable, Text } from "react-native";
+import { myPlans, type MyPlan, type PlanResource } from "@kitty/core";
+import { formatMoney } from "@kitty/money";
+import { Link, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, BackHandler, Pressable, Text, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import Svg, { Path } from "react-native-svg";
+import { Button } from "../components/Button";
+import { ErrorBanner } from "../components/ErrorBanner";
+import { Icon } from "../components/Icon";
 import { OfflineNote } from "../components/OfflineNote";
 import { Card, LoadState, Screen } from "../components/Screen";
 import { useGroupBalances } from "../home/useGroupBalances";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
+import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useReloadOnReturn } from "../hooks/useReloadOnReturn";
+import { useLedger } from "../ledger";
+import { readCache, writeCache } from "../offline/cache";
 import { useOffline } from "../offline/OfflineProvider";
-import { font, makeStyles, radius, space } from "../theme";
+import { font, makeStyles, radius, space, useColors } from "../theme";
+import { ListScreen } from "./ListScreen";
+import {
+  createFeedLoader, FEED_MESSAGES, findRow, keyOf, localDay, planFeed, PLANS_CACHE, withConfirmed, type FeedRow, type PlanReactions,
+  type PlanTarget,
+} from "./planFeed";
+import { PaidCheck, PlannerKitty, PotBar, Scribble, usePlanReaction, type Playing } from "./PlannerKitty";
+
+export const feedMoney = { format: formatMoney };
+
+type FeedState = { user: string | null; plans: MyPlan[] | null; savedAt: number | null; error: string | null; loading: boolean };
+const nothing = (user: string | null): FeedState => ({ user, plans: null, savedAt: null, error: null, loading: true });
+
+export type PlanFeed = Omit<FeedState, "user"> & {
+  reload(): Promise<void>;
+  /** Shows `plan` as the ledger confirmed it in reply to a save, here and in the phone's copy, until the next read. */
+  confirmed(groupId: string, plan: PlanResource): void;
+};
 
 /**
- * The Plans tab: each of my groups opens its planning board. Plans across groups wait for the cross-group endpoint
- * (phase 3); until then this is only the way in, with no balances.
+ * The signed-in account's plans from /me/plans, for the Plans tab and Home's Next up. Saved on the phone for that account
+ * only; without a connection it shows that copy and when it was saved. Only the newest read lands, and a read answering
+ * after the account changed is dropped unseen and unsaved. Reads again after a sync sent something.
  */
-export default function PlansScreen() {
+export function usePlanFeed(): PlanFeed {
+  const ledger = useLedger();
+  const { userKey, version } = useOffline();
+  const [state, setState] = useState<FeedState>(() => nothing(userKey));
+  const loader = useMemo(
+    () =>
+      userKey === null
+        ? null
+        : createFeedLoader({
+            fetch: () => myPlans(ledger),
+            store: { read: () => readCache<unknown>(userKey, PLANS_CACHE), write: (plans) => writeCache(userKey, PLANS_CACHE, plans) },
+            warn: (message, e) => console.warn(message, e),
+          }),
+    [ledger, userKey],
+  );
+  useEffect(() => () => loader?.close(), [loader]);
+
+  const update = useCallback((user: string | null, change: (was: FeedState) => Partial<FeedState>) => {
+    setState((was) => {
+      const base = was.user === user ? was : nothing(user);
+      return { ...base, ...change(base) };
+    });
+  }, []);
+
+  const reload = useCallback(async () => {
+    if (!loader) return;
+    const user = userKey;
+    update(user, () => ({ loading: true }));
+    const outcome = await loader.load();
+    if (!outcome) return; // overtaken by a newer read, or the account is gone
+    update(user, () =>
+      outcome.kind === "fresh" ? { plans: outcome.plans, savedAt: null, error: null, loading: false }
+      : outcome.kind === "cached" ? { plans: outcome.plans, savedAt: outcome.savedAt, error: outcome.error, loading: false }
+      : { error: outcome.error, loading: false },
+    );
+  }, [loader, userKey, update]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  const firstVersion = useRef(version);
+  useEffect(() => {
+    if (version !== firstVersion.current) void reload();
+  }, [version, reload]);
+
+  const mine = state.user === userKey ? state : nothing(userKey);
+  const shown = useRef(mine.plans);
+  shown.current = mine.plans;
+  const confirmed = useCallback((groupId: string, plan: PlanResource) => {
+    if (userKey === null || shown.current === null) return;
+    const next = withConfirmed(shown.current, groupId, plan);
+    update(userKey, () => ({ plans: next }));
+    void writeCache(userKey, PLANS_CACHE, next).catch((e) => console.warn("plans: couldn't save the copy", e));
+  }, [userKey, update]);
+
+  return { plans: mine.plans, savedAt: mine.savedAt, error: mine.error, loading: mine.loading, reload, confirmed };
+}
+
+export type PlansScreenProps = {
+  /** A plan to open once the feed has it (Home's Next up): both, or neither. */
+  groupId?: string;
+  planId?: string;
+  /** Opens a plan that isn't a list. Until its details screen exists, the group's planning board opens. */
+  onOpenPlan?: (target: PlanTarget) => void;
+  /** Starts a plan. Until that flow exists, the person picks one of their groups' planning boards (or starts a group). */
+  onStartPlan?: () => void;
+  /** The target was opened, or found missing: it isn't opened again. */
+  onTargetHandled?: () => void;
+  /** Where confirmed saves come from; the app's one queue by default. */
+  reactions?: PlanReactions;
+};
+
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
+
+/** The Plans tab. Home's Next up opens it with ?groupId=…&planId=…. */
+export default function PlansRoute() {
+  const params = useLocalSearchParams<{ groupId?: string | string[]; planId?: string | string[] }>();
+  const router = useRouter();
+  const navigation = useNavigation();
+  // The design's own big title and Kitty take the place of the tab's header.
+  useLayoutEffect(() => navigation.setOptions({ headerShown: false }), [navigation]);
+  const handled = useCallback(() => router.setParams({ groupId: undefined, planId: undefined }), [router]);
+  return <PlansScreen groupId={one(params.groupId)} planId={one(params.planId)} onTargetHandled={handled} />;
+}
+
+/**
+ * Every plan I'm in across my groups (phase 5): Needs you, then On track, as the ledger orders them. A list opens right
+ * here, with a way back (Android's back too); other plans open through `onOpenPlan`. After a save the ledger confirmed,
+ * Kitty reacts on its row, once.
+ */
+export function PlansScreen(props: PlansScreenProps) {
+  const { userKey } = useOffline();
+  // Another account is another screen: no list, notice, target or reaction carries over.
+  return <PlansView key={userKey ?? ""} {...props} />;
+}
+
+function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, reactions }: PlansScreenProps) {
   const styles = useStyles();
-  const { syncNow, online } = useOffline();
-  const { groups } = useGroupBalances();
-  const pull = usePullToRefresh(() => syncNow().finally(() => groups.reload()));
-  useReloadOnReturn(groups.reload); // back from a planning board or a new group
+  const c = useColors();
+  const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { userKey, online, syncNow } = useOffline();
+  const feed = usePlanFeed();
+  const { reload, confirmed } = feed;
+  const reduceMotion = useReduceMotion();
+  const [open, setOpen] = useState<{ groupId: string; planId: string } | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const today = localDay(new Date());
+  const model = useMemo(() => (feed.plans === null ? null : planFeed(feed.plans, { money: feedMoney, today })), [feed.plans, today]);
+  const pull = usePullToRefresh(() => syncNow().finally(reload));
+  useReloadOnReturn(reload); // back from a planning board or a new group
+
+  const playing = usePlanReaction({
+    user: userKey,
+    paused: open !== null, // a list added to while open reacts once the feed is back
+    reduceMotion,
+    reactions,
+    onStart: (r) => {
+      confirmed(r.groupId, r.plan);
+      void reload();
+    },
+  });
+
+  const openRow = useCallback(
+    ({ groupId: group, planId: plan, kind }: PlanTarget) => {
+      setNotice(null);
+      setChoosing(false);
+      if (kind === "list") setOpen({ groupId: group, planId: plan });
+      else if (onOpenPlan) onOpenPlan({ groupId: group, planId: plan, kind });
+      else router.push(`/groups/${group}/planning`);
+    },
+    [onOpenPlan, router],
+  );
+
+  const close = useCallback(() => {
+    setOpen(null);
+    void reload(); // what was ticked or added there
+  }, [reload]);
+
+  useEffect(() => {
+    if (!open) return;
+    const back = BackHandler.addEventListener("hardwareBackPress", () => {
+      close();
+      return true;
+    });
+    return () => back.remove();
+  }, [open, close]);
+
+  // Home's target opens once the feed has it; one it never has is said once the ledger has answered.
+  const handled = useRef<string | null>(null);
+  useEffect(() => {
+    if (!groupId || !planId) {
+      handled.current = null;
+      return;
+    }
+    const key = keyOf(groupId, planId);
+    if (handled.current === key || model === null) return;
+    const row = findRow(model, groupId, planId);
+    if (!row && feed.loading) return;
+    handled.current = key;
+    if (row) openRow(row);
+    else setNotice(FEED_MESSAGES.missing);
+    onTargetHandled?.();
+  }, [groupId, planId, model, feed.loading, openRow, onTargetHandled]);
+
+  if (open) {
+    return (
+      <View style={styles.page}>
+        <View style={[styles.backBar, { paddingTop: insets.top + space.sm }]}>
+          <Pressable accessibilityRole="button" accessibilityLabel="Back to Plans" onPress={close} hitSlop={12} style={styles.back}>
+            <Icon name="back" color={c.text} size={22} />
+            <Text style={styles.backText}>Plans</Text>
+          </Pressable>
+        </View>
+        <ListScreen groupId={open.groupId} planId={open.planId} />
+      </View>
+    );
+  }
+
+  const reaction = playing?.reaction ?? null;
+  const away = playing !== null && playing.timing.animate && reaction?.kind !== "check"; // Kitty's down on a row
+  const cheering = reaction?.kind === "pencil" && reaction.celebrate && !playing!.timing.animate;
+  const start = () => (onStartPlan ? onStartPlan() : setChoosing((was) => !was));
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
-      {groups.offlineSince !== null && <OfflineNote since={groups.offlineSince} />}
-      {!online && <Text style={styles.muted}>Planning needs a connection</Text>}
+      <View style={[styles.header, { paddingTop: insets.top }]}>
+        <Text accessibilityRole="header" style={styles.h1}>Plans</Text>
+        <View style={styles.headerEnd}>
+          <View style={away ? styles.away : undefined} testID={away ? "header-kitty-away" : cheering ? "header-kitty-cheering" : "header-kitty"}>
+            <PlannerKitty size={56} glasses={cheering ? "off" : "on"} />
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Start a plan"
+            accessibilityState={onStartPlan ? undefined : { expanded: choosing }}
+            onPress={start}
+            hitSlop={6}
+            style={({ pressed }) => [styles.start, pressed && styles.startPressed]}
+          >
+            <Text style={styles.startText}>＋ Start a plan</Text>
+          </Pressable>
+        </View>
+      </View>
+
+      {choosing && <StartChooser online={online} />}
+      {feed.savedAt !== null && feed.error === null && <OfflineNote since={feed.savedAt} />}
+      {notice && (
+        <View style={styles.notice} accessibilityRole="alert">
+          <Text style={styles.sub}>{notice}</Text>
+        </View>
+      )}
+
+      {model === null ? (
+        feed.error && !feed.loading ? (
+          <View style={styles.center}>
+            <ErrorBanner message={feed.error} />
+            <Button title="Try again" variant="secondary" onPress={() => void reload()} />
+          </View>
+        ) : (
+          <View style={styles.center}>
+            <ActivityIndicator accessibilityLabel="Loading your plans" />
+          </View>
+        )
+      ) : (
+        <>
+          <ErrorBanner message={feed.error} />
+          {model.needsYou.length === 0 && model.onTrack.length === 0 ? (
+            <Card>
+              <Text style={styles.empty}>{FEED_MESSAGES.empty}</Text>
+            </Card>
+          ) : (
+            <>
+              {model.needsYou.length > 0 && (
+                <Section title="Needs you" count={model.needsYou.length}>
+                  {model.needsYou.map((row, i) => (
+                    <PlanRow key={row.key} row={row} last={i === model.needsYou.length - 1} playing={playing} onPress={openRow} />
+                  ))}
+                </Section>
+              )}
+              {model.onTrack.length > 0 && (
+                <Section title="On track">
+                  {model.onTrack.map((row, i) => (
+                    <PlanRow key={row.key} row={row} last={i === model.onTrack.length - 1} playing={playing} onPress={openRow} />
+                  ))}
+                </Section>
+              )}
+            </>
+          )}
+        </>
+      )}
+    </Screen>
+  );
+}
+
+function Section({ title, count, children }: { title: string; count?: number; children: ReactNode }) {
+  const styles = useStyles();
+  const said = count === undefined ? title : `${title}, ${count === 1 ? "1 plan" : `${count} plans`}`;
+  return (
+    <View>
+      <View style={styles.h2Row} accessible accessibilityRole="header" accessibilityLabel={said}>
+        <Text style={styles.h2}>{title}</Text>
+        {count !== undefined && <Text style={styles.count}>{count}</Text>}
+      </View>
+      {children}
+    </View>
+  );
+}
+
+const ICON_PATHS: Record<string, string> = {
+  bill: "M5 16h14l-2-4V9a5 5 0 0 0-10 0v3zM10 19q2 3 4 0",
+  pot: "M3 11h18q-1 9-9 9t-9-9M9 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
+  list: "M5 6h14v15H5zM9 4h6v4H9zM8 14l3 3 5-6",
+  budget: "M4 7h16v13H4zM7 4h10M9 13h6",
+};
+
+function PlanRow({ row, last, playing, onPress }: { row: FeedRow; last: boolean; playing: Playing | null; onPress: (row: FeedRow) => void }) {
+  const styles = useStyles();
+  const c = useColors();
+  const mine = playing !== null && playing.reaction.key === row.key ? playing : null;
+  const reaction = mine?.reaction ?? null;
+  const ink = row.needsYou ? c.brand700 : c.owed;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={row.label}
+      accessibilityHint={row.kind === "list" ? "Opens the list" : "Opens the plan"}
+      onPress={() => onPress(row)}
+      style={({ pressed }) => [styles.row, last && styles.lastRow, pressed && styles.pressed]}
+    >
+      <View style={styles.line}>
+        <View style={[styles.tile, { backgroundColor: row.needsYou ? c.brand100 : c.successBg }]}>
+          <Svg width={23} height={23} viewBox="0 0 24 24" accessible={false}>
+            <Path d={ICON_PATHS[row.kind] ?? ICON_PATHS.list!} fill="none" stroke={ink} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
+          </Svg>
+          {reaction?.kind === "check" && <PaidCheck animate={mine!.timing.animate} />}
+        </View>
+        <View style={styles.middle}>
+          <Text style={styles.title}>{row.title}</Text>
+          <Text style={styles.sub}>{row.subtitle}</Text>
+        </View>
+        <View style={styles.end}>
+          {row.amount !== null && <Text style={styles.amount}>{row.amount}</Text>}
+          {row.note !== null && <Text style={styles.sub}>{row.kind === "list" ? `${row.note} ›` : row.note}</Text>}
+        </View>
+      </View>
+      {row.progress !== null && (
+        <PotBar fraction={row.progress.fraction} pencil={reaction?.kind === "pencil" ? reaction : null} timing={mine?.timing ?? null} />
+      )}
+      {reaction?.kind === "scribble" && <Scribble timing={mine!.timing} />}
+    </Pressable>
+  );
+}
+
+/** Start a plan, until its own flow comes: one of my groups' planning boards, or a new group when I have none. */
+function StartChooser({ online }: { online: boolean }) {
+  const styles = useStyles();
+  const { groups } = useGroupBalances();
+  return (
+    <Card>
+      <Text style={styles.title}>Start a plan with</Text>
+      {!online && <Text style={styles.sub}>Planning needs a connection</Text>}
       <LoadState state={groups}>
         {(list) =>
           list.length === 0 ? (
-            <Card>
-              <Text style={styles.muted}>No groups to plan with yet. Start one for your flat, a trip or a dinner.</Text>
+            <>
+              <Text style={styles.sub}>No groups to plan with yet. Start one for your flat, a trip or a dinner.</Text>
               <Link href="/groups/new" asChild disabled={!online}>
                 <Pressable accessibilityRole="button" accessibilityLabel="New group" accessibilityState={{ disabled: !online }} disabled={!online} hitSlop={12}>
                   <Text style={[styles.link, !online && styles.off]}>New group</Text>
                 </Pressable>
               </Link>
-            </Card>
+            </>
           ) : (
             list.map((g) => (
               <Link key={g.id} href={`/groups/${g.id}/planning`} asChild disabled={!online}>
@@ -42,25 +384,49 @@ export default function PlansScreen() {
                   accessibilityLabel={`Plan with ${g.name}`}
                   accessibilityState={{ disabled: !online }}
                   disabled={!online}
-                  style={({ pressed }) => [styles.row, pressed && styles.pressed]}
+                  hitSlop={6}
+                  style={({ pressed }) => [styles.choice, pressed && styles.pressed]}
                 >
-                  <Text style={[styles.name, !online && styles.off]}>{g.name}</Text>
-                  <Text style={styles.muted}>Open the planning board</Text>
+                  <Text style={[styles.link, !online && styles.off]}>{g.name}</Text>
                 </Pressable>
               </Link>
             ))
           )
         }
       </LoadState>
-    </Screen>
+    </Card>
   );
 }
 
 const useStyles = makeStyles((c) => ({
-  muted: { fontSize: font.sm, color: c.muted },
+  page: { flex: 1, backgroundColor: c.bg },
+  backBar: { paddingHorizontal: space.lg, paddingBottom: space.xs, backgroundColor: c.bg },
+  back: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44, alignSelf: "flex-start" },
+  backText: { fontSize: font.base, fontWeight: "600", color: c.text },
+  header: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" },
+  h1: { fontSize: font.title, fontWeight: "700", letterSpacing: -1.5, color: c.text },
+  headerEnd: { flexDirection: "row", alignItems: "flex-end", gap: space.xs, flexShrink: 1 },
+  away: { opacity: 0 },
+  start: { minHeight: 44, justifyContent: "center", paddingHorizontal: space.lg, borderRadius: 30, backgroundColor: c.brand600, marginBottom: space.xs },
+  startPressed: { opacity: 0.85 },
+  startText: { fontSize: font.sm, fontWeight: "600", color: c.onBrand },
+  notice: { paddingVertical: space.sm, paddingHorizontal: space.md, borderRadius: radius.field, backgroundColor: c.border },
+  center: { gap: space.md, paddingVertical: space.xxl, alignItems: "stretch", justifyContent: "center" },
+  empty: { fontSize: font.base, color: c.muted, textAlign: "center" },
+  h2Row: { flexDirection: "row", alignItems: "center", gap: space.sm, marginTop: space.sm, marginBottom: space.xs },
+  h2: { fontSize: font.lg, fontWeight: "700", letterSpacing: -0.6, color: c.text },
+  count: { fontSize: font.sm, fontWeight: "600", color: c.brand700, backgroundColor: c.brand100, paddingHorizontal: space.sm, paddingVertical: 2, borderRadius: 20, overflow: "hidden" },
+  row: { paddingVertical: space.lg, borderBottomWidth: 1, borderColor: c.border },
+  lastRow: { borderBottomWidth: 0 },
+  pressed: { backgroundColor: c.brand50 },
+  line: { flexDirection: "row", alignItems: "center", gap: space.md },
+  tile: { width: 40, height: 40, borderRadius: 15, alignItems: "center", justifyContent: "center" },
+  middle: { flex: 1, gap: space.xs },
+  end: { alignItems: "flex-end", gap: space.xs, flexShrink: 1, maxWidth: "45%" },
+  title: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text },
+  amount: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text, textAlign: "right" },
+  sub: { fontSize: font.sm, color: c.muted },
+  choice: { minHeight: 44, justifyContent: "center", borderRadius: radius.field },
   link: { color: c.brand600, fontSize: font.base, fontWeight: "600" },
   off: { color: c.faint },
-  row: { backgroundColor: c.card, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, padding: space.lg, gap: space.xs },
-  pressed: { backgroundColor: c.brand50 },
-  name: { fontSize: font.base, fontWeight: "600", color: c.text },
 }));

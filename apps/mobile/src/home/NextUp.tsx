@@ -1,6 +1,10 @@
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { Pressable, Text, View } from 'react-native';
+import { useRouter } from 'expo-router';
 
+import { useReloadOnReturn } from '../hooks/useReloadOnReturn';
+import { localDay, nextUpItems, planFeed } from '../plans/planFeed';
+import { feedMoney, usePlanFeed } from '../plans/PlansScreen';
 import { font, makeStyles, space } from '../theme';
 
 export type NextUpItem = {
@@ -62,4 +66,26 @@ export function NextUp({ items, onOpen }: Props) {
       })}
     </View>
   );
+}
+
+/**
+ * Next up on Home: what needs me from the Plans tab's own feed (/me/plans, offline copy included), in the ledger's
+ * order. Pressing one opens it on the Plans tab. Shows nothing until there's something to show, and no load errors:
+ * the Plans tab has those.
+ */
+export function HomeNextUp() {
+  const router = useRouter();
+  const feed = usePlanFeed();
+  useReloadOnReturn(feed.reload);
+  const today = localDay(new Date());
+  const model = useMemo(() => (feed.plans === null ? null : planFeed(feed.plans, { money: feedMoney, today })), [feed.plans, today]);
+  const items = useMemo(() => (model === null ? [] : nextUpItems(model)), [model]);
+  const open = useCallback(
+    (id: string) => {
+      const row = model?.needsYou.find((r) => r.key === id);
+      if (row) router.navigate({ pathname: '/plans', params: { groupId: row.groupId, planId: row.planId } });
+    },
+    [model, router],
+  );
+  return <NextUp items={items} onOpen={open} />;
 }
