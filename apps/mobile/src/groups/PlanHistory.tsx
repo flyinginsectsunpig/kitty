@@ -77,12 +77,33 @@ export function planHistoryLine(e: PlanEvent, plan: Pick<PlanResource, "title" |
   }
 }
 
-/** Reads the group's plans, then each one's history; one that can't be read is counted, not guessed at. */
-export async function readPlanHistory(ledger: LedgerClient, groupId: string, people: HistoryPeople): Promise<PlanHistory> {
+/** At most this many plans' histories are read at once, so a group with many plans doesn't send them all together. */
+export const HISTORY_READS = 4;
+
+/**
+ * Reads the group's plans, then each one's history, a few at a time; one that can't be read is counted, not guessed at.
+ * Once `current` says the read is no longer wanted, no further history is asked for and the answer is null.
+ */
+export async function readPlanHistory(ledger: LedgerClient, groupId: string, people: HistoryPeople, current: () => boolean = () => true): Promise<PlanHistory | null> {
   const plans = planResources(ledger, groupId, randomUUID);
   const board = await plans.list();
+  if (!current()) return null;
   const ids = [...new Set(board.plans.map((p) => p.id))];
-  const reads = await Promise.allSettled(ids.map((id) => plans.get(id)));
+  // Each answer keeps its plan's place in the list, whichever comes back first.
+  const reads: PromiseSettledResult<PlanResourceDetail>[] = [];
+  let next = 0;
+  const reader = async () => {
+    while (next < ids.length && current()) {
+      const i = next++;
+      try {
+        reads[i] = { status: "fulfilled", value: await plans.get(ids[i]!) };
+      } catch (reason) {
+        reads[i] = { status: "rejected", reason };
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(HISTORY_READS, ids.length) }, () => reader()));
+  if (!current()) return null;
   const seen = new Set<string>();
   const entries: PlanHistoryEntry[] = [];
   let missing = 0;
@@ -105,28 +126,27 @@ export async function readPlanHistory(ledger: LedgerClient, groupId: string, peo
   return { entries, missing };
 }
 
-/** The history, read the first time `wanted` is true and again on `reload`; only the newest read lands. */
+/** The history, read each time `wanted` turns true and again on `reload`; only the newest read lands. */
 export function usePlanHistory(groupId: string, people: HistoryPeople, wanted: boolean): Loaded<PlanHistory> {
   const ledger = useLedger();
   const [state, setState] = useState<Omit<Loaded<PlanHistory>, "reload">>({ data: null, error: null, notFound: false, loading: false });
-  const latest = useRef(0);
-  const live = useRef(true);
-  useEffect(() => {
-    live.current = true;
-    return () => {
-      live.current = false;
-    };
-  }, []);
+  const latest = useRef(0); // a newer read, or none being wanted any more, stops the one before from asking for more
+  useEffect(
+    () => () => {
+      latest.current++;
+    },
+    [],
+  );
   const peopleNow = useRef(people);
   peopleNow.current = people;
 
   const reload = useCallback(async () => {
     const request = ++latest.current;
-    const current = () => live.current && request === latest.current;
+    const current = () => request === latest.current;
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
-      const data = await readPlanHistory(ledger, groupId, peopleNow.current);
-      if (current()) setState({ data, error: null, notFound: false, loading: false });
+      const data = await readPlanHistory(ledger, groupId, peopleNow.current, current);
+      if (data && current()) setState({ data, error: null, notFound: false, loading: false });
     } catch (e) {
       if (!current()) return;
       if (e instanceof PlanRequestError && e.kind === "not-found") setState((s) => ({ ...s, notFound: true, loading: false }));
@@ -134,11 +154,14 @@ export function usePlanHistory(groupId: string, people: HistoryPeople, wanted: b
     }
   }, [ledger, groupId]);
 
-  const asked = useRef(false);
+  // Opening the filter reads it afresh (again after Group activity); closing it, another group or leaving the screen
+  // supersedes whatever was still being read.
   useEffect(() => {
-    if (!wanted || asked.current) return;
-    asked.current = true;
+    if (!wanted) return;
     void reload();
+    return () => {
+      latest.current++;
+    };
   }, [wanted, reload]);
 
   return { ...state, reload };

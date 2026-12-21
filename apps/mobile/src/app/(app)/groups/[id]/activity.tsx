@@ -11,6 +11,7 @@ import { ListCard } from "../../../../groups/ListCard";
 import { HISTORY_MESSAGES, usePlanHistory } from "../../../../groups/PlanHistory";
 import { useLoad } from "../../../../hooks/useLoad";
 import { usePullToRefresh } from "../../../../hooks/usePullToRefresh";
+import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
 import { font, makeStyles, SNUG, space, useColors } from "../../../../theme";
 
@@ -43,8 +44,9 @@ export default function ActivityScreen() {
     () => loadActivity((before) => ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: group.id }, query: { limit: 100, before } } }), people),
     [ledger, group.id],
   );
-  // Plans keep their own history, read only once it's asked for.
+  // Plans keep their own history, read only when it's asked for: each time the filter opens, and on coming back to it.
   const history = usePlanHistory(group.id, group, show === "plans");
+  useReloadOnReturn(() => (show === "plans" ? history.reload() : Promise.resolve()));
   const pull = usePullToRefresh(() => (show === "plans" ? history.reload() : feed.reload()));
   const lines = (feed.data ?? []).flatMap((a) => {
     const line = activityLine(a, people);

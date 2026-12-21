@@ -2,14 +2,14 @@ import Plans from "../src/app/(app)/(tabs)/plans";
 import { FEED_MESSAGES } from "../src/plans/planFeed";
 import { localToday, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
-import { useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import { writeCache } from "../src/offline/cache";
-import { HISTORY_MESSAGES } from "../src/groups/PlanHistory";
+import { HISTORY_MESSAGES, HISTORY_READS } from "../src/groups/PlanHistory";
 import { PLANS_CACHE } from "../src/plans/planFeed";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { G, group, groupRoutes, ME, SAM } from "./support/group";
@@ -360,6 +360,172 @@ describe("Activity's Plans filter", () => {
     } finally {
       histories[POWER] = histories[POWER]!.slice(1);
     }
+  });
+
+  const detailOf = (plan: PlanResource, activity: unknown[]) =>
+    json(200, { version: 7, currency: "ZAR", month: "2026-12", meId: ME, plan, activity, missingRates: 0, items: null });
+  const board = (plans: PlanResource[]) =>
+    json(200, { version: 7, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, plans, missingRates: 0 });
+  /** More plans than are read at once, each with one payment today: only the ledger's order tells their entries apart. */
+  const nine = Array.from({ length: 9 }, (_, i) => resource({ id: `cccccccc-cccc-4ccc-8ccc-${String(i + 1).padStart(12, "0")}`, title: `Plan ${i + 1}`, claimedBy: null }));
+  const payment = (i: number) => event(String(100 + i), nine[i]!.id, "pay", SAM, 1000 * (i + 1), 0);
+  const paid = (i: number) => `Sam paid ${R(1000 * (i + 1))} for Plan ${i + 1}`;
+  const claim = event("6", POWER, "claim", ME, 0, 0);
+  const lists = (calls: { path: string }[]) => calls.filter((c) => c.path === `/groups/${G}/plans`).length;
+  /** Lets any answers already let go land, and anything they'd start, start. */
+  const settle = () => act(() => new Promise<void>((done) => require("timers").setTimeout(done, 50))); // the router's harness fakes the global timers
+
+  /** Holds each of the nine plans' history reads until it's let go, keeping count of how many were open at once. */
+  function gate() {
+    const open: { id: string; go: () => void }[] = [];
+    const started: string[] = [];
+    let most = 0;
+    const handlers: Record<string, Handler> = {
+      [`GET /groups/${G}/plans`]: () => board(nine),
+      ...Object.fromEntries(nine.map((plan, i) => [`GET /groups/${G}/plans/${plan.id}`, async () => {
+        started.push(plan.id);
+        await new Promise<void>((go) => {
+          open.push({ id: plan.id, go });
+          most = Math.max(most, open.length);
+        });
+        return detailOf(plan, [payment(i)]);
+      }])),
+    };
+    const letGo = (which: number) => act(async () => open.splice(which, 1)[0]!.go());
+    const letAllGo = () => act(async () => open.splice(0).forEach((o) => o.go()));
+    return { handlers, open, started, most: () => most, letGo, letAllGo };
+  }
+
+  test("at most four histories are read at once, and entries keep the ledger's order whichever answers first", async () => {
+    expect(HISTORY_READS).toBe(4);
+    const g = gate();
+    const { client, calls } = history(g.handlers);
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(g.open).toHaveLength(4));
+    for (let left = nine.length; left > 0; left--) {
+      expect(g.open).toHaveLength(Math.min(4, left));
+      await g.letGo(g.open.length - 1); // the newest one asked for answers first
+      await waitFor(() => expect(g.open).toHaveLength(Math.min(4, left - 1)));
+    }
+    await waitFor(() => expect(now()).toEqual(nine.map((_, i) => paid(i))));
+    expect(g.most()).toBe(4);
+    expect(g.started).toEqual(nine.map((p) => p.id)); // asked for in the ledger's order, each once
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  test("more plans than are read at once: a failing or vanished one doesn't hold up the rest", async () => {
+    const { client } = history({
+      [`GET /groups/${G}/plans`]: () => board(nine),
+      ...Object.fromEntries(nine.map((plan, i) => [
+        `GET /groups/${G}/plans/${plan.id}`,
+        () => (i === 1 ? json(500, { code: "server_error" }) : i === 4 ? json(404, { code: "not_found" }) : detailOf(plan, [payment(i)])),
+      ])),
+    });
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(now()).toEqual([0, 2, 3, 5, 6, 7, 8].map(paid)));
+    expect(screen.getByText(HISTORY_MESSAGES.partial(1))).toBeTruthy(); // the vanished one has nothing to show, not an error
+  });
+
+  test("an older read answering late never replaces a newer one", async () => {
+    const held: (() => void)[] = [];
+    const { client } = history({
+      [`GET /groups/${G}/plans/${POWER}`]: async () => {
+        if (held.length > 0) return detailOf(power, [claim, ...histories[POWER]!]);
+        await new Promise<void>((go) => held.push(go));
+        return detailOf(power, histories[POWER]!);
+      },
+    });
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(held).toHaveLength(1));
+    await refresh();
+    const newer = ["You claimed Electricity", lines.pay, lines.close, lines.add, lines.item, lines.start];
+    await waitFor(() => expect(now()).toEqual(newer));
+    await act(async () => held[0]!());
+    await settle();
+    expect(now()).toEqual(newer);
+  });
+
+  test("switching to Group activity stops asking for more; opening Plans again reads afresh from the top", async () => {
+    const g = gate();
+    const { client, calls } = history(g.handlers);
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(g.open).toHaveLength(4));
+    await fireEvent.press(screen.getByRole("radio", { name: "Group activity" }));
+    await g.letAllGo();
+    await settle();
+    expect(g.started).toHaveLength(4); // the other five were never asked for
+    expect(now()).toEqual([`Sam added Petrol, ${R(60000)}`]);
+
+    await choosePlans();
+    await waitFor(() => expect(g.open).toHaveLength(4));
+    expect(lists(calls)).toBe(2);
+    expect(g.started.slice(4)).toEqual(nine.slice(0, 4).map((p) => p.id));
+    for (let left = nine.length; left > 0; left--) {
+      await waitFor(() => expect(g.open).toHaveLength(Math.min(4, left)));
+      await g.letGo(0);
+    }
+    await waitFor(() => expect(now()).toEqual(nine.map((_, i) => paid(i))));
+    expect(g.started).toHaveLength(4 + nine.length);
+  });
+
+  test("leaving the screen stops asking for more", async () => {
+    const g = gate();
+    const { client } = history(g.handlers);
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(g.open).toHaveLength(4));
+    await screen.unmount();
+    await g.letAllGo();
+    await settle();
+    expect(g.started).toHaveLength(4);
+  });
+
+  test("opening Plans again after Group activity shows what's changed since", async () => {
+    let extra: unknown[] = [];
+    const { client, calls } = history({ [`GET /groups/${G}/plans/${POWER}`]: () => detailOf(power, [...extra, ...histories[POWER]!]) });
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(now()).toEqual([lines.pay, lines.close, lines.add, lines.item, lines.start]));
+    await fireEvent.press(screen.getByRole("radio", { name: "Group activity" }));
+    await waitFor(() => expect(now()).toEqual([`Sam added Petrol, ${R(60000)}`]));
+    extra = [claim];
+    await choosePlans();
+    await waitFor(() => expect(now()).toEqual(["You claimed Electricity", lines.pay, lines.close, lines.add, lines.item, lines.start]));
+    expect(lists(calls)).toBe(2);
+  });
+
+  test("coming back to the Plans filter reads it again; coming back to Group activity reads no plans", async () => {
+    let extra: unknown[] = [];
+    const { client, calls } = history({ [`GET /groups/${G}/plans/${POWER}`]: () => detailOf(power, [...extra, ...histories[POWER]!]) });
+    const leaveAndReturn = async () => {
+      await act(async () => router.push(`/groups/${G}/planning`));
+      await screen.findByText("The planning board");
+      await act(async () => router.back());
+    };
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await leaveAndReturn();
+    await waitFor(() => expect(screen.queryByText("The planning board")).toBeNull());
+    await settle();
+    expect(lists(calls)).toBe(0);
+
+    await choosePlans();
+    await waitFor(() => expect(now()).toHaveLength(5));
+    extra = [claim];
+    await leaveAndReturn();
+    await waitFor(() => expect(now()[0]).toBe("You claimed Electricity"));
+    expect(lists(calls)).toBe(2);
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
   });
 });
 
