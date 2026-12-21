@@ -101,11 +101,13 @@ function fakeLedger() {
   return { state, client: { POST } };
 }
 
-function setup() {
-  const ledger = fakeLedger();
+let operations = 0x1000; // every operation ID in the file is new, across screens as on a phone
+
+/** One list screen's submitter, over `ledger`: a second call on the same ledger is another screen or account on the phone. */
+function setup(ledger = fakeLedger()) {
   const made = [];
   const uuid = () => {
-    made.push(id(0x1000 + made.length));
+    made.push(id(operations++));
     return made[made.length - 1];
   };
   const plans = planResources(ledger.client, G, uuid);
@@ -343,8 +345,12 @@ describe("no answer", () => {
     assert.notEqual(ledger.state.calls[2].body.id, ledger.state.calls[0].body.id);
   });
 
-  test("still running or the server failing: kept for the same retry", async () => {
-    for (const reply of [{ status: 409, error: problem(409, "request_in_progress") }, { status: 503, error: "busy" }, { status: 500 }]) {
+  test("still running, the server failing, an empty reply or not looked at: kept for the same retry", async () => {
+    const replies = [
+      { status: 409, error: problem(409, "request_in_progress") }, { status: 503, error: "busy" }, { status: 500 }, { status: 200 },
+      { status: 401 }, { status: 408 }, { status: 429, error: problem(429, "too_many_requests") },
+    ];
+    for (const reply of replies) {
       const { ledger, submitter, shop } = setup();
       ledger.state.script.push(reply);
       const result = await submitter.submit(shop);
@@ -396,5 +402,36 @@ describe("definite answers", () => {
     assert.equal(submitter.pending, null);
     await turn();
     assert.equal(ledger.state.applied.length, 0);
+  });
+});
+
+describe("across screens and accounts", () => {
+  test("a landed shop whose reply was lost stays its screen's own, and no other screen or account can record it again", async () => {
+    const alice = setup();
+    alice.ledger.state.script.push({ after: "network" });
+    assert.equal((await alice.submitter.submit(alice.shop)).kind, "uncertain");
+    assert.equal(alice.ledger.state.applied.length, 1, "it landed");
+
+    // The next account (or this list opened again) starts with nothing pending: it can't resend what it never sent.
+    const bob = setup(alice.ledger);
+    assert.equal(bob.submitter.pending, null);
+    assert.throws(() => bob.submitter.retry(), /no shop waiting/);
+    // Even the very same review, under its own new operation ID, is checked against the list it saw, so it's never recorded twice.
+    assert.deepEqual(await bob.submitter.submit(alice.shop), { kind: "stale", message: MESSAGES.stale });
+    assert.notEqual(bob.made[0], alice.made[0]);
+    assert.equal(alice.ledger.state.applied.length, 1);
+    // Read afresh, the list has nothing ticked left to record.
+    const after = context({ detail: detail({ version: V + 1, items: [item(BREAD, "Bread", 0, false, null)] }) });
+    assert.deepEqual(review(after, draft(), money), { error: MESSAGES.nothing });
+
+    // The first screen's retry is still its own frozen request, and gets the ledger's stored answer.
+    const again = await alice.submitter.retry();
+    assert.equal(again.kind, "done");
+    assert.equal(again.detail.version, V + 1);
+    const sent = alice.ledger.state.calls.filter((c) => c.headers["Idempotency-Key"] === alice.made[0]);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1].body, sent[0].body);
+    assert.equal(alice.ledger.state.applied.length, 1);
+    assert.equal(bob.submitter.pending, null);
   });
 });

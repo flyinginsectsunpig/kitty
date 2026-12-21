@@ -1,3 +1,4 @@
+import { formatMoney } from "@kitty/money";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
@@ -8,6 +9,7 @@ import { listCacheName } from "../src/offline/listTicks";
 import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { readJson, writeJson } from "../src/offline/storage";
 import { ListScreen } from "../src/plans/ListScreen";
+import { MESSAGES } from "../src/plans/listCheckoutModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
 import { fakeAccessToken } from "./support/token";
@@ -92,6 +94,7 @@ afterEach(() => {
 const G = "11111111-1111-4111-8111-111111111111";
 const P = "22222222-2222-4222-8222-222222222222";
 const ME = "33333333-3333-4333-8333-333333333333";
+const BOB = "33333333-3333-4333-8333-333333333334";
 const MILK = "44444444-4444-4444-8444-444444444441";
 const EGGS = "44444444-4444-4444-8444-444444444442";
 const base = `/groups/${G}/plans/${P}`;
@@ -160,6 +163,17 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
       position: state.items.length, ticked: false })),
     [`PUT ${base}/items/order`]: write((body) => {
       state.items = (body.itemIds as string[]).map((id, position) => ({ ...state.items.find((i) => i.id === id)!, position }));
+    }),
+    // Done shopping: the group and its plans as the checkout reads them, and the checkout taking the ticked items off.
+    [`GET /groups/${G}`]: async () => reach() ?? json(200, {
+      id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind: "standard", coordinatorMemberId: null,
+      members: [ME, BOB].map((id, n) => ({ id, displayName: n === 0 ? "Alice" : "Bob", userId: id, isPlaceholder: false, paymentDetails: null })),
+    }),
+    [`GET /groups/${G}/plans`]: async () => reach() ?? json(200, {
+      version: state.version, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, missingRates: 0, plans: [detail().plan],
+    }),
+    [`POST ${base}/checkout`]: write(() => {
+      state.items = state.items.filter((i) => !i.ticked).map((i, position) => ({ ...i, position }));
     }),
   };
   for (const item of state.items) {
@@ -483,5 +497,130 @@ describe("switching accounts", () => {
     expect(screen.getByLabelText("New item").props.value).toBe("Butter");
     expect((await readCache<typeof cachedMilk>("alice", listCacheName(G, P)))?.data.version).toBe(7);
     expect((await readCache<typeof cachedMilk>("bob", listCacheName(G, P)))?.data.version).toBe(7);
+  });
+});
+
+describe("done shopping", () => {
+  const R = (minor: number) => formatMoney(minor, "ZAR");
+  const checkouts = (s: ReturnType<typeof listServer>) => s.calls.filter((c) => c.method === "POST" && c.path === `${base}/checkout`);
+  const done = () => screen.getByRole("button", { name: "Done shopping" });
+  const waitingShop = "Your last shop is waiting for an answer.";
+
+  /** Opens Done shopping and confirms R 184,50 split by the group's default. */
+  async function shop() {
+    await waitFor(() => expect(done()).not.toBeDisabled());
+    await fireEvent.press(done());
+    await fireEvent.changeText(await screen.findByLabelText("Total paid"), "184,50");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    await fireEvent.press(await screen.findByRole("button", { name: `Record the shop: ${R(18450)}` }));
+  }
+
+  test("records what's ticked as one shop, split by the group's default, and keeps the rest on the list", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await shop();
+    expect(await screen.findByText(`Shop recorded: ${R(18450)} · Split equally between you and Bob.`)).toBeTruthy();
+    expect(names()).toEqual(["Milk"]);
+    expect(checkouts(server)).toHaveLength(1);
+    const [call] = checkouts(server);
+    expect(call!.body).toEqual({
+      id: expect.any(String), version: 7, mode: "split", amountMinor: 18450, date: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/),
+      tickedIds: [EGGS], weights: { [ME]: 1, [BOB]: 1 }, potId: null, budgetId: null, note: null,
+    });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    await waitFor(async () => expect((await readCache<typeof cachedMilk>("alice", listCacheName(G, P)))?.data.version).toBe(8));
+    expect(JSON.stringify(await readCache("alice", listCacheName(G, P)))).not.toMatch(/Minor|18450|weights/); // no money on the phone
+    expect(done()).toBeDisabled();
+    expect(screen.getByText(MESSAGES.nothing)).toBeTruthy();
+  });
+
+  test("needs a connection", async () => {
+    await writeCache("alice", listCacheName(G, P), { ...cachedMilk, items: [{ ...cachedMilk.items[0]!, ticked: true }] });
+    const server = listServer();
+    server.state.down = true;
+    await mount(server, { online: false });
+    await screen.findByText(/^Offline · last updated/);
+    expect(done()).toBeDisabled();
+    expect(screen.getByText(MESSAGES.offline)).toBeTruthy();
+  });
+
+  test("needs something ticked", async () => {
+    await mount(listServer([{ id: MILK, text: "Milk" }]));
+    await screen.findByRole("checkbox", { name: "Milk" });
+    expect(done()).toBeDisabled();
+    expect(screen.getByText(MESSAGES.nothing)).toBeTruthy();
+  });
+
+  test("waits for every tick to sync first", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.press(box("Milk"));
+    expect(await screen.findByText(MESSAGES.waiting)).toBeTruthy();
+    expect(done()).toBeDisabled();
+    await act(async () => release());
+    await waitFor(() => expect(done()).not.toBeDisabled());
+    expect(checkouts(server)).toHaveLength(0);
+  });
+
+  test("a lost reply: only the same shop goes again, even after the form was closed", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    server.state.dropNextWrite = true;
+    await shop();
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByText(waitingShop)).toBeTruthy();
+    expect(names()).toEqual(["Milk", "Eggs"]);
+
+    await fireEvent.press(done());
+    expect(screen.queryByLabelText("Total paid")).toBeNull();
+    await fireEvent.press(await screen.findByRole("button", { name: "Send the same shop again" }));
+    expect(await screen.findByText(`Shop recorded: ${R(18450)} · Split equally between you and Bob.`)).toBeTruthy();
+    const [first, second] = checkouts(server);
+    expect(checkouts(server)).toHaveLength(2);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(names()).toEqual(["Milk"]);
+    expect(screen.queryByText(waitingShop)).toBeNull();
+  });
+
+  test("the next account never sees or sends the last one's unanswered shop", async () => {
+    const server = listServer();
+    const { switchTo } = await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    server.state.dropNextWrite = true;
+    await shop();
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+
+    await switchTo("bob");
+    await screen.findByRole("checkbox", { name: "Milk" });
+    expect(screen.queryByText(MESSAGES.uncertain)).toBeNull();
+    expect(screen.queryByText(waitingShop)).toBeNull();
+    expect(checkouts(server)).toHaveLength(1);
+
+    await shop(); // bob's own: a new form and a new operation, never alice's retry
+    expect(await screen.findByText(/^Shop recorded: /)).toBeTruthy();
+    const [alice, bob] = checkouts(server);
+    expect(checkouts(server)).toHaveLength(2);
+    expect(bob!.body.id).not.toBe(alice!.body.id);
+    expect(bob!.headers.get("Idempotency-Key")).toBe(bob!.body.id);
+  });
+
+  test("removed from the group on the way in: the list is gone and nothing is sent", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(server.gets()).toBe(2)); // the load, then the hub's catch-up: removed only after both
+    await waitFor(() => expect(done()).not.toBeDisabled());
+    server.state.member = false;
+    await fireEvent.press(done());
+    expect(await screen.findByText("This list is no longer available.")).toBeTruthy();
+    expect(checkouts(server)).toHaveLength(0);
+    await waitFor(async () => expect(await readCache("alice", listCacheName(G, P))).toBeNull());
   });
 });

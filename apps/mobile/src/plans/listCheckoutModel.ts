@@ -185,8 +185,9 @@ function outcome(e: unknown): Exclude<CheckoutOutcome, { kind: "done" | "offline
     case "not-found":
       return { kind: "gone" };
     case "http":
-      // A 2xx without a body, or the server failing, may have committed.
-      if (f.status !== undefined && f.status >= 400 && f.status < 500) return { kind: "refused", message: f.message ?? "Kitty couldn't record the shop." };
+      // Only the ledger checking the shop and refusing it is definite. A 2xx without a body or the server failing may
+      // have committed, and a 401, 408 or 429 means it wasn't looked at: none of those lets go of it.
+      if (f.status === 400 || f.status === 422) return { kind: "refused", message: f.message ?? "Kitty couldn't record the shop." };
       return { kind: "uncertain", message: MESSAGES.uncertain };
     default:
       return { kind: "uncertain", message: MESSAGES.uncertain };

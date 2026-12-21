@@ -1,0 +1,422 @@
+import { planResources } from "@kitty/core";
+import { formatMoney } from "@kitty/money";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { randomUUID } from "expo-crypto";
+import type { ComponentProps } from "react";
+import { AuthProvider } from "../src/auth/AuthProvider";
+import { LedgerProvider } from "../src/ledger";
+import { ListCheckout } from "../src/plans/ListCheckout";
+import { createCheckoutSubmitter, MESSAGES, type CheckoutSubmitter } from "../src/plans/listCheckoutModel";
+import { fakeLedger, json } from "./support/fake-ledger";
+import { fakeAuthClient, memoryStore } from "./support/render-app";
+
+// Done shopping on its own: the real form, model and typed plan client, over a fake ledger with mocked callbacks.
+
+const G = "11111111-1111-4111-8111-111111111111";
+const P = "22222222-2222-4222-8222-222222222222";
+const ME = "33333333-3333-4333-8333-333333333333";
+const BOB = "33333333-3333-4333-8333-333333333334";
+const MILK = "44444444-4444-4444-8444-444444444441";
+const EGGS = "44444444-4444-4444-8444-444444444442";
+const BREAD = "44444444-4444-4444-8444-444444444443";
+const POT = "66666666-6666-4666-8666-666666666661";
+const plansPath = `/groups/${G}/plans`;
+const checkoutPath = `${plansPath}/${P}/checkout`;
+const OFFLINE = "Couldn't reach Kitty. Check your connection, then try again.";
+const R = (minor: number) => formatMoney(minor, "ZAR");
+const d = new Date();
+const TODAY = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+type Item = { id: string; text: string; quantity: number | null; estimatedPriceMinor: number | null; addedById: string; position: number; ticked: boolean };
+type Answer = { status: number; body: unknown };
+
+const plan = (over: Record<string, unknown>) => ({
+  id: P, kind: "list", title: "Saturday shop", category: "groceries", targetMinor: null, usedMinor: 0, remainingMinor: null, dueOn: null,
+  monthly: false, estimated: false, claimedBy: null, holderId: null, closed: false, custody: null, pledgedMinor: 0, askPerMemberMinor: null,
+  askLeftMinor: null, budgetPeriod: null, budgetEndsOn: null, ...over,
+});
+
+/**
+ * One group with one list and a pot Alice holds. A checkout keyed as before replays its stored answer; `drop` loses the
+ * next one before ("before") or after ("after") it lands, `hold` keeps checkouts waiting, `answer` scripts the next reply.
+ */
+function shopServer(kind = "standard") {
+  const state = {
+    version: 7,
+    kind,
+    currency: "ZAR",
+    member: true,
+    down: false,
+    drop: null as "before" | "after" | null,
+    hold: null as Promise<void> | null,
+    answer: null as Answer | null,
+    applied: [] as any[],
+    seen: new Map<string, Answer>(),
+    items: [
+      { id: MILK, text: "Milk", quantity: 2, estimatedPriceMinor: 2999, addedById: ME, position: 0, ticked: true },
+      { id: EGGS, text: "Eggs", quantity: 1, estimatedPriceMinor: 4599, addedById: ME, position: 1, ticked: true },
+      { id: BREAD, text: "Bread", quantity: null, estimatedPriceMinor: null, addedById: BOB, position: 2, ticked: false },
+    ] as Item[],
+  };
+  const detail = () => ({
+    version: state.version, currency: state.currency, month: "2026-12", meId: ME, missingRates: 0, activity: [], plan: plan({}),
+    items: state.items.map((i) => ({ ...i })),
+  });
+  const member = (id: string, displayName: string) => ({ id, displayName, userId: id, isPlaceholder: false, paymentDetails: null });
+  const reach = () => {
+    if (state.down) throw new TypeError("Network request failed");
+    return state.member ? null : json(404, { code: "not_found" });
+  };
+  const ledger = fakeLedger({
+    [`GET /groups/${G}`]: async () => reach() ?? json(200, {
+      id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind: state.kind, coordinatorMemberId: null, members: [member(ME, "Alice"), member(BOB, "Bob")],
+    }),
+    [`GET ${plansPath}`]: async () => reach() ?? json(200, {
+      version: state.version, currency: "ZAR", month: "2026-12", household: state.kind === "household", coordinatorId: null, meId: ME, missingRates: 0,
+      plans: [plan({}), plan({ id: POT, kind: "pot", title: "Food kitty", custody: "holder", holderId: ME, usedMinor: 50000 })],
+    }),
+    [`GET ${plansPath}/${P}`]: async () => reach() ?? json(200, detail()),
+    [`POST ${checkoutPath}`]: async (req) => {
+      await state.hold;
+      const refused = reach();
+      if (refused) return refused;
+      const once = state.answer;
+      state.answer = null;
+      if (once) return json(once.status, once.body);
+      if (state.drop === "before") {
+        state.drop = null;
+        throw new TypeError("Network request failed");
+      }
+      const key = req.headers.get("Idempotency-Key")!;
+      const stored = state.seen.get(key);
+      if (stored) return json(stored.status, stored.body);
+      const body = await req.json();
+      let out: Answer;
+      if (body.version !== state.version) out = { status: 409, body: { code: "plan_changed" } };
+      else {
+        state.applied.push(body);
+        state.version += 1;
+        state.items = state.items.filter((i) => !i.ticked).map((i, position) => ({ ...i, position }));
+        out = { status: 200, body: detail() };
+      }
+      state.seen.set(key, out);
+      if (state.drop === "after") {
+        state.drop = null;
+        throw new TypeError("Network request failed");
+      }
+      return json(out.status, out.body);
+    },
+  });
+  const checkouts = () => ledger.calls.filter((c) => c.method === "POST" && c.path === checkoutPath);
+  const reads = (path: string) => ledger.calls.filter((c) => c.method === "GET" && c.path === path).length;
+  return { ...ledger, state, checkouts, reads };
+}
+
+type Server = ReturnType<typeof shopServer>;
+type Props = ComponentProps<typeof ListCheckout>;
+
+async function open(server: Server, over: Partial<Props> = {}) {
+  const plans = planResources(server.client, G, randomUUID);
+  const net = { online: true };
+  const submitter: CheckoutSubmitter = over.submitter ?? createCheckoutSubmitter({ start: (r) => plans.checkout(P, r), online: () => net.online });
+  const props: Props = {
+    groupId: G, planId: P, plans, submitter, connected: true, waitingTicks: 0, shownVersion: server.state.version,
+    onFresh: jest.fn(), onDone: jest.fn(), onGone: jest.fn(), onClose: jest.fn(), ...over,
+  };
+  const auth = { client: fakeAuthClient(), store: memoryStore() };
+  const ui = (p: Props) => (
+    <AuthProvider client={auth.client} store={auth.store}>
+      <LedgerProvider client={server.client}>
+        <ListCheckout {...p} />
+      </LedgerProvider>
+    </AuthProvider>
+  );
+  const view = await render(ui(props));
+  return { props, submitter, net, rerender: (next: Partial<Props>) => view.rerender(ui({ ...props, ...next })) };
+}
+
+const button = (name: string | RegExp) => screen.getByRole("button", { name });
+const press = (name: string | RegExp) => fireEvent.press(button(name));
+const total = (text: string) => fireEvent.changeText(screen.getByLabelText("Total paid"), text);
+const record = /^Record the shop: /;
+const again = "Send the same shop again";
+
+/** The form loaded, the total typed and the review open. */
+async function reviewed(amount = "184,50", destination?: string) {
+  await screen.findByText("2 ticked items");
+  await total(amount);
+  if (destination) await fireEvent.press(screen.getByRole("radio", { name: destination }));
+  await press("Review");
+}
+
+describe("the form", () => {
+  test("loads the group's members, currency and pots, and offers only what's ticked", async () => {
+    const server = shopServer();
+    const { props } = await open(server);
+    expect(await screen.findByText("2 ticked items")).toBeTruthy();
+    expect(screen.getByText("Milk × 2, Eggs")).toBeTruthy();
+    expect(screen.getByText("Unticked items stay on the list.")).toBeTruthy();
+    expect(screen.getByText("Total paid (ZAR)")).toBeTruthy();
+    expect(screen.getAllByRole("radio")).toHaveLength(2);
+    expect(screen.getByRole("radio", { name: "Split with the group" })).toBeSelected();
+    expect(screen.getByRole("radio", { name: "From Food kitty" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Household · I paid" })).toBeNull();
+    expect(props.onFresh).toHaveBeenCalledWith(expect.objectContaining({ version: 7 }));
+    expect([server.reads(`/groups/${G}`), server.reads(plansPath), server.reads(`${plansPath}/${P}`)]).toEqual([1, 1, 1]);
+    expect(server.checkouts()).toHaveLength(0);
+  });
+
+  test("a total that isn't a positive amount is refused before any review", async () => {
+    await open(shopServer());
+    await reviewed("0");
+    expect(await screen.findByText(MESSAGES.amount)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: record })).toBeNull();
+  });
+
+  test("a pot pays only up to what it holds", async () => {
+    await open(shopServer());
+    await reviewed("600", "From Food kitty");
+    expect(await screen.findByText(`Food kitty holds ${R(50000)}. Choose another way to pay.`)).toBeTruthy();
+  });
+
+  test("a household offers I paid, owing nobody", async () => {
+    const server = shopServer("household");
+    await open(server);
+    await reviewed("184,50", "Household · I paid");
+    expect(await screen.findByText("Yours alone. Nobody owes anything.")).toBeTruthy();
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    expect(server.checkouts()[0]!.body).toMatchObject({ mode: "household", weights: null, potId: null, amountMinor: 18450 });
+  });
+
+  test("the list and the group disagreeing on the currency is refused, with a way to try again", async () => {
+    const server = shopServer();
+    server.state.currency = "EUR";
+    await open(server);
+    expect(await screen.findByText(MESSAGES.currency)).toBeTruthy();
+    expect(button("Load the shop again")).toBeTruthy();
+    expect(screen.queryByText("2 ticked items")).toBeNull();
+  });
+
+  test("no connection on the way in: the reason, and a way to try again", async () => {
+    const server = shopServer();
+    server.state.down = true;
+    await open(server);
+    expect(await screen.findByText(OFFLINE)).toBeTruthy();
+    server.state.down = false;
+    await press("Load the shop again");
+    expect(await screen.findByText("2 ticked items")).toBeTruthy();
+  });
+
+  test("removed from the group: gone, with nothing to fill in", async () => {
+    const server = shopServer();
+    server.state.member = false;
+    const { props } = await open(server);
+    await waitFor(() => expect(props.onGone).toHaveBeenCalledTimes(1));
+    expect(screen.queryByLabelText("Total paid")).toBeNull();
+  });
+});
+
+describe("the slip", () => {
+  test("its total fills the box, stays editable, and must be checked before the review", async () => {
+    const server = shopServer();
+    const readSlip = jest.fn(async () => 21999);
+    await open(server, { readSlip });
+    await screen.findByText("2 ticked items");
+    await press("Read the slip");
+    const checked = () => screen.getByRole("checkbox", { name: "I've checked this total against the slip" });
+    await waitFor(() => expect(checked()).not.toBeChecked());
+    expect(screen.getByLabelText("Total paid").props.value).toBe(R(21999));
+    await press("Review");
+    expect(await screen.findByText(MESSAGES.review)).toBeTruthy();
+    await total("219,90");
+    await press("Review");
+    expect(await screen.findByText(MESSAGES.review)).toBeTruthy(); // editing it isn't checking it
+    await fireEvent.press(checked());
+    expect(checked()).toBeChecked();
+    await press("Review");
+    expect(await screen.findByRole("button", { name: `Record the shop: ${R(21990)}` })).toBeTruthy();
+    expect(server.checkouts()).toHaveLength(0);
+  });
+
+  test("a slip that can't be read says so; backing out changes nothing", async () => {
+    const readSlip = jest.fn<Promise<number | null>, []>(async () => null).mockRejectedValueOnce(new Error("blurry"));
+    await open(shopServer(), { readSlip });
+    await screen.findByText("2 ticked items");
+    await press("Read the slip");
+    expect(await screen.findByText("Couldn't read the slip. Type the total instead.")).toBeTruthy();
+    await press("Read the slip");
+    await waitFor(() => expect(readSlip).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByLabelText("Total paid").props.value).toBe("");
+  });
+});
+
+describe("confirming", () => {
+  test("the review shows the exact amount, items and destination; one checkout goes only once it's confirmed", async () => {
+    const server = shopServer();
+    const { props, submitter } = await open(server);
+    await reviewed();
+    expect(await screen.findByText(R(18450))).toBeTruthy();
+    expect(screen.getByText("Milk × 2, Eggs")).toBeTruthy();
+    expect(screen.getByText("Split equally between you and Bob")).toBeTruthy();
+    expect(screen.getByText("You paid. Everyone else owes you an equal share.")).toBeTruthy();
+    expect(screen.getByText("1 unticked item stays on the list.")).toBeTruthy();
+    expect(screen.getByLabelText(new RegExp(`^Check before recording: ${R(18450)} for Milk × 2, Eggs\\. Split equally`))).toBeTruthy();
+    expect(server.checkouts()).toHaveLength(0);
+
+    await press(record);
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    const [call] = server.checkouts();
+    expect(call!.body).toEqual({
+      id: expect.any(String), version: 7, mode: "split", amountMinor: 18450, date: TODAY, tickedIds: [MILK, EGGS],
+      weights: { [ME]: 1, [BOB]: 1 }, potId: null, budgetId: null, note: null,
+    });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    const [detail, shop] = jest.mocked(props.onDone).mock.calls[0]!;
+    expect(detail.version).toBe(8);
+    expect(detail.items!.map((i) => i.id)).toEqual([BREAD]);
+    expect(shop.amountText).toBe(R(18450));
+    expect(submitter.pending).toBeNull();
+  });
+
+  test("back from the review keeps what was typed, and nothing is sent", async () => {
+    const server = shopServer();
+    await open(server);
+    await reviewed("184,50", "From Food kitty");
+    expect(await screen.findByText("Paid from the pot. Nobody owes anything.")).toBeTruthy();
+    await press("Back");
+    expect(screen.getByRole("radio", { name: "From Food kitty" })).toBeSelected();
+    expect(screen.getByLabelText("Total paid").props.value).toBe(R(18450));
+    expect(server.checkouts()).toHaveLength(0);
+  });
+
+  test("a second tap while it's out sends nothing more", async () => {
+    const server = shopServer();
+    let release!: () => void;
+    server.state.hold = new Promise<void>((r) => (release = r));
+    const { props } = await open(server);
+    await reviewed();
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    expect(button(record)).toBeBusy();
+    await press(record);
+    await act(async () => release());
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    expect(server.checkouts()).toHaveLength(1);
+    expect(server.state.applied).toHaveLength(1);
+  });
+
+  test("not sent offline, with ticks waiting, or against a list that moved on", async () => {
+    const server = shopServer();
+    const { rerender, props } = await open(server, { connected: false });
+    await reviewed();
+    await press(record);
+    expect(await screen.findByText(MESSAGES.offline)).toBeTruthy();
+
+    await rerender({ connected: true, waitingTicks: 1 });
+    await press(record);
+    expect(await screen.findByText(MESSAGES.waiting)).toBeTruthy();
+
+    await rerender({ connected: true, waitingTicks: 0, shownVersion: 8 });
+    await press(record);
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    await waitFor(() => expect(server.reads(`${plansPath}/${P}`)).toBe(2)); // read again to confirm afresh
+    expect(await screen.findByRole("button", { name: "Review" })).toBeTruthy();
+    expect(server.checkouts()).toHaveLength(0);
+    expect(props.onDone).not.toHaveBeenCalled();
+  });
+});
+
+describe("answers", () => {
+  test("no reply: kept as it was, and sent again only as it was", async () => {
+    const server = shopServer();
+    server.state.drop = "before";
+    const { props, submitter } = await open(server);
+    await reviewed();
+    await press(record);
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(submitter.pending).not.toBeNull();
+    expect(screen.queryByRole("button", { name: record })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Back" })).toBeNull();
+    expect(props.onDone).not.toHaveBeenCalled();
+
+    await press(again);
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    const [first, second] = server.checkouts();
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.applied).toHaveLength(1);
+    expect(submitter.pending).toBeNull();
+  });
+
+  test("a shop that landed without a reply outlives the form: opened again it offers only the same shop, recorded once", async () => {
+    const server = shopServer();
+    server.state.drop = "after";
+    const first = await open(server);
+    await reviewed();
+    await press(record);
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    await press("Close");
+    expect(first.props.onClose).toHaveBeenCalledTimes(1);
+    await screen.unmount();
+
+    const { props } = await open(server, { submitter: first.submitter, shownVersion: 8 });
+    expect(screen.getByText(R(18450))).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Review" })).toBeNull();
+    await press(again);
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    expect(jest.mocked(props.onDone).mock.calls[0]![0].version).toBe(8);
+    expect(new Set(server.checkouts().map((c) => c.headers.get("Idempotency-Key"))).size).toBe(1);
+    expect(server.state.applied).toHaveLength(1);
+  });
+
+  test("still running: try again in a moment, the same shop", async () => {
+    const server = shopServer();
+    server.state.answer = { status: 409, body: { code: "request_in_progress" } };
+    const { submitter } = await open(server);
+    await reviewed();
+    await press(record);
+    expect(await screen.findByText(MESSAGES.busy)).toBeTruthy();
+    expect(submitter.pending).not.toBeNull();
+    expect(button(again)).toBeTruthy();
+  });
+
+  test("the list changed on the ledger first: told, read again, nothing kept", async () => {
+    const server = shopServer();
+    const { submitter, props } = await open(server);
+    await reviewed();
+    server.state.version = 8; // someone else's change
+    await press(record);
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    await waitFor(() => expect(server.reads(`${plansPath}/${P}`)).toBe(2));
+    expect(await screen.findByRole("button", { name: "Review" })).toBeTruthy();
+    expect(submitter.pending).toBeNull();
+    expect(server.state.applied).toHaveLength(0);
+    expect(props.onDone).not.toHaveBeenCalled();
+  });
+
+  test("removed from the group meanwhile: gone, nothing kept", async () => {
+    const server = shopServer();
+    const { submitter, props } = await open(server);
+    await reviewed();
+    server.state.member = false;
+    await press(record);
+    await waitFor(() => expect(props.onGone).toHaveBeenCalledTimes(1));
+    expect(submitter.pending).toBeNull();
+    expect(props.onDone).not.toHaveBeenCalled();
+  });
+
+  test("refused: the ledger's reason, back to the form, nothing kept", async () => {
+    const server = shopServer();
+    const reason = "Only the pot's holder can pay from it, up to what it holds.";
+    server.state.answer = { status: 400, body: { status: 400, code: "validation_failed", detail: reason } };
+    const { submitter } = await open(server);
+    await reviewed("100", "From Food kitty");
+    await press(record);
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(button("Review")).toBeTruthy();
+    expect(server.checkouts()[0]!.body).toMatchObject({ mode: "pot", potId: POT, weights: null, amountMinor: 10000 });
+    expect(submitter.pending).toBeNull();
+  });
+});

@@ -196,7 +196,10 @@ export function ListCheckout(props: Props) {
     return (
       <Card>
         {header}
-        <View accessible accessibilityLabel={`Check before recording: ${shop.amountText} for ${shop.items.length} ticked ${shop.items.length === 1 ? "item" : "items"}, ${shop.destination}`}>
+        <View
+          accessible
+          accessibilityLabel={`Check before recording: ${shop.amountText} for ${shop.items.map((i) => i.label).join(", ")}. ${shop.destination}. ${shop.owing}`}
+        >
           <Text style={styles.small}>Check before recording</Text>
           <Text style={styles.amount}>{shop.amountText}</Text>
           <Text style={styles.body}>{shop.items.map((i) => i.label).join(", ")}</Text>
