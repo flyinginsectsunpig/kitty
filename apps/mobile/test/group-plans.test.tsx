@@ -1,0 +1,353 @@
+import { localToday, type PlanResource } from "@kitty/core";
+import { formatMoney } from "@kitty/money";
+import { useLocalSearchParams } from "expo-router";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { Text } from "react-native";
+import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
+import Activity from "../src/app/(app)/groups/[id]/activity";
+import Overview from "../src/app/(app)/groups/[id]/index";
+import { writeCache } from "../src/offline/cache";
+import { HISTORY_MESSAGES } from "../src/groups/PlanHistory";
+import { PLANS_CACHE } from "../src/plans/planFeed";
+import { fakeLedger, json, type Handler } from "./support/fake-ledger";
+import { G, group, groupRoutes, ME, SAM } from "./support/group";
+import { renderApp } from "./support/render-app";
+
+const USER = "test-user"; // render-app's signed-in user
+const OTHER = "44444444-4444-4444-8444-444444444444";
+const POWER = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1";
+const FOOD = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb2";
+const SHOP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3";
+const TRIP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
+const GYM = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5";
+const R = (minor: number) => formatMoney(minor, "ZAR");
+
+/** Where the Plans tab was opened, and for which plan. */
+function PlansTab() {
+  const { groupId, planId } = useLocalSearchParams<{ groupId?: string; planId?: string }>();
+  return <Text>{`Plans tab ${groupId ?? "-"} ${planId ?? "-"}`}</Text>;
+}
+
+const routes = {
+  "(app)/(tabs)/plans": PlansTab,
+  "(app)/groups/[id]/_layout": GroupLayout,
+  "(app)/groups/[id]/index": Overview,
+  "(app)/groups/[id]/activity": Activity,
+  "(app)/groups/[id]/planning": () => <Text>The planning board</Text>,
+  "(app)/groups/[id]/settle": () => null,
+  "(app)/groups/[id]/members": () => null,
+};
+
+const resource = (over: Partial<PlanResource> = {}): PlanResource => ({
+  id: POWER, kind: "bill", title: "Electricity", category: "utilities", targetMinor: 124000, usedMinor: 0, remainingMinor: 124000, dueOn: null,
+  monthly: false, estimated: false, claimedBy: ME, holderId: null, closed: false, custody: null, pledgedMinor: 0, askPerMemberMinor: null,
+  askLeftMinor: null, budgetPeriod: null, budgetEndsOn: null, itemCount: null, itemsLeft: null, ...over,
+});
+const power = resource();
+const food = resource({ id: FOOD, kind: "budget", title: "Groceries", claimedBy: null, targetMinor: 300000, usedMinor: 210000, remainingMinor: 90000,
+  dueOn: "2026-12-01", budgetPeriod: "monthly" });
+const shop = resource({ id: SHOP, kind: "list", title: "Shopping", claimedBy: null, targetMinor: null, remainingMinor: null, itemCount: 9, itemsLeft: 6 });
+const trip = resource({ id: TRIP, kind: "pot", title: "Holiday", custody: "members", claimedBy: null, targetMinor: 1200000, usedMinor: 720000,
+  remainingMinor: 480000, askPerMemberMinor: 400000, askLeftMinor: 240000 });
+const gym = resource({ id: GYM, title: "Gym", claimedBy: null });
+
+const mine = (plan: PlanResource, needsYou: boolean, over: Record<string, unknown> = {}) =>
+  ({ groupId: G, groupName: "Flat 4B", groupKind: "casual", currency: "ZAR", needsYou, plan, ...over });
+/** As the ledger sends them: needs-you first, another group's plan in the middle. */
+const feed = () => [mine(trip, true), mine(shop, true), mine(gym, true, { groupId: OTHER, groupName: "Gym crew" }), mine(power, true), mine(food, false)];
+
+const LABELS = {
+  power: `Electricity, Flat 4B, ${R(124000)}, Claimed, needs you`,
+  food: `Groceries, Flat 4B · This month, ${R(90000)}, Left of ${R(300000)}, 70% spent`,
+  shop: "Shopping, Flat 4B, 6 items, Open list, needs you",
+  trip: `Holiday, Flat 4B, ${R(720000)} of ${R(1200000)}, 60% funded, ${R(240000)}, Your part left, needs you`,
+};
+
+/** The Overview's own reads, /me/plans as `state` says (`down` drops it like no signal), and the group as `kind`. */
+function server(kind: "casual" | "household" = "casual", plans: unknown[] = feed()) {
+  const state = { plans: plans as unknown[], status: 200, down: false };
+  const routes: Record<string, Handler> = groupRoutes({
+    [`GET /groups/${G}`]: () => json(200, { ...group, kind, coordinatorMemberId: kind === "household" ? ME : null }),
+    [`GET /groups/${G}/balances`]: () =>
+      json(200, { currencies: [{ currency: "ZAR", members: [{ memberId: ME, netMinor: -5000 }, { memberId: SAM, netMinor: 5000 }], transfers: [{ fromMemberId: ME, toMemberId: SAM, amountMinor: 5000 }] }], converted: null }),
+    [`GET /groups/${G}/table-sessions`]: () => json(200, []),
+    [`GET /groups/${G}/recurring`]: () => json(200, []),
+    [`GET /groups/${G}/expenses`]: () => json(200, { items: [], nextCursor: null }),
+    "GET /me/plans": async () => {
+      if (state.down) throw new TypeError("Network request failed");
+      return state.status === 200 ? json(200, state.plans) : json(state.status, { code: "server_error" });
+    },
+  });
+  const ledger = fakeLedger(routes);
+  return { ...ledger, state, reads: () => ledger.calls.filter((c) => c.path === "/me/plans").length };
+}
+
+const planRows = () =>
+  screen.getAllByRole("button").map((b) => String(b.props.accessibilityLabel)).filter((l) => /^(Electricity|Groceries|Shopping|Holiday|Gym), /.test(l));
+const refresh = () => act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+
+describe("the group's plans on its Overview", () => {
+  test("a casual group: its own plans only, in the ledger's order, below the balance and the round buttons", async () => {
+    await renderApp(routes, server().client, `/groups/${G}`);
+    expect(await screen.findByRole("button", { name: LABELS.trip })).toBeTruthy();
+    expect(planRows()).toEqual([LABELS.trip, LABELS.shop, LABELS.power, LABELS.food]);
+    expect(screen.queryByText("Gym")).toBeNull(); // another group's plan never shows here
+    expect(screen.getByRole("header", { name: "Plans" })).toBeTruthy();
+    expect(screen.queryByText("Our household")).toBeNull();
+    const order = screen.getAllByText(/^(You owe Sam|Settle up|At the table|Plans)$/).map((t) => t.props.children);
+    expect(order).toEqual(["Settle up", "You owe Sam", "Settle up", "At the table", "Plans"]); // the first is the tab
+    expect(screen.getAllByTestId("pot-bar")).toHaveLength(2); // the pot's and the budget's
+  });
+
+  test("a household: the fridge first, bills, budgets, lists then pots, each with its figure", async () => {
+    await renderApp(routes, server("household").client, `/groups/${G}`);
+    expect(await screen.findByRole("button", { name: LABELS.power })).toBeTruthy();
+    expect(planRows()).toEqual([LABELS.power, LABELS.food, LABELS.shop, LABELS.trip]);
+    expect(screen.getByRole("header", { name: "Our household" })).toBeTruthy();
+    // Under the big answer, before the card with Settle up on it and the round buttons.
+    const order = screen.getAllByText(/^(Our household|You owe Sam|Settle up|At the table)$/).map((t) => t.props.children);
+    expect(order).toEqual(["Settle up", "You owe Sam", "Our household", "Settle up", "At the table"]); // the first is the tab
+    expect(screen.getByText(`Left of ${R(300000)}`)).toBeTruthy();
+    expect(screen.getByText("Bill · Needs you")).toBeTruthy();
+    expect(screen.getByText("Budget")).toBeTruthy();
+    expect(screen.queryByText("Gym")).toBeNull();
+  });
+
+  test("pressing a plan opens that group's plan on the Plans tab", async () => {
+    const { app } = await renderApp(routes, server("household").client, `/groups/${G}`);
+    await fireEvent.press(await screen.findByRole("button", { name: LABELS.shop }));
+    expect(await screen.findByText(`Plans tab ${G} ${SHOP}`)).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+  });
+
+  test("the planning board stays a tap away, for the group's type and reminders, and so do all plans", async () => {
+    for (const kind of ["casual", "household"] as const) {
+      const { app } = await renderApp(routes, server(kind).client, `/groups/${G}`);
+      await fireEvent.press(await screen.findByRole("link", { name: /^Planning board/ }));
+      expect(await screen.findByText("The planning board")).toBeTruthy();
+      expect(app.getPathname()).toBe(`/groups/${G}/planning`);
+      await screen.unmount();
+    }
+    const { app } = await renderApp(routes, server().client, `/groups/${G}`);
+    expect(screen.queryByText("Plan together")).toBeNull(); // the old link card is gone
+    await fireEvent.press(await screen.findByRole("link", { name: /^All plans/ }));
+    expect(await screen.findByText("Plans tab - -")).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+  });
+
+  test("no plans in this group, even with others elsewhere: says so, with the way to start one", async () => {
+    await renderApp(routes, server("household", [mine(gym, true, { groupId: OTHER, groupName: "Gym crew" })]).client, `/groups/${G}`);
+    expect(await screen.findByText("No open plans in this group yet.")).toBeTruthy();
+    expect(planRows()).toEqual([]);
+    expect(screen.getByRole("link", { name: /^All plans/ })).toBeTruthy();
+  });
+
+  test("pull to refresh reads the plans again with the rest of the page", async () => {
+    const s = server();
+    await renderApp(routes, s.client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.trip });
+    s.state.plans = [mine(food, false)];
+    await refresh();
+    await waitFor(() => expect(planRows()).toEqual([LABELS.food]));
+  });
+
+  test("no connection: this account's saved copy, saying it's from then", async () => {
+    await writeCache(USER, PLANS_CACHE, [mine(power, true)]);
+    const s = server();
+    s.state.down = true;
+    await renderApp(routes, s.client, `/groups/${G}`);
+    expect(await screen.findByRole("button", { name: LABELS.power })).toBeTruthy();
+    expect(screen.getByText(/^Plans saved at \d{2}:\d{2}, while offline$/)).toBeTruthy();
+    s.state.down = false;
+    await refresh();
+    await waitFor(() => expect(planRows()).toEqual([LABELS.trip, LABELS.shop, LABELS.power, LABELS.food]));
+    expect(screen.queryByText(/^Plans saved at/)).toBeNull();
+  });
+
+  test("another account's copy is never shown", async () => {
+    await writeCache("bob", PLANS_CACHE, feed());
+    const s = server();
+    s.state.down = true;
+    await renderApp(routes, s.client, `/groups/${G}`);
+    expect(await screen.findByText("Couldn't load this group's plans.")).toBeTruthy();
+    expect(planRows()).toEqual([]);
+  });
+
+  test("the ledger failing: says so quietly, the rest of the page stays, and reloading works", async () => {
+    const s = server();
+    s.state.status = 500;
+    await renderApp(routes, s.client, `/groups/${G}`);
+    expect(await screen.findByText("Couldn't load this group's plans.")).toBeTruthy();
+    expect(screen.getByText("You owe Sam")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull(); // the page's own errors keep the alert
+    s.state.status = 200;
+    await fireEvent.press(screen.getByRole("button", { name: "Reload plans" }));
+    expect(await screen.findByRole("button", { name: LABELS.trip })).toBeTruthy();
+  });
+
+  test("a failed read after a good one keeps the plans, saying they may be out of date", async () => {
+    const s = server();
+    await renderApp(routes, s.client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.trip });
+    s.state.status = 500;
+    await refresh();
+    expect(await screen.findByText(/^Plans may be out of date\./)).toBeTruthy();
+    expect(planRows()).toEqual([LABELS.trip, LABELS.shop, LABELS.power, LABELS.food]);
+  });
+
+  test("only reads: nothing is written", async () => {
+    const s = server("household");
+    await renderApp(routes, s.client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.trip });
+    await refresh();
+    expect(s.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+});
+
+describe("Activity's Plans filter", () => {
+  const day = (ago: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - ago);
+    return localToday(d);
+  };
+  const event = (id: string, itemId: string, action: string, actorId: string, amountMinor: number, ago: number, over: Record<string, unknown> = {}) => ({
+    id: `eeeeeeee-eeee-4eee-8eee-${id.padStart(12, "0")}`, itemId, action, actorId, amountMinor, date: day(ago), sourceId: null, reversed: false, note: "",
+    memberId: null, listItemId: null, ...over,
+  });
+  const away = resource({ ...trip, title: "Weekend away", closed: true, askLeftMinor: 0 });
+  const histories: Record<string, unknown[]> = {
+    [POWER]: [event("1", POWER, "pay", SAM, 124000, 0)],
+    [TRIP]: [event("2", TRIP, "cancel", ME, 0, 1), event("3", TRIP, "contribute", ME, 50000, 1, { reversed: true })],
+    [SHOP]: [event("4", SHOP, "add_item", SAM, 0, 3), event("5", SHOP, "list", SAM, 0, 3)],
+  };
+  const lines = {
+    pay: `Sam paid ${R(124000)} for Electricity`,
+    close: "You closed Weekend away",
+    add: `You added ${R(50000)} to Weekend away`,
+    item: "Sam added an item to Shopping",
+    start: "Sam started Shopping",
+  };
+  const plansFor: Record<string, PlanResource> = { [POWER]: power, [TRIP]: away, [SHOP]: shop };
+
+  /** The typed plan routes for the group; `fail` answers 500 there. Plus the group's own activity feed. */
+  function history(over: Record<string, Handler> = {}) {
+    const detail = (id: string) => () =>
+      json(200, { version: 7, currency: "ZAR", month: "2026-12", meId: ME, plan: plansFor[id], activity: histories[id], missingRates: 0, items: null });
+    const ledger = fakeLedger(
+      groupRoutes({
+        [`GET /groups/${G}/activity`]: () =>
+          json(200, [{ id: "a1", at: new Date().toISOString(), actorDisplayName: "Sam", actorUserId: "user-sam", entityType: "expense", entityId: "x", action: "created", before: null,
+            after: { description: "Petrol", amountMinor: 60000, currency: "ZAR" } }]),
+        [`GET /groups/${G}/plans`]: () =>
+          json(200, { version: 7, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, plans: [power, away, shop], missingRates: 0 }),
+        [`GET /groups/${G}/plans/${POWER}`]: detail(POWER),
+        [`GET /groups/${G}/plans/${TRIP}`]: detail(TRIP),
+        [`GET /groups/${G}/plans/${SHOP}`]: detail(SHOP),
+        ...over,
+      }),
+    );
+    return ledger;
+  }
+  const words = (n: unknown): string =>
+    typeof n === "string" ? n : Array.isArray(n) ? n.map(words).join("") : (n as { props?: { children?: unknown } } | null)?.props ? words((n as { props: { children?: unknown } }).props.children) : "";
+  const shown = async () => (await screen.findAllByTestId("activity-line")).map(words);
+  const now = () => screen.queryAllByTestId("activity-line").map(words);
+  const choosePlans = () => fireEvent.press(screen.getByRole("radio", { name: "Plans" }));
+
+  test("Group activity stays the group's own feed, and plans aren't read until asked for", async () => {
+    const { client, calls } = history();
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    expect(await shown()).toEqual([`Sam added Petrol, ${R(60000)}`]);
+    expect(screen.getByRole("radio", { name: "Group activity" }).props.accessibilityState).toMatchObject({ checked: true });
+    expect(calls.filter((c) => c.path.startsWith(`/groups/${G}/plans`))).toEqual([]);
+  });
+
+  test("Plans: every plan's own history, closed ones included, newest day first, each entry once", async () => {
+    const { client, calls } = history();
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(now()).toEqual([lines.pay, lines.close, lines.add, lines.item, lines.start]));
+    expect(screen.getByRole("radio", { name: "Plans" }).props.accessibilityState).toMatchObject({ checked: true });
+    expect(screen.queryByText(/Petrol/)).toBeNull(); // the regular feed isn't mixed in
+    expect(screen.getAllByText("Pot · Closed")).toHaveLength(1);
+    expect(screen.getByText("Pot · Closed · Reversed")).toBeTruthy();
+    expect(screen.getAllByText("List")).toHaveLength(2);
+    expect(screen.getByText("Today")).toBeTruthy();
+    expect(screen.getByText("Yesterday")).toBeTruthy();
+    // Read from the typed plan routes for this group only, and nothing written.
+    expect(calls.filter((c) => c.path.includes("/plans")).map((c) => `${c.method} ${c.path}`).sort()).toEqual(
+      [`GET /groups/${G}/plans`, `GET /groups/${G}/plans/${POWER}`, `GET /groups/${G}/plans/${SHOP}`, `GET /groups/${G}/plans/${TRIP}`].sort(),
+    );
+    expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+
+    await fireEvent.press(screen.getByRole("radio", { name: "Group activity" }));
+    await waitFor(() => expect(now()).toEqual([`Sam added Petrol, ${R(60000)}`]));
+  });
+
+  test("an entry that turns up twice, or under another plan, shows once", async () => {
+    const pay = histories[POWER]![0]!;
+    const { client } = history({
+      [`GET /groups/${G}/plans/${SHOP}`]: () =>
+        json(200, { version: 7, currency: "ZAR", month: "2026-12", meId: ME, plan: shop, activity: [pay, ...histories[SHOP]!], missingRates: 0, items: [] }),
+      [`GET /groups/${G}/plans/${POWER}`]: () =>
+        json(200, { version: 7, currency: "ZAR", month: "2026-12", meId: ME, plan: power, activity: [pay, pay], missingRates: 0, items: null }),
+    });
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(now()).toEqual([lines.pay, lines.close, lines.add, lines.item, lines.start]));
+  });
+
+  test("no plans yet: says so", async () => {
+    const { client } = history({
+      [`GET /groups/${G}/plans`]: () => json(200, { version: 0, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, plans: [], missingRates: 0 }),
+    });
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    expect(await screen.findByText("No plan history in this group yet.")).toBeTruthy();
+  });
+
+  test("the plans can't be read: why, and trying again works", async () => {
+    let status = 500;
+    const { client } = history({
+      [`GET /groups/${G}/plans`]: () =>
+        status === 200
+          ? json(200, { version: 7, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, plans: [power], missingRates: 0 })
+          : json(500, { code: "server_error" }),
+    });
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryAllByTestId("activity-line")).toHaveLength(0);
+    status = 200;
+    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(now()).toEqual([lines.pay]));
+  });
+
+  test("one plan's history failing: the rest shows, and it says one is missing", async () => {
+    const { client } = history({ [`GET /groups/${G}/plans/${TRIP}`]: () => json(500, { code: "server_error" }) });
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(now()).toEqual([lines.pay, lines.item, lines.start]));
+    expect(screen.getByText(HISTORY_MESSAGES.partial(1))).toBeTruthy();
+  });
+
+  test("pull to refresh reads the plans' history again", async () => {
+    const { client } = history();
+    await renderApp(routes, client, `/groups/${G}/activity`);
+    await shown();
+    await choosePlans();
+    await waitFor(() => expect(now()).toHaveLength(5));
+    histories[POWER] = [event("6", POWER, "claim", ME, 0, 0), ...histories[POWER]!];
+    try {
+      await refresh();
+      await waitFor(() => expect(now()[0]).toBe("You claimed Electricity"));
+    } finally {
+      histories[POWER] = histories[POWER]!.slice(1);
+    }
+  });
+});

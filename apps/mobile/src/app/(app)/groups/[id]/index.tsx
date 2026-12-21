@@ -13,6 +13,7 @@ import { useBand } from "../../../../groups/colour";
 import { DebtCard } from "../../../../groups/DebtCard";
 import { ExpenseRow } from "../../../../groups/ExpenseRow";
 import { GroupPage } from "../../../../groups/GroupPage";
+import { GroupPlans } from "../../../../groups/GroupPlans";
 import { Hero } from "../../../../groups/Hero";
 import { LinkRow, ListCard, SectionTitle } from "../../../../groups/ListCard";
 import { RoundActions } from "../../../../groups/RoundActions";
@@ -25,6 +26,7 @@ import { useReduceMotion } from "../../../../hooks/useReduceMotion";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
 import { useOffline } from "../../../../offline/OfflineProvider";
+import { usePlanFeed } from "../../../../plans/PlansScreen";
 import { font, makeStyles, space } from "../../../../theme";
 
 export default function GroupOverview() {
@@ -32,6 +34,7 @@ export default function GroupOverview() {
   const ledger = useLedger();
   const { group, me, nameOf } = useGroup();
   const groupId = group.id;
+  const household = group.kind === "household"; // its plans come first, on the fridge; a casual group's after the balances
   const band = useBand(group);
   const { online, pendingFor, syncNow } = useOffline();
   const path = { params: { path: { groupId } } };
@@ -58,8 +61,12 @@ export default function GroupOverview() {
     }, [check, cancel]),
   );
 
+  // The group's plans, from the account's feed the Plans tab reads: its offline copy, and read again on return or a pull.
+  const plans = usePlanFeed();
+  useReloadOnReturn(plans.reload);
+
   const reload = () => void state.reload();
-  const pull = usePullToRefresh(() => syncNow().finally(() => state.reload()));
+  const pull = usePullToRefresh(() => syncNow().finally(() => Promise.all([state.reload(), plans.reload()])));
   const tellKitty = useTellKitty({
     onChanged: reload,
     onSaved: () => {
@@ -109,15 +116,12 @@ export default function GroupOverview() {
         )
       }
     >
+      {household && <GroupPlans feed={plans} online={online} />}
       {data && mine && <DebtCard standing={mine} rows={debtRows({ balances: data.balances, meId: me.id, nameOf, standing: mine })} groupId={groupId} online={online} />}
       {state.offlineSince !== null && <OfflineNote since={state.offlineSince} />}
       <WaitingToSync items={waiting} group={group} litId={moment.litId} />
       <RoundActions groupId={groupId} online={online} />
-      {online && <ListCard>
-        <Link href={`/groups/${groupId}/planning`} asChild>
-          <LinkRow title="Plan together" under="Bills, collections and goals" />
-        </Link>
-      </ListCard>}
+      {!household && <GroupPlans feed={plans} online={online} />}
       <LoadState state={{ ...state, data }}>
         {({ tables, recurring }) => (
           <>
