@@ -76,7 +76,7 @@ async function readGroup(ledger: LedgerClient, groupId: string): Promise<GroupDt
 }
 
 const KIND_NAMES = { pot: "Pot", bill: "Bill", budget: "Budget" } as const;
-const AMOUNT_LABELS: Record<ActionKind, string> = { contribute: "Amount to add", pledge: "Amount to pledge", pay: "Amount paid" };
+const AMOUNT_LABELS: Record<ActionKind, string> = { contribute: "Amount to add", pledge: "Amount to pledge", spend: "Amount spent", pay: "Amount paid" };
 
 export type PlanDetailProps = {
   groupId: string;
@@ -89,7 +89,7 @@ export type PlanDetailProps = {
 
 /**
  * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
- * pledging or paying, and claiming or releasing a bill, where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
+ * pledging, spending what the caller holds or paying, and claiming or releasing a bill, where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed.
  */

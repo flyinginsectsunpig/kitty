@@ -1,10 +1,11 @@
 import type { GroupDto } from "@kitty/api-client";
-import type { PlanContribution, PlanFailure, PlanPayment, PlanPledge, PlanResource, PlanResourceDetail, planResources, PlanWrite } from "@kitty/core";
+import type { PlanContribution, PlanFailure, PlanPayment, PlanPledge, PlanResource, PlanResourceDetail, planResources, PlanSpend, PlanWrite } from "@kitty/core";
 import type { SaveSignal } from "./planFeed";
 
 /**
  * Phase 5: a pot's, bill's or budget's details, and the money actions the typed plan routes take on them: adding money to
- * a pot, pledging to one, and paying a bill. Type-only imports and money passed in, so plain Node can load this file as is.
+ * a pot, pledging to one, spending from one its holder keeps, and paying a bill. Type-only imports and money passed in, so
+ * plain Node can load this file as is.
  *
  * Every figure is the ledger's, in the group's own currency: nothing here converts, re-adds or guesses. Each action is
  * checked against the ledger's own rules before it's offered, confirmed with its exact amount and what it does to who owes
@@ -13,7 +14,8 @@ import type { SaveSignal } from "./planFeed";
  *
  * Claiming or releasing a bill goes through the ledger's /planning command instead (billClaims.ts). Not offered, because
  * the typed plan routes don't take them: confirming an estimated bill's total, and recording spending against a budget
- * (that's an expense tagged to it). Withdrawals, spends, refunds and reversals are on the routes but outside this screen.
+ * (that's an expense tagged to it), and spending from a pot each person keeps their own part of (the ledger checks what
+ * each holds, which no read shows). Withdrawals, linked spends, refunds and reversals are on the routes but outside this screen.
  */
 
 /**
@@ -52,7 +54,7 @@ export type DetailContext = {
 export const MAX_SHARES = 1000;
 
 export const MESSAGES = {
-  offline: "Adding, pledging and paying need a connection.",
+  offline: "Adding, pledging, spending and paying need a connection.",
   gone: "This plan is no longer available.",
   currency: "This group's currency changed. Go back to Plans and open it again.",
   amount: "Enter an amount more than zero.",
@@ -270,14 +272,14 @@ export function detailView(ctx: DetailContext, money: ActionMoney, today: string
 
 // Acting ---------------------------------------------------------------------------------------------------------------
 
-export type ActionKind = "contribute" | "pledge" | "pay";
+export type ActionKind = "contribute" | "pledge" | "spend" | "pay";
 /**
  * How a bill payment is recorded: an expense for the payer alone, one split with the group (a casual group equally; a
  * household by whole shares each person is given, 1 each to start), or household money with no expense.
  */
 export type PaidAs = "mine" | "split" | "household";
 
-export const ACTION_NAMES: Record<ActionKind, string> = { contribute: "Add money", pledge: "Pledge", pay: "Record a payment" };
+export const ACTION_NAMES: Record<ActionKind, string> = { contribute: "Add money", pledge: "Pledge", spend: "Spend from the pot", pay: "Record a payment" };
 export const PAID_AS_NAMES: Record<PaidAs, string> = { mine: "Just me", split: "Split equally", household: "Household money" };
 
 /** A way to pay as this group offers it: a household's split is by shares. */
@@ -291,13 +293,25 @@ function roomOf(p: PlanResource): number | null {
   return Math.max(0, minor(p.remainingMinor) ? p.remainingMinor : p.targetMinor - p.usedMinor);
 }
 
+/**
+ * Money the caller holds for an open pot and may spend: only a pot one holder keeps, only when that's the caller, and
+ * only what the ledger says is in it (pledges never are). Null for anyone else, and for a pot each person keeps their
+ * own part of: what each person holds there is the ledger's to check, never worked out here.
+ */
+export function heldByMe(ctx: DetailContext): number | null {
+  const p = ctx.plan;
+  if (p.kind !== "pot" || p.closed || p.custody !== "holder" || typeof p.holderId !== "string" || p.holderId !== ctx.meId) return null;
+  return minor(p.usedMinor) && p.usedMinor >= 0 ? p.usedMinor : null;
+}
+
 /** What the caller may do on this plan, by the ledger's rules: nothing on a closed plan or a budget. */
 export function actionsFor(ctx: DetailContext): ActionKind[] {
   const p = ctx.plan;
   if (p.closed) return [];
   if (p.kind === "pot") {
     const room = roomOf(p);
-    return room === null || room > 0 ? ["contribute", "pledge"] : ["pledge"];
+    const held = heldByMe(ctx);
+    return [...(room === null || room > 0 ? ["contribute" as const] : []), "pledge", ...(held !== null && held > 0 ? ["spend" as const] : [])];
   }
   if (p.kind === "bill") return p.estimated || (minor(p.remainingMinor) && p.remainingMinor > 0) ? ["pay"] : [];
   return [];
@@ -327,6 +341,7 @@ export function sharesText(draft: ActionDraft, memberId: string): string {
 export type ActionRequest =
   | { kind: "contribute"; body: Omit<PlanContribution, "id"> }
   | { kind: "pledge"; body: Omit<PlanPledge, "id"> }
+  | { kind: "spend"; body: Omit<PlanSpend, "id"> }
   | { kind: "pay"; body: Omit<PlanPayment, "id"> };
 
 /** One person's exact part of a split payment, as the ledger will round it, and their shares in a household (null: equal). */
@@ -431,6 +446,24 @@ export function review(ctx: DetailContext, draft: ActionDraft, money: ActionMone
         ],
       );
     }
+    case "spend": {
+      // Offered only to the pot's holder with money in it, so this is the ledger's held figure.
+      const held = heldByMe(ctx)!;
+      if (amountMinor > held) return { error: `You hold ${show(held)}. Spend up to that.` };
+      const left = held - amountMinor;
+      const target = roomOf(p) === null ? null : p.targetMinor!;
+      return done(
+        // A new purchase from the money held: never linked to an expense, so nobody is put in debt.
+        { kind: "spend", body: { version: ctx.version, amountMinor, date: today, note: null, expenseId: null, pooled: true } },
+        `Spend ${amountText} from ${title}`,
+        [
+          left === 0 ? `You hold ${show(held)}: this spends all of it, and nothing will be left in the pot.` : `You hold ${show(held)}: ${show(left)} will be left in the pot.`,
+          "Paid from the money you hold for the pot: no expense is recorded and nobody owes anything.",
+          ...(minor(p.pledgedMinor) && p.pledgedMinor > 0 ? [`Pledges (${show(p.pledgedMinor)}) aren't money in the pot, so they can't be spent.`] : []),
+          ...(target === null ? [] : [`The goal stays ${show(target)}.`]),
+        ],
+      );
+    }
     case "pay": {
       const left = minor(p.remainingMinor) ? p.remainingMinor : 0;
       if (!p.estimated && amountMinor > left) return { error: `Only ${show(left)} is left to pay.` };
@@ -483,7 +516,10 @@ export function splitStale(action: ActionReview, members: PlanPerson[]): boolean
 
 // Saved signals --------------------------------------------------------------------------------------------------------
 
-/** What Kitty reacts to once the ledger confirmed `action`: a pot's pencil, a bill's check; a pledge moves no money. */
+/**
+ * What Kitty reacts to once the ledger confirmed `action`: a pot's pencil, a bill's check. A pledge moves no money, and
+ * spending takes money out, which no reaction draws: neither gets one.
+ */
 export function actionSignal(action: ActionReview, detail: PlanResourceDetail, operationId: string, user: string, groupId: string): SaveSignal | null {
   switch (action.request.kind) {
     case "contribute":
@@ -491,6 +527,7 @@ export function actionSignal(action: ActionReview, detail: PlanResourceDetail, o
     case "pay":
       return { action: "payment", user, groupId, operationId, plan: detail.plan };
     case "pledge":
+    case "spend":
       return null;
   }
 }
@@ -537,7 +574,7 @@ function outcome(e: unknown): Extract<ActionOutcome, { kind: "uncertain" | "stal
   }
 }
 
-type PlanClient = Pick<ReturnType<typeof planResources>, "contribute" | "pledge" | "pay">;
+type PlanClient = Pick<ReturnType<typeof planResources>, "contribute" | "pledge" | "spend" | "pay">;
 
 /** A deep, frozen copy of a confirmed review: whoever made it can't change what's kept, shown, sent again or signalled. */
 function kept(action: ActionReview): ActionReview {
@@ -564,7 +601,8 @@ export function createActionSubmitter(deps: {
   online(): boolean;
   confirm(signal: SaveSignal): unknown;
 }) {
-  if (typeof deps?.plans?.contribute !== "function" || typeof deps.plans.pledge !== "function" || typeof deps.plans.pay !== "function") {
+  if (typeof deps?.plans?.contribute !== "function" || typeof deps.plans.pledge !== "function" || typeof deps.plans.spend !== "function" ||
+    typeof deps.plans.pay !== "function") {
     throw new TypeError("Plan actions need the typed plan client.");
   }
   if (typeof deps.online !== "function" || typeof deps.confirm !== "function") throw new TypeError("Plan actions need to know they're online and where saves go.");
@@ -579,6 +617,7 @@ export function createActionSubmitter(deps: {
     switch (request.kind) {
       case "contribute": return deps.plans.contribute(deps.planId, request.body);
       case "pledge": return deps.plans.pledge(deps.planId, request.body);
+      case "spend": return deps.plans.spend(deps.planId, request.body);
       case "pay": return deps.plans.pay(deps.planId, request.body);
     }
   };
