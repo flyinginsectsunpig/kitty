@@ -1,3 +1,5 @@
+import Plans from "../src/app/(app)/(tabs)/plans";
+import { FEED_MESSAGES } from "../src/plans/planFeed";
 import { localToday, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { useLocalSearchParams } from "expo-router";
@@ -12,6 +14,8 @@ import { PLANS_CACHE } from "../src/plans/planFeed";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { G, group, groupRoutes, ME, SAM } from "./support/group";
 import { renderApp } from "./support/render-app";
+
+jest.mock("@microsoft/signalr", () => require("./support/fake-signalr"));
 
 const USER = "test-user"; // render-app's signed-in user
 const OTHER = "44444444-4444-4444-8444-444444444444";
@@ -73,6 +77,13 @@ function server(kind: "casual" | "household" = "casual", plans: unknown[] = feed
     [`GET /groups/${G}/table-sessions`]: () => json(200, []),
     [`GET /groups/${G}/recurring`]: () => json(200, []),
     [`GET /groups/${G}/expenses`]: () => json(200, { items: [], nextCursor: null }),
+    ...Object.fromEntries([power, food, trip, shop].map((plan) => [
+      `GET /groups/${G}/plans/${plan.id}`,
+      () => json(200, {
+        version: 5, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [], plan,
+        items: plan.id === SHOP ? [{ id: GYM, text: "Tea", quantity: 1, estimatedPriceMinor: null, addedById: ME, position: 0, ticked: false }] : null,
+      }),
+    ])),
     "GET /me/plans": async () => {
       if (state.down) throw new TypeError("Network request failed");
       return state.status === 200 ? json(200, state.plans) : json(state.status, { code: "server_error" });
@@ -349,5 +360,34 @@ describe("Activity's Plans filter", () => {
     } finally {
       histories[POWER] = histories[POWER]!.slice(1);
     }
+  });
+});
+
+describe("Overview through the real Plans route", () => {
+  const real = { ...routes, "(app)/(tabs)/plans": Plans };
+  test.each([
+    ["casual", LABELS.trip, TRIP, "Holiday"],
+    ["household", LABELS.power, POWER, "Electricity"],
+    ["household", LABELS.food, FOOD, "Groceries"],
+    ["household", LABELS.shop, SHOP, "Shopping"],
+  ] as const)("%s opens %s without writing", async (kind, label, id, title) => {
+    const s = server(kind);
+    const { app } = await renderApp(real, s.client, `/groups/${G}`);
+    await fireEvent.press(await screen.findByRole("button", { name: label }));
+    if (id === SHOP) await screen.findByRole("checkbox", { name: "Tea" });
+    else await screen.findByRole("header", { name: title });
+    expect(app.getPathname()).toBe("/plans");
+    expect(s.calls.filter((c) => c.path.includes("/plans/")).map((c) => c.path)).toEqual([`/groups/${G}/plans/${id}`]);
+    expect(s.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  test("a vanished plan cannot open a namesake in another group", async () => {
+    const s = server("household");
+    await renderApp(real, s.client, `/groups/${G}`);
+    const target = await screen.findByRole("button", { name: LABELS.shop });
+    s.state.plans = [mine(shop, true, { groupId: OTHER, groupName: "Other household" })];
+    await fireEvent.press(target);
+    await screen.findByText(FEED_MESSAGES.missing);
+    expect(s.calls.some((c) => c.path.includes("/plans/"))).toBe(false);
   });
 });
