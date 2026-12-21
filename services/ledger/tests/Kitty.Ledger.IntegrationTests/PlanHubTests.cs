@@ -168,6 +168,68 @@ public class PlanHubTests(LedgerApiFactory factory)
     }
 
     [Fact]
+    public async Task A_reconnecting_shopper_reads_the_missed_tick_before_resuming_live_updates()
+    {
+        var owner = NewPerson("Owner");
+        var friend = NewPerson("Shopper");
+        var g = (await owner.Client.CreateGroupAsync()).Id;
+        await friend.Client.JoinAsync(owner.Client, g);
+        var list = await NewList(owner.Client, g, "Shopping");
+        var path = $"{Plans(g)}/{list.Plan.Id}";
+        await using var first = await ListenAsync(owner, g);
+        await using (var second = await ListenAsync(friend, g))
+        {
+            list = await Expect(Add(owner.Client, g, list, "Coffee"));
+            await HeardAsync(g, list.Version, first, second);
+        }
+
+        var item = list.Items!.Single().Id;
+        var tick = await Expect(Tick(owner.Client, g, list.Plan.Id, item, list.Version));
+        await HeardAsync(g, tick.Version, first);
+        await using var rejoined = await ListenAsync(friend, g);
+        Assert.Equal(HttpStatusCode.Conflict, await Status(Tick(friend.Client, g, list.Plan.Id, item, list.Version, false)));
+        var caughtUp = await Expect(friend.Client.GetAsync(path, Ct));
+        Assert.Equal(tick.Version, caughtUp.Version);
+        Assert.True(caughtUp.Items!.Single().Ticked);
+        var untick = await Expect(Tick(friend.Client, g, list.Plan.Id, item, caughtUp.Version, false));
+        await HeardAsync(g, untick.Version, first, rejoined);
+        var final = await Expect(owner.Client.GetAsync(path, Ct));
+        Assert.Equal(untick.Version, final.Version);
+        Assert.False(final.Items!.Single().Ticked);
+        Assert.Equal(1, final.Plan.ItemsLeft);
+    }
+
+    [Fact]
+    public async Task Claim_and_release_are_visible_to_both_clients_without_recording_a_payment()
+    {
+        var owner = NewPerson("Owner");
+        var friend = NewPerson("Friend");
+        var g = (await owner.Client.CreateGroupAsync()).Id;
+        await friend.Client.JoinAsync(owner.Client, g);
+        var board = await Legacy(owner.Client, g, "bill", x => x with
+        {
+            Title = "Power", Category = "utilities", AmountMinor = 8000, DueOn = Today.AddDays(3)
+        });
+        var bill = board.Items.Single().Id;
+        await using var first = await ListenAsync(owner, g);
+        await using var second = await ListenAsync(friend, g);
+        foreach (var action in new[] { "claim", "release" })
+        {
+            var result = await Legacy(friend.Client, g, action, x => x with { ItemId = bill });
+            await HeardAsync(g, result.Version, first, second);
+            foreach (var client in new[] { owner.Client, friend.Client })
+            {
+                var detail = await Expect(client.GetAsync($"{Plans(g)}/{bill}", Ct));
+                Assert.Equal(result.Version, detail.Version);
+                Assert.Equal(action == "claim" ? (Guid?)result.MeId : null, detail.Plan.ClaimedBy);
+                Assert.Equal(8000, detail.Plan.RemainingMinor);
+                Assert.Equal(0, detail.Plan.UsedMinor);
+                Assert.Equal(action, detail.Activity.First().Action);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Every_device_of_every_member_hears_each_committed_change_typed_or_legacy()
     {
         var owner = NewPerson("Owner");
