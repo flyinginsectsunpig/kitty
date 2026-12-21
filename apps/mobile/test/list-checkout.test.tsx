@@ -20,12 +20,19 @@ const MILK = "44444444-4444-4444-8444-444444444441";
 const EGGS = "44444444-4444-4444-8444-444444444442";
 const BREAD = "44444444-4444-4444-8444-444444444443";
 const POT = "66666666-6666-4666-8666-666666666661";
+const FOOD = "77777777-7777-4777-8777-777777777771";
+const TRIP = "77777777-7777-4777-8777-777777777772";
+const OLD = "77777777-7777-4777-8777-777777777773";
+const SHUT = "77777777-7777-4777-8777-777777777774";
 const plansPath = `/groups/${G}/plans`;
 const checkoutPath = `${plansPath}/${P}/checkout`;
 const OFFLINE = "Couldn't reach Kitty. Check your connection, then try again.";
 const R = (minor: number) => formatMoney(minor, "ZAR");
+/** Whitespace as the queries normalize it: the amount's no-break space is a plain one. */
+const plain = (text: string) => text.replace(/\s+/g, " ").trim();
 const d = new Date();
 const TODAY = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const MONTH = `${TODAY.slice(0, 7)}-01`;
 
 type Item = { id: string; text: string; quantity: number | null; estimatedPriceMinor: number | null; addedById: string; position: number; ticked: boolean };
 type Answer = { status: number; body: unknown };
@@ -36,9 +43,18 @@ const plan = (over: Record<string, unknown>) => ({
   askLeftMinor: null, budgetPeriod: null, budgetEndsOn: null, ...over,
 });
 
+/** This month's groceries and a trip until today, both covering a shop today; an old month's and a closed one, neither. */
+const budgets = () => [
+  plan({ id: FOOD, kind: "budget", title: "Groceries", targetMinor: 300000, dueOn: MONTH, budgetPeriod: "monthly" }),
+  plan({ id: TRIP, kind: "budget", title: "Cape trip", targetMinor: 500000, dueOn: MONTH, budgetPeriod: "until", budgetEndsOn: TODAY }),
+  plan({ id: OLD, kind: "budget", title: "Old food", targetMinor: 300000, dueOn: "2000-01-01", budgetPeriod: "monthly" }),
+  plan({ id: SHUT, kind: "budget", title: "Shut food", targetMinor: 300000, dueOn: MONTH, budgetPeriod: "monthly", closed: true }),
+];
+
 /**
- * One group with one list and a pot Alice holds. A checkout keyed as before replays its stored answer; `drop` loses the
- * next one before ("before") or after ("after") it lands, `hold` keeps checkouts waiting, `answer` scripts the next reply.
+ * One group with one list and a pot Alice holds, and `budgets` among its plans. A checkout keyed as before replays its
+ * stored answer; `drop` loses the next one before ("before") or after ("after") it lands, `hold` keeps checkouts waiting,
+ * `answer` scripts the next reply.
  */
 function shopServer(kind = "standard") {
   const state = {
@@ -47,6 +63,7 @@ function shopServer(kind = "standard") {
     currency: "ZAR",
     member: true,
     down: false,
+    budgets: [] as ReturnType<typeof plan>[],
     drop: null as "before" | "after" | null,
     hold: null as Promise<void> | null,
     answer: null as Answer | null,
@@ -73,7 +90,7 @@ function shopServer(kind = "standard") {
     }),
     [`GET ${plansPath}`]: async () => reach() ?? json(200, {
       version: state.version, currency: "ZAR", month: "2026-12", household: state.kind === "household", coordinatorId: null, meId: ME, missingRates: 0,
-      plans: [plan({}), plan({ id: POT, kind: "pot", title: "Food kitty", custody: "holder", holderId: ME, usedMinor: 50000 })],
+      plans: [plan({}), plan({ id: POT, kind: "pot", title: "Food kitty", custody: "holder", holderId: ME, usedMinor: 50000 }), ...state.budgets],
     }),
     [`GET ${plansPath}/${P}`]: async () => reach() ?? json(200, detail()),
     [`POST ${checkoutPath}`]: async (req) => {
@@ -410,6 +427,35 @@ describe("answers", () => {
     expect(props.onDone).not.toHaveBeenCalled();
   });
 
+  test("a budget picked before the list changed and since closed is never dropped unseen: the shopper chooses again", async () => {
+    const server = shopServer();
+    server.state.budgets = budgets();
+    const { props, rerender } = await open(server);
+    await screen.findByText("2 ticked items");
+    await total("184,50");
+    await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
+    await press("Review");
+    server.state.version = 8; // someone else's change, and every budget closed
+    server.state.budgets = [];
+    await press(record);
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    await waitFor(() => expect(server.reads(`${plansPath}/${P}`)).toBe(2));
+    await rerender({ shownVersion: 8 });
+    expect(await screen.findByRole("button", { name: "Review" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Groceries" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "No budget" })).not.toBeSelected();
+    await press("Review");
+    expect(await screen.findByText(MESSAGES.budget)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: record })).toBeNull();
+
+    await fireEvent.press(screen.getByRole("radio", { name: "No budget" }));
+    await press("Review");
+    await press(record);
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    expect(server.checkouts()).toHaveLength(2);
+    expect(server.checkouts()[1]!.body).toMatchObject({ version: 8, budgetId: null });
+  });
+
   test("refused: the ledger's reason, back to the form, nothing kept", async () => {
     const server = shopServer();
     const reason = "Only the pot's holder can pay from it, up to what it holds.";
@@ -421,5 +467,167 @@ describe("answers", () => {
     expect(button("Review")).toBeTruthy();
     expect(server.checkouts()[0]!.body).toMatchObject({ mode: "pot", potId: POT, weights: null, amountMinor: 10000 });
     expect(submitter.pending).toBeNull();
+  });
+});
+
+describe("a budget", () => {
+  test("offers the group's open budgets covering the shop's date, none picked until the shopper picks one", async () => {
+    const server = shopServer();
+    server.state.budgets = budgets();
+    await open(server);
+    await screen.findByText("2 ticked items");
+    expect(screen.getByRole("radio", { name: "No budget" })).toBeSelected();
+    expect(screen.getByRole("radio", { name: "Groceries" })).not.toBeSelected();
+    expect(screen.getByRole("radio", { name: "Cape trip" })).not.toBeSelected();
+    expect(screen.queryByRole("radio", { name: "Old food" })).toBeNull();
+    expect(screen.queryByRole("radio", { name: "Shut food" })).toBeNull();
+    await total("184,50");
+    await press("Review");
+    expect(await screen.findByRole("button", { name: record })).toBeTruthy();
+    expect(screen.queryByText(/^Budget:/)).toBeNull();
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    expect(server.checkouts()[0]!.body.budgetId).toBeNull();
+  });
+
+  test("no budgets covering the date: nothing to pick", async () => {
+    await open(shopServer());
+    await screen.findByText("2 ticked items");
+    expect(screen.queryByRole("radio", { name: "No budget" })).toBeNull();
+  });
+
+  test("the one picked is on the confirmation, read out by title, and goes in the one checkout", async () => {
+    const server = shopServer();
+    server.state.budgets = budgets();
+    const { props } = await open(server);
+    await screen.findByText("2 ticked items");
+    await total("184,50");
+    await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
+    expect(screen.getByRole("radio", { name: "Groceries" })).toBeSelected();
+    await press("Review");
+    expect(await screen.findByText("Budget: Groceries")).toBeTruthy();
+    expect(
+      screen.getByLabelText(plain(`Check before recording: ${R(18450)} for Milk × 2, Eggs. Split equally between you and Bob. Budget: Groceries. `
+        + "You paid. Everyone else owes you an equal share.")),
+    ).toBeTruthy();
+    expect(server.checkouts()).toHaveLength(0);
+
+    await press(record);
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    expect(server.checkouts()).toHaveLength(1);
+    expect(server.checkouts()[0]!.body).toEqual({
+      id: expect.any(String), version: 7, mode: "split", amountMinor: 18450, date: TODAY, tickedIds: [MILK, EGGS],
+      weights: { [ME]: 1, [BOB]: 1 }, potId: null, budgetId: FOOD, note: null,
+    });
+    expect(jest.mocked(props.onDone).mock.calls[0]![1].budget).toBe("Groceries");
+  });
+
+  test("from a pot too, still owing nobody", async () => {
+    const server = shopServer();
+    server.state.budgets = budgets();
+    await open(server);
+    await screen.findByText("2 ticked items");
+    await total("100");
+    await fireEvent.press(screen.getByRole("radio", { name: "From Food kitty" }));
+    await fireEvent.press(screen.getByRole("radio", { name: "Cape trip" }));
+    await press("Review");
+    expect(await screen.findByText("Budget: Cape trip")).toBeTruthy();
+    expect(screen.getByText("Paid from the pot. Nobody owes anything.")).toBeTruthy();
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    expect(server.checkouts()[0]!.body).toMatchObject({ mode: "pot", potId: POT, weights: null, budgetId: TRIP, amountMinor: 10000 });
+  });
+
+  test("a lost reply: the same shop, budget and all, is all that can go again", async () => {
+    const server = shopServer();
+    server.state.budgets = budgets();
+    server.state.drop = "before";
+    const { props } = await open(server);
+    await screen.findByText("2 ticked items");
+    await total("184,50");
+    await fireEvent.press(screen.getByRole("radio", { name: "Cape trip" }));
+    await press("Review");
+    await press(record);
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(screen.getByText("Budget: Cape trip")).toBeTruthy();
+    await press(again);
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    const [first, second] = server.checkouts();
+    expect(first!.body.budgetId).toBe(TRIP);
+    expect(second!.body).toEqual(first!.body);
+    expect(server.state.applied).toHaveLength(1);
+  });
+});
+
+describe("a household's split", () => {
+  test("a share box per member, 1 each to start, with each person's exact amount shown as the shares change", async () => {
+    const server = shopServer("household");
+    const { props } = await open(server);
+    await screen.findByText("2 ticked items");
+    expect(screen.getByRole("radio", { name: "Split by shares" })).toBeSelected();
+    expect(screen.getByLabelText("Shares for you").props.value).toBe("1");
+    expect(screen.getByLabelText("Shares for Bob").props.value).toBe("1");
+    await total("100,01");
+    // The leftover cent goes where the ledger puts it: first in member order.
+    expect(await screen.findByText(plain(`You: ${R(5001)} · 1 share`))).toBeTruthy();
+    expect(screen.getByText(plain(`Bob: ${R(5000)} · 1 share`))).toBeTruthy();
+
+    await fireEvent.changeText(screen.getByLabelText("Shares for you"), "2");
+    expect(await screen.findByText(plain(`You: ${R(6668)} · 2 shares`))).toBeTruthy();
+    expect(screen.getByText(plain(`Bob: ${R(3333)} · 1 share`))).toBeTruthy();
+    expect(screen.getByLabelText(plain(`Each person's part: You: ${R(6668)} · 2 shares. Bob: ${R(3333)} · 1 share.`))).toBeTruthy();
+
+    await press("Review");
+    expect(await screen.findByText("Split by shares between you and Bob")).toBeTruthy();
+    expect(screen.getByText(plain(`You: ${R(6668)} · 2 shares`))).toBeTruthy();
+    expect(screen.getByText("You paid. Everyone else owes you their share.")).toBeTruthy();
+    expect(
+      screen.getByLabelText(plain(`Check before recording: ${R(10001)} for Milk × 2, Eggs. Split by shares between you and Bob. `
+        + `You: ${R(6668)} · 2 shares. Bob: ${R(3333)} · 1 share. You paid. Everyone else owes you their share.`)),
+    ).toBeTruthy();
+    expect(server.checkouts()).toHaveLength(0);
+
+    await press(record);
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    expect(server.checkouts()[0]!.body).toEqual({
+      id: expect.any(String), version: 7, mode: "split", amountMinor: 10001, date: TODAY, tickedIds: [MILK, EGGS],
+      weights: { [ME]: 2, [BOB]: 1 }, potId: null, budgetId: null, note: null,
+    });
+  });
+
+  test("a share that isn't a whole number from 1 is refused before any review", async () => {
+    const server = shopServer("household");
+    await open(server);
+    await screen.findByText("2 ticked items");
+    await total("100");
+    await fireEvent.changeText(screen.getByLabelText("Shares for Bob"), "0");
+    expect(screen.queryByText(/^You: /)).toBeNull();
+    await press("Review");
+    expect(await screen.findByText(MESSAGES.shares)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: record })).toBeNull();
+    expect(server.checkouts()).toHaveLength(0);
+  });
+
+  test("with a budget as well: both on the confirmation and in the checkout", async () => {
+    const server = shopServer("household");
+    server.state.budgets = budgets();
+    await open(server);
+    await screen.findByText("2 ticked items");
+    await total("90");
+    await fireEvent.changeText(screen.getByLabelText("Shares for Bob"), "2");
+    await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
+    await press("Review");
+    expect(await screen.findByText("Budget: Groceries")).toBeTruthy();
+    expect(screen.getByText(plain(`Bob: ${R(6000)} · 2 shares`))).toBeTruthy();
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    expect(server.checkouts()[0]!.body).toMatchObject({ mode: "split", weights: { [ME]: 1, [BOB]: 2 }, budgetId: FOOD, amountMinor: 9000 });
+  });
+
+  test("a casual group stays equal, with no shares to set", async () => {
+    await open(shopServer());
+    await screen.findByText("2 ticked items");
+    expect(screen.queryByLabelText("Shares for you")).toBeNull();
+    expect(screen.getByText("Split equally between everyone in the group, as usual.")).toBeTruthy();
   });
 });

@@ -159,7 +159,7 @@ function ListView({ groupId, planId }: { groupId: string; planId: string }) {
     if (!alive.current) return;
     accept(copyOf(detail), null); // the ledger's answer: the ticked items gone, the rest where they were
     setShopping(false);
-    setShopNote(`Shop recorded: ${shop.amountText} · ${shop.destination}.`);
+    setShopNote(`Shop recorded: ${shop.amountText} · ${shop.destination}${shop.budget === null ? "" : ` · Budget: ${shop.budget}`}.`);
   }, [accept]);
 
   const fail = (e: unknown) => {

@@ -1,6 +1,6 @@
 import type { GroupDto, LedgerClient } from "@kitty/api-client";
 import { inBox, PlanRequestError, type planResources, type PlanResourceDetail } from "@kitty/core";
-import { formatMoney, parseMoney } from "@kitty/money";
+import { formatMoney, parseMoney, previewSplit } from "@kitty/money";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Text, View } from "react-native";
 import { AmountInput } from "../components/AmountInput";
@@ -9,14 +9,20 @@ import { Checkbox } from "../components/Checkbox";
 import { Chips } from "../components/Chips";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Card } from "../components/Screen";
+import { TextField } from "../components/TextField";
 import { useLedger } from "../ledger";
 import { font, makeStyles, radius, space } from "../theme";
 import {
+  budgetsFor,
   checkoutContext,
   MESSAGES,
   newDraft,
   review,
+  shareLine,
+  sharePreview,
+  sharesText,
   stale,
+  summary,
   withScan,
   type CheckoutContext,
   type CheckoutDraft,
@@ -27,7 +33,12 @@ import {
   type Destination,
 } from "./listCheckoutModel";
 
-const money: CheckoutMoney = { parse: parseMoney, format: (minor, currency) => formatMoney(minor, currency), box: inBox };
+const money: CheckoutMoney = {
+  parse: parseMoney,
+  format: (minor, currency) => formatMoney(minor, currency),
+  box: inBox,
+  split: (totalMinor, participants) => previewSplit(totalMinor, "shares", participants),
+};
 
 const today = () => {
   const d = new Date();
@@ -53,6 +64,7 @@ async function readGroup(ledger: LedgerClient, groupId: string): Promise<GroupDt
 const destinationKey = (d: Destination) => (d.kind === "pot" ? `pot:${d.potId}` : d.kind);
 const destinationOf = (key: string): Destination =>
   key.startsWith("pot:") ? { kind: "pot", potId: key.slice(4) } : key === "household" ? { kind: "household" } : { kind: "split" };
+const NO_BUDGET = "none";
 
 type Props = {
   groupId: string;
@@ -196,14 +208,13 @@ export function ListCheckout(props: Props) {
     return (
       <Card>
         {header}
-        <View
-          accessible
-          accessibilityLabel={`Check before recording: ${shop.amountText} for ${shop.items.map((i) => i.label).join(", ")}. ${shop.destination}. ${shop.owing}`}
-        >
+        <View accessible accessibilityLabel={summary(shop)}>
           <Text style={styles.small}>Check before recording</Text>
           <Text style={styles.amount}>{shop.amountText}</Text>
           <Text style={styles.body}>{shop.items.map((i) => i.label).join(", ")}</Text>
           <Text style={styles.body}>{shop.destination}</Text>
+          {shop.shares?.map((l) => <Text key={l.id} style={styles.body}>{shareLine(l)}</Text>)}
+          {shop.budget !== null && <Text style={styles.body}>{`Budget: ${shop.budget}`}</Text>}
           <Text style={styles.small}>{shop.owing}</Text>
           {shop.keeping > 0 && <Text style={styles.small}>{shop.keeping === 1 ? "1 unticked item stays on the list." : `${shop.keeping} unticked items stay on the list.`}</Text>}
         </View>
@@ -243,9 +254,17 @@ export function ListCheckout(props: Props) {
 
   const options = ["split", ...(ctx.household ? ["household"] : []), ...ctx.pots.map((p) => `pot:${p.id}`)];
   const optionName = (key: string) => {
-    if (key === "split") return "Split with the group";
+    if (key === "split") return ctx.household ? "Split by shares" : "Split with the group";
     if (key === "household") return "Household · I paid";
     return `From ${ctx.pots.find((p) => `pot:${p.id}` === key)?.title ?? "a pot"}`;
+  };
+  const budgets = budgetsFor(ctx, draft.date);
+  const budgetName = (key: string) => (key === NO_BUDGET ? "No budget" : (budgets.find((b) => b.id === key)?.title ?? "A budget"));
+  const splitting = ctx.household && draft.destination.kind === "split";
+  const preview = sharePreview(ctx, draft, money);
+  const setShares = (memberId: string, text: string) => {
+    setError(null);
+    setDraft((d) => ({ ...d, shares: { ...d.shares, [memberId]: text } }));
   };
   return (
     <Card>
@@ -277,8 +296,39 @@ export function ListCheckout(props: Props) {
         onChange={(key) => change({ destination: destinationOf(key) })}
         render={optionName}
       />
-      {draft.destination.kind === "split" && (
+      {draft.destination.kind === "split" && !ctx.household && (
         <Text style={styles.small}>Split equally between everyone in the group, as usual.</Text>
+      )}
+      {splitting && (
+        <View style={styles.field}>
+          <Text style={styles.small}>Give each person a whole number of shares. Everyone starts with 1.</Text>
+          {ctx.members.map((m) => (
+            <TextField
+              key={m.id}
+              label={`Shares for ${m.name}`}
+              value={sharesText(draft, m.id)}
+              onChangeText={(text) => setShares(m.id, text)}
+              keyboardType="number-pad"
+              maxLength={4}
+            />
+          ))}
+          {preview && (
+            <View accessible accessibilityLabel={`Each person's part: ${preview.map(shareLine).join(". ")}.`}>
+              {preview.map((l) => <Text key={l.id} style={styles.small}>{shareLine(l)}</Text>)}
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Kept while a picked budget has gone, so it can be changed rather than dropped unseen. */}
+      {(budgets.length > 0 || draft.budgetId !== null) && (
+        <Chips
+          label="Count it against a budget?"
+          options={[NO_BUDGET, ...budgets.map((b) => b.id)]}
+          value={draft.budgetId ?? NO_BUDGET}
+          onChange={(key) => change({ budgetId: key === NO_BUDGET ? null : key })}
+          render={budgetName}
+        />
       )}
 
       <ErrorBanner message={error} />

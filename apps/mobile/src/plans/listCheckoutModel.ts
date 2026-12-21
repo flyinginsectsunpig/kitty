@@ -6,27 +6,40 @@ import type { ListCheckout, PlanFailure, PlanResourceDetail, PlanResourceList, P
  * so plain Node can load this file as is.
  *
  * Only what is ticked on the ledger goes, for the total the shopper typed or read off the slip and confirmed, paid one of
- * three ways: split with the group by its default (everyone, equal weights), from a pot the shopper holds, or in a
- * household as the shopper's own. The ledger makes the expense, counts it against budgets and takes the ticked items off
- * in one transaction; nothing here adds up prices or budgets, and nothing is queued for later.
+ * three ways: split with the group (a casual group equally; a household by whole shares each person is given, 1 each to
+ * start), from a pot the shopper holds, or in a household as the shopper's own. Any of them may count against one open
+ * budget of the group that covers the shop's date, only if the shopper picks it. The ledger makes the expense, counts it
+ * against the budget and takes the ticked items off in one transaction; nothing here adds up prices or budgets, and
+ * nothing is queued for later.
  *
  * A request whose answer never came may have landed. It stays frozen with its operation ID and is only ever sent again
  * as it was, so the ledger records it at most once; a new request is made only after a definite answer.
  */
 
-/** @kitty/money, passed in: parse what was typed, show an amount, and write one in a box. */
+/**
+ * @kitty/money, passed in: parse what was typed, show an amount, write one in a box, and split a total by share weights
+ * as the ledger rounds it (previewSplit by shares: each share floored, then a minor unit each in member order).
+ */
 export type CheckoutMoney = {
   parse(text: string, currency: string): number | null;
   format(minor: number, currency: string): string;
   box(minor: number, currency: string): string;
+  split(totalMinor: number, participants: { memberId: string; value: number }[]): { memberId: string; minor: number }[] | { error: string };
 };
 
 export type CheckoutItem = { id: string; label: string };
 export type CheckoutPerson = { id: string; name: string };
 /** A pot the shopper holds, with what it holds now. */
 export type CheckoutPot = { id: string; title: string; heldMinor: number };
+/** An open budget in the group: a monthly one starts on the first of its month, an until one runs to `endsOn`, inclusive. */
+export type CheckoutBudget = { id: string; title: string; period: "monthly" | "until"; startsOn: string; endsOn: string | null };
+/** One person's part of a household split: their shares and exactly what the ledger will put on them. */
+export type ShareLine = { id: string; name: string; weight: number; minor: number; amountText: string };
 
-/** What the shop is checked against: the list, its group and its pots, as the ledger showed them at `version`. */
+/** The most shares the ledger takes for one person. */
+export const MAX_SHARES = 1000;
+
+/** What the shop is checked against: the list, its group, its pots and budgets, as the ledger showed them at `version`. */
 export type CheckoutContext = {
   version: number;
   title: string;
@@ -39,12 +52,24 @@ export type CheckoutContext = {
   keeping: number;
   members: CheckoutPerson[];
   pots: CheckoutPot[];
+  budgets: CheckoutBudget[];
 };
 
 export type Destination = { kind: "split" } | { kind: "household" } | { kind: "pot"; potId: string };
 
-/** The form as typed. `scannedMinor` is a total read off the slip: it must be `reviewed` before it can be used. */
-export type CheckoutDraft = { amount: string; scannedMinor: number | null; reviewed: boolean; destination: Destination; date: string };
+/**
+ * The form as typed. `scannedMinor` is a total read off the slip: it must be `reviewed` before it can be used. `budgetId`
+ * is only ever what the shopper picked. `shares` holds a household's split as typed, by member; anyone missing has 1.
+ */
+export type CheckoutDraft = {
+  amount: string;
+  scannedMinor: number | null;
+  reviewed: boolean;
+  destination: Destination;
+  date: string;
+  budgetId: string | null;
+  shares: Record<string, string>;
+};
 
 /** The checkout body as it will be sent, less the operation ID the write adds. */
 export type CheckoutRequest = Omit<ListCheckout, "id">;
@@ -56,6 +81,10 @@ export type CheckoutReview = {
   items: CheckoutItem[];
   keeping: number;
   destination: string;
+  /** A household split's exact amounts by member, as the ledger will round them; null for any other way to pay. */
+  shares: ShareLine[] | null;
+  /** The chosen budget's title, or null for none. */
+  budget: string | null;
   /** Who pays whom: never a debt for a pot or a household shop. */
   owing: string;
 };
@@ -70,6 +99,8 @@ export const MESSAGES = {
   review: "Check the total read from the slip, then tick that you have.",
   household: "Only a household can record a shop as yours alone.",
   pot: "Choose a pot you hold.",
+  shares: `Give everyone a whole number of shares, from 1 to ${MAX_SHARES}.`,
+  budget: "That budget isn't open for the shop's date any more. Choose another or no budget.",
   uncertain: "Kitty didn't confirm the shop. It may already be recorded: try again to send the very same shop (never recorded twice), or check the list.",
   busy: "Still recording the shop. Try again in a moment.",
 } as const;
@@ -100,7 +131,80 @@ export function checkoutContext(detail: PlanResourceDetail, group: GroupDto, pla
     pots: plans.plans
       .filter((p) => p.kind === "pot" && !p.closed && p.custody === "holder" && p.holderId === meId && p.usedMinor > 0)
       .map((p) => ({ id: p.id, title: p.title, heldMinor: p.usedMinor })),
+    // This group's open budgets; which of them cover the shop's date is decided against the date itself.
+    budgets: plans.plans
+      .filter((p) => p.kind === "budget" && !p.closed && p.dueOn !== null)
+      .map((p): CheckoutBudget => ({ id: p.id, title: p.title, period: p.budgetPeriod === "until" ? "until" : "monthly", startsOn: p.dueOn!, endsOn: p.budgetEndsOn })),
   };
+}
+
+/** The ledger's rule: a monthly budget takes its own month's shops, an until budget those from its start to its end, inclusive. */
+export function covers(budget: CheckoutBudget, date: string): boolean {
+  if (budget.period === "until") return budget.endsOn !== null && budget.startsOn <= date && date <= budget.endsOn;
+  return budget.startsOn === `${date.slice(0, 7)}-01`;
+}
+
+/** The budgets a shop on `date` may count against, for the shopper to pick from; none is ever picked for them. */
+export function budgetsFor(ctx: CheckoutContext, date: string): CheckoutBudget[] {
+  return ctx.budgets.filter((b) => covers(b, date));
+}
+
+/** What's in a person's share box: what they typed, or 1. */
+export function sharesText(draft: CheckoutDraft, memberId: string): string {
+  return draft.shares[memberId] ?? "1";
+}
+
+const amountOf = (ctx: CheckoutContext, draft: CheckoutDraft, money: CheckoutMoney) => {
+  const minor = money.parse(draft.amount, ctx.currency);
+  return minor !== null && Number.isSafeInteger(minor) && minor > 0 ? minor : null;
+};
+
+/**
+ * A household's split by whole shares: each person's exact amount as the ledger rounds it, in member list order, or what
+ * to fix. The amounts always add up to the total; anything else is never offered.
+ */
+function shareLines(ctx: CheckoutContext, draft: CheckoutDraft, amountMinor: number, money: CheckoutMoney): ShareLine[] | { error: string } {
+  const weights = ctx.members.map((m) => {
+    const text = sharesText(draft, m.id).trim();
+    return /^\d{1,4}$/.test(text) ? Number(text) : 0;
+  });
+  if (weights.some((w) => w < 1 || w > MAX_SHARES)) return { error: MESSAGES.shares };
+  const split = money.split(amountMinor, ctx.members.map((m, i) => ({ memberId: m.id, value: weights[i]! })));
+  if (!Array.isArray(split)) return { error: MESSAGES.amount };
+  const lines = ctx.members.map((m, i) => {
+    const minor = split.find((s) => s.memberId === m.id)?.minor ?? -1;
+    return { id: m.id, name: m.name, weight: weights[i]!, minor, amountText: minor < 0 ? "" : money.format(minor, ctx.currency) };
+  });
+  if (split.length !== lines.length || lines.some((l) => l.minor < 0) || lines.reduce((t, l) => t + l.minor, 0) !== amountMinor) {
+    return { error: MESSAGES.amount };
+  }
+  return lines;
+}
+
+/** The household split as it stands, while the form is filled in: null until the total and every share are usable. */
+export function sharePreview(ctx: CheckoutContext, draft: CheckoutDraft, money: CheckoutMoney): ShareLine[] | null {
+  if (!ctx.household || draft.destination.kind !== "split") return null;
+  const amountMinor = amountOf(ctx, draft, money);
+  if (amountMinor === null) return null;
+  const lines = shareLines(ctx, draft, amountMinor, money);
+  return Array.isArray(lines) ? lines : null;
+}
+
+/** One person's line, as shown and as read out: "You: R 61,50 · 1 share". */
+export function shareLine(line: ShareLine): string {
+  const who = line.name === "you" ? "You" : line.name;
+  return `${who}: ${line.amountText} · ${line.weight === 1 ? "1 share" : `${line.weight} shares`}`;
+}
+
+/** Everything on the review, read out as one: the total, the items, how it's paid, each share, the budget and who owes. */
+export function summary(shop: CheckoutReview): string {
+  return [
+    `Check before recording: ${shop.amountText} for ${shop.items.map((i) => i.label).join(", ")}.`,
+    `${shop.destination}.`,
+    ...(shop.shares ?? []).map((l) => `${shareLine(l)}.`),
+    ...(shop.budget === null ? [] : [`Budget: ${shop.budget}.`]),
+    shop.owing,
+  ].join(" ");
 }
 
 /** What the list screen knows before the shop opens or goes: null when it may, or why not. */
@@ -111,9 +215,9 @@ export function blocked(gate: { connected: boolean; waitingTicks: number; ticked
   return null;
 }
 
-/** A new form: no amount yet, split by the group's default, dated `today`. */
+/** A new form: no amount yet, split by the group's default, no budget, dated `today`. */
 export function newDraft(today: string): CheckoutDraft {
-  return { amount: "", scannedMinor: null, reviewed: false, destination: { kind: "split" }, date: today };
+  return { amount: "", scannedMinor: null, reviewed: false, destination: { kind: "split" }, date: today, budgetId: null, shares: {} };
 }
 
 /** A total read off the slip goes in the box, still to be checked: editing it afterwards keeps that so. */
@@ -125,17 +229,32 @@ export function withScan(draft: CheckoutDraft, totalMinor: number, currency: str
 /** The review the shopper confirms, or what to fix first. */
 export function review(ctx: CheckoutContext, draft: CheckoutDraft, money: CheckoutMoney): CheckoutReview | { error: string } {
   if (ctx.items.length === 0) return { error: MESSAGES.nothing };
-  const amountMinor = money.parse(draft.amount, ctx.currency);
-  if (amountMinor === null || !Number.isSafeInteger(amountMinor) || amountMinor <= 0) return { error: MESSAGES.amount };
+  const amountMinor = amountOf(ctx, draft, money);
+  if (amountMinor === null) return { error: MESSAGES.amount };
   if (draft.scannedMinor !== null && !draft.reviewed) return { error: MESSAGES.review };
+  // Only the budget the shopper picked, and only while it's open and covers the date: never swapped or dropped for them.
+  const budget = draft.budgetId === null ? null : budgetsFor(ctx, draft.date).find((b) => b.id === draft.budgetId);
+  if (budget === undefined) return { error: MESSAGES.budget };
   const amountText = money.format(amountMinor, ctx.currency);
-  const base = { version: ctx.version, amountMinor, date: draft.date, tickedIds: ctx.items.map((i) => i.id), budgetId: null, note: null };
-  const shown = { amountText, items: ctx.items, keeping: ctx.keeping };
+  const base = { version: ctx.version, amountMinor, date: draft.date, tickedIds: ctx.items.map((i) => i.id), budgetId: budget?.id ?? null, note: null };
+  const shown = { amountText, items: ctx.items, keeping: ctx.keeping, shares: null, budget: budget?.title ?? null };
+  const others = ctx.members.filter((m) => m.id !== ctx.meId);
 
   switch (draft.destination.kind) {
     case "split": {
+      if (ctx.household) {
+        // A household splits by the shares each person was given, never by anything inferred.
+        const lines = shareLines(ctx, draft, amountMinor, money);
+        if (!Array.isArray(lines)) return lines;
+        return {
+          ...shown,
+          shares: lines,
+          request: { ...base, mode: "split", weights: Object.fromEntries(lines.map((l) => [l.id, l.weight])), potId: null },
+          destination: `Split by shares between ${names(ctx.members.map((m) => m.name))}`,
+          owing: others.length === 0 ? "You paid. Nobody owes anything." : "You paid. Everyone else owes you their share.",
+        };
+      }
       const weights = Object.fromEntries(ctx.members.map((m) => [m.id, 1]));
-      const others = ctx.members.filter((m) => m.id !== ctx.meId);
       return {
         ...shown,
         request: { ...base, mode: "split", weights, potId: null },

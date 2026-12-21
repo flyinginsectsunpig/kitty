@@ -118,6 +118,8 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
     holdWrites: null as Promise<void> | null,
     answered: 0,
     gets: [] as (() => Promise<Response>)[],
+    /** Other plans in the group, beside the list, as the checkout reads them. */
+    plans: [] as Record<string, unknown>[],
     items: items.map((it, n): Item => ({ id: it.id, text: it.text, quantity: 1, estimatedPriceMinor: 2999, addedById: ME, position: n, ticked: it.ticked ?? false })),
   };
   const detail = () => ({
@@ -170,7 +172,8 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
       members: [ME, BOB].map((id, n) => ({ id, displayName: n === 0 ? "Alice" : "Bob", userId: id, isPlaceholder: false, paymentDetails: null })),
     }),
     [`GET /groups/${G}/plans`]: async () => reach() ?? json(200, {
-      version: state.version, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, missingRates: 0, plans: [detail().plan],
+      version: state.version, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, missingRates: 0,
+      plans: [detail().plan, ...state.plans],
     }),
     [`POST ${base}/checkout`]: write(() => {
       state.items = state.items.filter((i) => !i.ticked).map((i, position) => ({ ...i, position }));
@@ -533,6 +536,26 @@ describe("done shopping", () => {
     expect(JSON.stringify(await readCache("alice", listCacheName(G, P)))).not.toMatch(/Minor|18450|weights/); // no money on the phone
     expect(done()).toBeDisabled();
     expect(screen.getByText(MESSAGES.nothing)).toBeTruthy();
+  });
+
+  test("a budget the shopper picked goes with the shop and is named in the note", async () => {
+    const server = listServer();
+    const d = new Date();
+    const month = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
+    server.state.plans = [{ ...server.detail().plan, id: "77777777-7777-4777-8777-777777777771", kind: "budget", title: "Groceries",
+      targetMinor: 300000, dueOn: month, budgetPeriod: "monthly" }];
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(done()).not.toBeDisabled());
+    await fireEvent.press(done());
+    await fireEvent.changeText(await screen.findByLabelText("Total paid"), "184,50");
+    expect(screen.getByRole("radio", { name: "No budget" })).toBeSelected();
+    await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    await fireEvent.press(await screen.findByRole("button", { name: `Record the shop: ${R(18450)}` }));
+    const note = `Shop recorded: ${R(18450)} · Split equally between you and Bob · Budget: Groceries.`;
+    expect(await screen.findByText(note.replace(/\s+/g, " "))).toBeTruthy();
+    expect(checkouts(server)[0]!.body).toMatchObject({ mode: "split", budgetId: "77777777-7777-4777-8777-777777777771", amountMinor: 18450 });
   });
 
   test("needs a connection", async () => {

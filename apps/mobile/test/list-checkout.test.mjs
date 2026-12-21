@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { planResources } from "../../../packages/core/src/plan-resources.ts";
+import { previewSplit } from "../../../packages/money/src/split.ts";
 import {
-  blocked, checkoutContext, createCheckoutSubmitter, MESSAGES, newDraft, review, stale, withScan,
+  blocked, budgetsFor, checkoutContext, covers, createCheckoutSubmitter, MAX_SHARES, MESSAGES, newDraft, review, shareLine, sharePreview,
+  sharesText, stale, summary, withScan,
 } from "../src/plans/listCheckoutModel.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real checkout model, over the real typed plan client, against a stub ledger.
@@ -16,13 +18,17 @@ const P = id(0xb1);
 const [MILK, EGGS, BREAD] = [0xc1, 0xc2, 0xc3].map(id);
 const [ME, BOB, CAT] = [0xd1, 0xd2, 0xd3].map(id);
 const [POT, THEIRS, SAVINGS, SHUT, EMPTY] = [0xe1, 0xe2, 0xe3, 0xe4, 0xe5].map(id);
+const [FOOD, TRIP, NOVEMBER, CLOSED, ENDED] = [0xf1, 0xf2, 0xf3, 0xf4, 0xf5].map(id);
 const V = 7;
 const DAY = "2026-12-05";
 
 const problem = (status, code, detail) => ({ status, title: code, code, ...(detail ? { detail } : {}) });
 const turn = () => new Promise((resolve) => setImmediate(resolve));
 
-/** @kitty/money's three calls, for rand only: what the model is given, so its arithmetic is the model's own. */
+/**
+ * @kitty/money's calls, for rand only: what the model is given, so its arithmetic is the model's own. The split is the
+ * real previewSplit by shares, the one the app passes in.
+ */
 const money = {
   parse(text, currency) {
     assert.equal(currency, "ZAR");
@@ -31,7 +37,21 @@ const money = {
   },
   format: (minor, currency) => `${currency === "ZAR" ? "R" : currency} ${Math.trunc(minor / 100)},${String(minor % 100).padStart(2, "0")}`,
   box: (minor) => `${Math.trunc(minor / 100)},${String(minor % 100).padStart(2, "0")}`,
+  split: (totalMinor, participants) => previewSplit(totalMinor, "shares", participants),
 };
+
+/**
+ * The ledger's SplitCalculator by shares, written out again here from Kitty.Ledger: order members by their lowercase ID
+ * (ordinal), floor total × weight ÷ the weights' sum, then one minor unit each in that order until the total is reached.
+ */
+function ledgerShares(totalMinor, weights) {
+  const ordered = Object.keys(weights).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const sum = ordered.reduce((t, m) => t + BigInt(weights[m]), 0n);
+  const amounts = ordered.map((m) => Number((BigInt(totalMinor) * BigInt(weights[m])) / sum));
+  let left = totalMinor - amounts.reduce((t, a) => t + a, 0);
+  for (let i = 0; left > 0; i = (i + 1) % amounts.length, left--) amounts[i] += 1;
+  return Object.fromEntries(ordered.map((m, i) => [m, amounts[i]]));
+}
 
 const resource = (over = {}) => ({
   id: P, kind: "list", title: "Saturday shop", category: "groceries", targetMinor: null, usedMinor: 0, remainingMinor: null, dueOn: null,
@@ -50,6 +70,16 @@ const group = (over = {}) => ({
   members: [member(ME, "Alice"), member(BOB, "Bob"), member(CAT, "Cat")], ...over,
 });
 const pot = (potId, over = {}) => resource({ id: potId, kind: "pot", title: "Food kitty", custody: "holder", holderId: ME, usedMinor: 50000, ...over });
+const budget = (budgetId, title, over = {}) =>
+  resource({ id: budgetId, kind: "budget", title, targetMinor: 300000, dueOn: "2026-12-01", budgetPeriod: "monthly", ...over });
+/** This month's groceries, a trip until the 10th, last month's, a closed one and one that ended before the shop. */
+const budgets = () => [
+  budget(FOOD, "Groceries"),
+  budget(TRIP, "Cape trip", { budgetPeriod: "until", dueOn: "2026-11-01", budgetEndsOn: "2026-12-10" }),
+  budget(NOVEMBER, "November food", { dueOn: "2026-11-01" }),
+  budget(CLOSED, "Old groceries", { closed: true }),
+  budget(ENDED, "Weekend away", { budgetPeriod: "until", dueOn: "2026-12-01", budgetEndsOn: "2026-12-04" }),
+];
 const plansList = (plans = [pot(POT)], over = {}) =>
   ({ version: V, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, plans, missingRates: 0, ...over });
 
@@ -250,7 +280,178 @@ describe("the review", () => {
   });
 });
 
+describe("a budget", () => {
+  const withBudgets = (over = {}) => context({ plans: plansList([pot(POT), ...budgets()]), ...over });
+  const home = () => withBudgets({ group: group({ kind: "household" }) });
+
+  test("the group's open budgets, each with the dates it takes shops for", () => {
+    assert.deepEqual(withBudgets().budgets, [
+      { id: FOOD, title: "Groceries", period: "monthly", startsOn: "2026-12-01", endsOn: null },
+      { id: TRIP, title: "Cape trip", period: "until", startsOn: "2026-11-01", endsOn: "2026-12-10" },
+      { id: NOVEMBER, title: "November food", period: "monthly", startsOn: "2026-11-01", endsOn: null },
+      { id: ENDED, title: "Weekend away", period: "until", startsOn: "2026-12-01", endsOn: "2026-12-04" },
+    ]);
+  });
+
+  test("covers the shop's date as the ledger does: a monthly one its own month, an until one to its end inclusive", () => {
+    const [food, trip] = withBudgets().budgets;
+    assert.deepEqual(["2026-12-01", "2026-12-31", "2026-11-30", "2027-01-01"].map((d) => covers(food, d)), [true, true, false, false]);
+    assert.deepEqual(["2026-11-01", "2026-12-10", "2026-10-31", "2026-12-11"].map((d) => covers(trip, d)), [true, true, false, false]);
+    assert.equal(covers({ ...trip, endsOn: null }, DAY), false, "an until budget with no end takes nothing");
+    assert.deepEqual(budgetsFor(withBudgets(), DAY).map((b) => b.id), [FOOD, TRIP]);
+    assert.deepEqual(budgetsFor(withBudgets(), "2026-11-15").map((b) => b.id), [TRIP, NOVEMBER]);
+  });
+
+  test("never picked for the shopper, even when only one covers the date", () => {
+    const one = context({ plans: plansList([budget(FOOD, "Groceries")]) });
+    assert.equal(newDraft(DAY).budgetId, null);
+    const shop = shopFor({}, one);
+    assert.equal(shop.request.budgetId, null);
+    assert.equal(shop.budget, null);
+    assert.doesNotMatch(summary(shop), /Budget/);
+  });
+
+  test("the one picked goes with the shop in every way to pay, its title on the confirmation", () => {
+    const casual = withBudgets();
+    const paid = [
+      [shopFor({ budgetId: FOOD }, casual), "split"],
+      [shopFor({ budgetId: TRIP, destination: { kind: "pot", potId: POT } }, casual), "pot"],
+      [shopFor({ budgetId: FOOD }, home()), "split"],
+      [shopFor({ budgetId: FOOD, destination: { kind: "household" } }, home()), "household"],
+    ];
+    for (const [shop, mode] of paid) {
+      assert.equal(shop.request.mode, mode);
+      assert.equal(shop.request.budgetId, shop.budget === "Groceries" ? FOOD : TRIP);
+      assert.match(summary(shop), new RegExp(`Budget: ${shop.budget}\\. `));
+    }
+    const fromPot = paid[1][0];
+    assert.deepEqual([fromPot.request.weights, fromPot.request.potId, fromPot.owing], [null, POT, "Paid from the pot. Nobody owes anything."]);
+    const own = paid[3][0];
+    assert.deepEqual([own.request.weights, own.request.potId], [null, null]);
+    assert.match(own.owing, /Nobody owes anything/);
+  });
+
+  test("one that doesn't cover the date, is closed, or isn't this group's open budget is refused, never swapped", () => {
+    for (const budgetId of [NOVEMBER, ENDED, CLOSED, POT, id(0xff)]) {
+      assert.deepEqual(review(withBudgets(), draft({ budgetId }), money), { error: MESSAGES.budget }, budgetId);
+    }
+    // Read again after it closed: the shopper is told, and chooses again.
+    const after = context({ plans: plansList([budget(FOOD, "Groceries", { closed: true })]) });
+    assert.deepEqual(review(after, draft({ budgetId: FOOD }), money), { error: MESSAGES.budget });
+    assert.equal(shopFor({ budgetId: null }, after).request.budgetId, null);
+  });
+});
+
+describe("a household's split", () => {
+  const home = (over = {}) => context({ group: group({ kind: "household", ...over }) });
+
+  test("everyone starts with 1 share; nothing is inferred", () => {
+    const ctx = home();
+    assert.deepEqual(ctx.members.map((m) => sharesText(newDraft(DAY), m.id)), ["1", "1", "1"]);
+    const shop = shopFor({ amount: "1,00" }, ctx);
+    assert.deepEqual(shop.request, {
+      version: V, mode: "split", amountMinor: 100, date: DAY, tickedIds: [EGGS, MILK], budgetId: null, note: null,
+      weights: { [ME]: 1, [BOB]: 1, [CAT]: 1 }, potId: null,
+    });
+    assert.equal(shop.destination, "Split by shares between you, Bob and Cat");
+    assert.equal(shop.owing, "You paid. Everyone else owes you their share.");
+  });
+
+  test("exact amounts by member before confirming, rounded as the ledger rounds them and adding up to the total", () => {
+    const shop = shopFor({ amount: "100,01", shares: { [ME]: "2" } }, home());
+    assert.deepEqual(shop.request.weights, { [ME]: 2, [BOB]: 1, [CAT]: 1 });
+    assert.deepEqual(shop.shares, [
+      { id: ME, name: "you", weight: 2, minor: 5001, amountText: "R 50,01" },
+      { id: BOB, name: "Bob", weight: 1, minor: 2500, amountText: "R 25,00" },
+      { id: CAT, name: "Cat", weight: 1, minor: 2500, amountText: "R 25,00" },
+    ]);
+    assert.deepEqual(shop.shares.map(shareLine), ["You: R 50,01 · 2 shares", "Bob: R 25,00 · 1 share", "Cat: R 25,00 · 1 share"]);
+    assert.equal(summary(shop), "Check before recording: R 100,01 for Eggs, Milk × 2. Split by shares between you, Bob and Cat. "
+      + "You: R 50,01 · 2 shares. Bob: R 25,00 · 1 share. Cat: R 25,00 · 1 share. You paid. Everyone else owes you their share.");
+  });
+
+  test("leftover units go in the ledger's member order, not the order on screen", () => {
+    const ctx = home({ members: [member(CAT, "Cat"), member(ME, "Alice"), member(BOB, "Bob")] });
+    const shop = shopFor({ amount: "1,00" }, ctx);
+    assert.deepEqual(shop.shares.map((l) => [l.id, l.minor]), [[CAT, 33], [ME, 34], [BOB, 33]]);
+  });
+
+  test("matches the ledger's rule for any total and shares, always summing to the total", () => {
+    const ctx = home();
+    const totals = [1, 2, 3, 7, 99, 100, 101, 18450, 99999, 1234567, 999999999];
+    const weightings = [[1, 1, 1], [2, 1, 1], [3, 2, 1], [1, 7, 13], [1000, 1, 1], [999, 1000, 998], [5, 5, 5]];
+    for (const total of totals) {
+      for (const [a, b, c] of weightings) {
+        const amount = `${Math.trunc(total / 100)},${String(total % 100).padStart(2, "0")}`;
+        const shop = shopFor({ amount, shares: { [ME]: String(a), [BOB]: String(b), [CAT]: String(c) } }, ctx);
+        const shown = Object.fromEntries(shop.shares.map((l) => [l.id, l.minor]));
+        assert.deepEqual(shown, ledgerShares(total, { [ME]: a, [BOB]: b, [CAT]: c }), `${total} by ${a}:${b}:${c}`);
+        assert.equal(shop.shares.reduce((t, l) => t + l.minor, 0), total);
+      }
+    }
+  });
+
+  test("shares are whole numbers from 1 to the ledger's limit", () => {
+    for (const bad of ["0", "", " ", "1.5", "1,5", "-1", "+2", "1001", "abc", "1e2"]) {
+      assert.deepEqual(review(home(), draft({ shares: { [BOB]: bad } }), money), { error: MESSAGES.shares }, JSON.stringify(bad));
+    }
+    assert.deepEqual(shopFor({ shares: { [BOB]: String(MAX_SHARES), [CAT]: " 3 " } }, home()).request.weights, { [ME]: 1, [BOB]: 1000, [CAT]: 3 });
+  });
+
+  test("shares left over from someone no longer in the group are ignored, and a newcomer starts with 1", () => {
+    const ctx = home({ members: [member(ME, "Alice"), member(CAT, "Cat")] });
+    const shop = shopFor({ shares: { [BOB]: "4", [ME]: "3" } }, ctx);
+    assert.deepEqual(shop.request.weights, { [ME]: 3, [CAT]: 1 });
+  });
+
+  test("shown live under the shares once the total and every share are usable", () => {
+    const ctx = home();
+    assert.equal(sharePreview(ctx, draft({ amount: "" }), money), null);
+    assert.equal(sharePreview(ctx, draft({ shares: { [ME]: "0" } }), money), null);
+    assert.equal(sharePreview(ctx, draft({ destination: { kind: "household" } }), money), null);
+    assert.deepEqual(sharePreview(ctx, draft({ amount: "184,50" }), money).map((l) => l.minor), [6150, 6150, 6150]);
+    assert.equal(sharePreview(context(), draft(), money), null, "not in a casual group");
+  });
+
+  test("a casual group stays equal, whatever shares a draft holds", () => {
+    const shop = shopFor({ shares: { [ME]: "5" } });
+    assert.deepEqual(shop.request.weights, { [ME]: 1, [BOB]: 1, [CAT]: 1 });
+    assert.equal(shop.shares, null);
+    assert.equal(shop.destination, "Split equally between you, Bob and Cat");
+  });
+
+  test("I paid and a pot stay debt-free, with no shares", () => {
+    const ctx = home();
+    const own = shopFor({ destination: { kind: "household" }, shares: { [ME]: "3" } }, ctx);
+    assert.deepEqual([own.request.weights, own.shares], [null, null]);
+    const fromPot = shopFor({ destination: { kind: "pot", potId: POT }, shares: { [ME]: "3" } }, ctx);
+    assert.deepEqual([fromPot.request.weights, fromPot.shares], [null, null]);
+  });
+
+  test("on your own in a household: your share is the whole total and nobody owes anything", () => {
+    const shop = shopFor({ amount: "10" }, home({ members: [member(ME, "Alice")] }));
+    assert.deepEqual(shop.shares.map((l) => l.minor), [1000]);
+    assert.equal(shop.owing, "You paid. Nobody owes anything.");
+  });
+});
+
 describe("sending", () => {
+  test("a household split counted against a budget goes as confirmed, and a retry sends exactly that again", async () => {
+    const ledger = fakeLedger();
+    const { made, submitter } = setup(ledger);
+    const ctx = context({ group: group({ kind: "household" }), plans: plansList([budget(FOOD, "Groceries")]) });
+    const shop = shopFor({ budgetId: FOOD, shares: { [ME]: "2", [CAT]: "3" } }, ctx);
+    ledger.state.script.push({ before: "network" });
+    assert.equal((await submitter.submit(shop)).kind, "uncertain");
+    assert.equal((await submitter.retry()).kind, "done");
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual(a.body, { ...shop.request, id: made[0] });
+    assert.deepEqual(a.body.weights, { [ME]: 2, [BOB]: 1, [CAT]: 3 });
+    assert.equal(a.body.budgetId, FOOD);
+    assert.deepEqual(b.body, a.body);
+    assert.deepEqual(ledger.state.applied, [a.body]);
+  });
+
   test("one checkout request, keyed by its operation ID, with exactly the confirmed body", async () => {
     const { ledger, made, submitter, shop } = setup();
     const result = await submitter.submit(shop);
