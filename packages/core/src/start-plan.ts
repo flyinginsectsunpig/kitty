@@ -1,7 +1,8 @@
-import type { LedgerProblem, Schemas } from "@kitty/api-client";
+import type { LedgerClient, LedgerProblem, Schemas } from "@kitty/api-client";
 
-// POST /groups/with-plan for both apps: a new group and its first typed plan, made together or not at all. The route is not
-// in the generated client yet, so the caller hands in how to send it. Type-only imports, so Node can load this file as is.
+// POST /groups/with-plan for both apps: a new group and its first typed plan, made together or not at all. startGroup sends
+// it with the generated client; startGroupWithPlan takes any transport shaped like client.POST. Type-only imports, so Node
+// can load this file as is.
 
 export const START_PATH = "/groups/with-plan";
 
@@ -11,9 +12,9 @@ type Given<T, K extends keyof T> = Omit<T, K> & { [P in K]-?: NonNullable<T[P]> 
 type PlanBody = Given<Schemas["CreatePlanRequest"], "kind">;
 
 /** The body the ledger takes: the group as POST /groups does, and the plan as POST /groups/{groupId}/plans does, at version 0. */
-export type StartRequest = { group: Schemas["CreateGroupDto"]; plan: PlanBody };
+export type StartRequest = Omit<Schemas["CreateGroupWithPlanRequest"], "plan"> & { plan: PlanBody };
 /** The new group as GET /groups/{groupId} shows it, and its plan as GET /groups/{groupId}/plans/{planId} does. */
-export type Started = { group: Schemas["GroupDto"]; plan: Schemas["PlanResourceDetailDto"] };
+export type Started = Schemas["GroupWithPlanDto"];
 
 /**
  * What the caller fills in. IDs are made for them unless they bring their own. A new board is always at version 0 and a
@@ -145,4 +146,13 @@ export function startGroupWithPlan(transport: StartTransport, uuid: () => string
       return pending;
     },
   });
+}
+
+/**
+ * Builds a start sent with the ledger client, which adds the bearer token and keeps the start's own Idempotency-Key. Checked
+ * against the generated route, so the body and reply can't drift from what the ledger publishes.
+ */
+export function startGroup(client: LedgerClient, uuid: () => string, draft: StartDraft): GroupStart {
+  if (typeof client?.POST !== "function") throw new TypeError("Starting a group needs a ledger client.");
+  return startGroupWithPlan((path, init) => client.POST(path, init), uuid, draft);
 }

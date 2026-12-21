@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { START_PATH, StartRequestError, startGroupWithPlan } from "../src/start-plan.ts";
+import { START_PATH, StartRequestError, startGroup, startGroupWithPlan } from "../src/start-plan.ts";
 
 // Runs under plain `node --test`; the package's Vitest run also collects *.test.mjs, so hand it its own runner there.
 const { describe, test } = process.env.VITEST ? await import("vitest") : await import("node:test");
@@ -83,6 +83,30 @@ function setup() {
   // Only an omitted draft falls back to draft(); an explicit undefined is passed through so validation can refuse it.
   const build = (...args) => startGroupWithPlan(ledger.transport, uuid, args.length === 0 ? draft() : args[0]);
   return { ledger, made, uuid, build };
+}
+
+/**
+ * The generated LedgerClient as startGroup sees it: only POST, which hands back what openapi-fetch does. Any other method
+ * fails the test, and every POST is recorded as the client got it, before the ledger sees it.
+ */
+function stubClient(ledger) {
+  const posts = [];
+  const other = (method) => () => assert.fail(`startGroup used client.${method}`);
+  const client = {
+    posts,
+    GET: other("GET"), PUT: other("PUT"), PATCH: other("PATCH"), DELETE: other("DELETE"),
+    POST: (path, init, ...rest) => {
+      posts.push({ path, init: structuredClone(init), rest });
+      return ledger.transport(path, init);
+    },
+  };
+  return client;
+}
+
+function bound() {
+  const { ledger, made, uuid } = setup();
+  const client = stubClient(ledger);
+  return { ledger, made, client, build: (input = draft()) => startGroup(client, uuid, input) };
 }
 
 async function failed(promise) {
@@ -382,6 +406,109 @@ describe("bad input fails before anything is sent", () => {
   });
 });
 
+describe("starting with the ledger client", () => {
+  test("posts once through client.POST, with exactly the start's path, body and key, and resolves to the ledger's reply", async () => {
+    const { ledger, client, build } = bound();
+    const start = build();
+    assert.equal(client.posts.length, 0, "nothing is sent until send()");
+    const started = await start.send();
+    assert.equal(client.posts.length, 1);
+    const [post] = client.posts;
+    assert.equal(post.path, "/groups/with-plan");
+    assert.deepEqual(post.init, { body: start.body, headers: { "Idempotency-Key": start.groupId } });
+    assert.deepEqual(post.rest, [], "nothing else is handed to the client");
+    assert.deepEqual(Object.keys(started), ["group", "plan"]);
+    assert.equal(started.group.id, start.groupId);
+    assert.equal(started.group.coordinatorMemberId, started.group.members[0].id);
+    assert.equal(started.plan.plan.id, start.planId);
+    assert.equal(started.plan.plan.holderId, started.group.members[0].id, "the creator holds the pot");
+    assert.equal(ledger.groups.size, 1);
+  });
+
+  test("the start it builds is frozen and fixed at version 0, as an unbound one is", () => {
+    const { build } = bound();
+    const input = draft();
+    input.plan.version = 4;
+    const start = build(input);
+    for (const value of [start, start.body, start.body.group, start.body.plan]) assert.ok(Object.isFrozen(value));
+    assert.equal(start.body.plan.version, 0);
+    assert.equal(start.key, start.groupId);
+  });
+
+  const statuses = [
+    { reply: { before: "network" }, kind: "network", status: 0 },
+    { reply: { status: 400, error: problem(400, "validation_failed", "Enter a title.") }, kind: "refused", status: 400, code: "validation_failed" },
+    { reply: { status: 409, error: problem(409, "already_exists") }, kind: "conflict", status: 409, code: "already_exists" },
+    { reply: { status: 409, error: problem(409, "request_in_progress") }, kind: "conflict", status: 409, code: "request_in_progress" },
+    { reply: { status: 422, error: problem(422, "idempotency_key_reused") }, kind: "http", status: 422, code: "idempotency_key_reused" },
+    { reply: { status: 500, error: "upstream exploded" }, kind: "http", status: 500 },
+    { reply: { status: 201, data: undefined }, kind: "http", status: 201 },
+  ];
+
+  for (const s of statuses) {
+    test(`a ${s.status || "lost"} reply through the client rejects as ${s.kind}${s.code ? ` ${s.code}` : ""}`, async () => {
+      const { ledger, client, build } = bound();
+      ledger.script.push(s.reply);
+      const start = build();
+      const error = await failed(start.send());
+      assert.ok(error instanceof StartRequestError);
+      assert.equal(error.kind, s.kind);
+      assert.equal(error.status, s.status);
+      assert.equal(error.code, s.code);
+      assert.equal(error.key, start.key);
+      assert.equal(client.posts.length, 1, "no automatic retry");
+    });
+  }
+
+  test("a retry after a lost reply posts the same frozen key and body, makes no new IDs, and the group is made once", async () => {
+    const { ledger, made, client, build } = bound();
+    ledger.script.push({ after: "network" });
+    const start = build();
+    assert.equal((await failed(start.send())).kind, "network");
+    assert.equal(ledger.groups.size, 1, "the first one did land");
+
+    const started = await start.send();
+    assert.equal(started.group.id, start.groupId);
+    assert.equal(client.posts.length, 2);
+    assert.deepEqual(client.posts[1], client.posts[0]);
+    assert.deepEqual(client.posts[1].init.body, start.body);
+    assert.equal(ledger.groups.size, 1);
+    assert.deepEqual(made, [start.groupId, start.planId], "no new IDs for a retry");
+
+    assert.equal(await start.send(), started, "once started, the client isn't asked again");
+    assert.equal(client.posts.length, 2);
+  });
+
+  test("a send while one is still out shares it", async () => {
+    const { ledger, client, build } = bound();
+    ledger.script.push({ hold: true });
+    const start = build();
+    const first = start.send();
+    assert.equal(start.send(), first);
+    await Promise.resolve();
+    ledger.release();
+    await first;
+    assert.equal(client.posts.length, 1);
+  });
+
+  test("a client without POST is refused before any ID is made or anything is sent", () => {
+    const { ledger, made, uuid } = setup();
+    for (const client of [undefined, null, {}, { POST: "nope" }]) {
+      assert.throws(() => startGroup(client, uuid, draft()), { name: "TypeError", message: /ledger client/ });
+    }
+    assert.deepEqual(made, []);
+    assert.equal(ledger.calls.length, 0);
+  });
+
+  test("bad input is still refused through the client, before anything is sent", () => {
+    const { client, build } = bound();
+    assert.throws(() => startGroup(client, undefined, draft()), { name: "TypeError", message: /make IDs/ });
+    assert.throws(() => build({ group: draft().group, plan: { ...draft().plan, holderId: ME } }), { message: /holder/ });
+    assert.throws(() => build({ group: draft().group, plan: { ...draft().plan, kind: null } }), { message: /kind/ });
+    assert.equal(client.posts.length, 0);
+  });
+});
+
 describe("the module", () => {
   test("imports only types, so Node and both apps can load it as is", () => {
     const code = source("../src/start-plan.ts");
@@ -392,9 +519,40 @@ describe("the module", () => {
   test("builds its request and reply from the generated schemas, each of which exists", () => {
     const code = source("../src/start-plan.ts");
     const schema = source("../../api-client/src/schema.d.ts");
-    for (const name of ["CreateGroupDto", "CreatePlanRequest", "GroupDto", "PlanResourceDetailDto"]) {
+    for (const name of ["CreateGroupWithPlanRequest", "GroupWithPlanDto", "CreateGroupDto", "CreatePlanRequest"]) {
       assert.ok(code.includes(`Schemas["${name}"]`), name);
       assert.match(schema, new RegExp(`^ {8}${name}: \\{\\r?$`, "m"), name);
     }
+  });
+
+  test("the generated route takes that request and answers 201 with that reply", () => {
+    const schema = source("../../api-client/src/schema.d.ts").replace(/\r\n/g, "\n");
+    const block = (head) => schema.match(new RegExp(`^ {4}${head}: \\{\\r?\\n([\\s\\S]*?)^ {4}\\};\\r?$`, "m"))?.[1];
+    const route = block(`"${START_PATH}"`);
+    assert.ok(route, "the route is in the generated paths");
+    assert.match(route, /^ {8}post: operations\["CreateGroupWithPlan"\];\r?$/m);
+    const operation = block("CreateGroupWithPlan");
+    assert.ok(operation, "its operation is generated");
+    assert.ok(operation.includes(`"application/json": components["schemas"]["CreateGroupWithPlanRequest"];`));
+    assert.match(operation, /^ {12}201: \{/m);
+    assert.ok(operation.includes(`"application/json": components["schemas"]["GroupWithPlanDto"];`));
+    assert.equal(schema.match(/^ {8}(?:CreateGroupWithPlanRequest|GroupWithPlanDto): \{[\s\S]*?^ {8}\};/gm)?.join("\n"),
+      [
+        "        CreateGroupWithPlanRequest: {",
+        "            group: components[\"schemas\"][\"CreateGroupDto\"];",
+        "            plan: components[\"schemas\"][\"CreatePlanRequest\"];",
+        "        };",
+        "        GroupWithPlanDto: {",
+        "            group: components[\"schemas\"][\"GroupDto\"];",
+        "            plan: components[\"schemas\"][\"PlanResourceDetailDto\"];",
+        "        };",
+      ].join("\n"));
+  });
+
+  test("the client binding posts with the typed client, and the barrel exports it", () => {
+    const code = source("../src/start-plan.ts");
+    assert.match(code, /^export function startGroup\(client: LedgerClient,/m);
+    assert.ok(code.includes("startGroupWithPlan((path, init) => client.POST(path, init), uuid, draft)"));
+    assert.match(source("../src/index.ts"), /^export \* from "\.\/start-plan";\r?$/m);
   });
 });

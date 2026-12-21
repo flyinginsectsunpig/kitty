@@ -113,6 +113,7 @@ public class StartPlanTests(LedgerApiFactory factory)
     public async Task A_household_starts_with_its_creator_as_coordinator_and_pot_holder()
     {
         var c = factory.NewUser("Coordinator");
+        var me = await c.MeAsync();
         var (g, p) = (Guid.NewGuid(), Guid.NewGuid());
         var plan = Plan(p, "pot");
         plan["targetMinor"] = 50000L;
@@ -126,9 +127,21 @@ public class StartPlanTests(LedgerApiFactory factory)
         var plans = await Body<PlanResourceListDto>(await c.GetAsync($"/groups/{g}/plans", Ct));
         Assert.True(plans.Household);
         Assert.Equal((Guid?)member.Id, plans.CoordinatorId);
-        // Only the coordinator edits a household, and the creator is that coordinator.
-        Assert.Equal(HttpStatusCode.OK, (await c.PatchJsonAsync($"/groups/{g}", new { name = "Flat 5C" })).StatusCode);
         Assert.Equal(Made, await Rows(g, p));
+
+        // Only the coordinator edits a household, and the creator is that coordinator. The rename is audited like any other.
+        var renamed = await c.PatchJsonAsync($"/groups/{g}", new { name = "Flat 5C" });
+        Assert.Equal(HttpStatusCode.OK, renamed.StatusCode);
+        Assert.Equal("Flat 5C", (await Body<Kitty.Ledger.Features.Groups.GroupDto>(renamed)).Name);
+        Assert.Equal(new[] { 1, 1, 3, 1, 1, 1 }, await Rows(g, p));
+
+        using var scope = factory.Services.CreateScope();
+        var audit = await scope.ServiceProvider.GetRequiredService<LedgerDbContext>().AuditEntries.AsNoTracking()
+            .Where(a => a.GroupId == g).OrderBy(a => a.EntityType).ThenBy(a => a.Action)
+            .Select(a => new { a.EntityType, a.EntityId, a.Action, a.ActorUserId })
+            .ToListAsync(Ct);
+        Assert.Equal(new[] { ("group", g, "created", me.Id), ("group", g, "updated", me.Id), ("member", member.Id, "created", me.Id) },
+            audit.Select(a => (a.EntityType, a.EntityId, a.Action, a.ActorUserId)).ToArray());
     }
 
     [Fact]
