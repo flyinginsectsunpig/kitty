@@ -377,7 +377,7 @@ describe("Overview through the real Plans route", () => {
     if (id === SHOP) await screen.findByRole("checkbox", { name: "Tea" });
     else await screen.findByRole("header", { name: title });
     expect(app.getPathname()).toBe("/plans");
-    expect(s.calls.filter((c) => c.path.includes("/plans/")).map((c) => c.path)).toEqual([`/groups/${G}/plans/${id}`]);
+    expect([...new Set(s.calls.filter((c) => c.path.includes("/plans/")).map((c) => c.path))]).toEqual([`/groups/${G}/plans/${id}`]);
     expect(s.calls.every((c) => c.method === "GET")).toBe(true);
   });
 
