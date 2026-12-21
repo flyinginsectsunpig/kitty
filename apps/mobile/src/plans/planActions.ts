@@ -11,9 +11,9 @@ import type { SaveSignal } from "./planFeed";
  * whom, and sent once with its operation ID as the Idempotency-Key. A write whose answer never came may have landed: it
  * stays frozen and only ever goes again as it was. Nothing is queued for later; every action needs a connection.
  *
- * Not offered, because the typed plan routes don't take them: claiming or releasing a bill, confirming an estimated
- * bill's total, and recording spending against a budget (that's an expense tagged to it). Withdrawals, spends, refunds and
- * reversals are on the routes but outside this screen.
+ * Claiming or releasing a bill goes through the ledger's /planning command instead (billClaims.ts). Not offered, because
+ * the typed plan routes don't take them: confirming an estimated bill's total, and recording spending against a budget
+ * (that's an expense tagged to it). Withdrawals, spends, refunds and reversals are on the routes but outside this screen.
  */
 
 /**
@@ -38,6 +38,8 @@ export type DetailContext = {
   month: string;
   meId: string;
   household: boolean;
+  /** The household's coordinator as the group read names them, or null. */
+  coordinatorId: string | null;
   /** Everyone in the group now, with the caller as "you". */
   members: PlanPerson[];
   plan: PlanResource;
@@ -109,6 +111,7 @@ export function detailContext(groupId: string, detail: PlanResourceDetail, group
     month: detail.month,
     meId,
     household: group.kind === "household",
+    coordinatorId: typeof group.coordinatorMemberId === "string" ? group.coordinatorMemberId : null,
     members: group.members.map((m) => ({ id: m.id, name: m.id === meId ? "you" : m.displayName })),
     plan: detail.plan,
     activity: detail.activity ?? [],

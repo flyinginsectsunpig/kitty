@@ -6,6 +6,7 @@ import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
 import { LedgerProvider } from "../src/ledger";
 import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { PlanDetail } from "../src/plans/PlanDetail";
+import { CLAIM_MESSAGES } from "../src/plans/billClaims";
 import { MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
@@ -142,6 +143,57 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     state.plan.usedMinor += n;
     if (state.plan.remainingMinor !== null) state.plan.remainingMinor -= n;
   };
+  /** The month's PlanDto, as POST /planning answers. */
+  const board = () => {
+    const p = state.plan;
+    return {
+      version: state.version, currency: "ZAR", month: "2026-12", household: kind === "household", coordinatorId: kind === "household" ? ME : null,
+      meId: ME, reminders: false, removedIds: [], missingRates, activity: [],
+      items: [{ id: p.id, kind: p.kind, title: p.title, category: p.category, amountMinor: p.targetMinor ?? 0, usedMinor: p.usedMinor,
+        remainingMinor: p.remainingMinor ?? 0, dueOn: p.dueOn, monthly: p.monthly, estimated: p.estimated, claimedBy: p.claimedBy, holderId: null, closed: p.closed }],
+    };
+  };
+  /** POST /planning for a claim or release, by the ledger's rules for Alice (coordinator in a household). */
+  const planning: Handler = async (req) => {
+    await state.holdWrites;
+    const refused = reach();
+    if (refused) return refused;
+    if (state.loseNextRequest) {
+      state.loseNextRequest = false;
+      throw new TypeError("Network request failed");
+    }
+    const text = await req.text();
+    const key = req.headers.get("Idempotency-Key") ?? "";
+    const seen = stored.get(key);
+    let reply: Reply;
+    if (seen) reply = seen.request === text ? seen.reply : { status: 422, body: { code: "idempotency_key_reused" } };
+    else {
+      const body = JSON.parse(text);
+      const p = state.plan;
+      const bad = (detail: string): Reply => ({ status: 400, body: { title: "validation_failed", code: "validation_failed", detail } });
+      if (state.refuseNext) {
+        reply = state.refuseNext;
+        state.refuseNext = null;
+      } else if (body.version !== state.version) reply = { status: 409, body: { code: "plan_changed" } };
+      else if (body.itemId !== p.id || p.closed) reply = bad("Choose an item in this group.");
+      else if (body.action === "claim" && p.claimedBy !== null) reply = bad("This bill is paid or already claimed.");
+      else if (body.action === "release" && p.claimedBy !== ME && !(kind === "household" && p.claimedBy !== null)) {
+        reply = bad("Only the owner of this claim or a coordinator can release it.");
+      } else if (body.action !== "claim" && body.action !== "release") reply = bad("Unknown planning operation.");
+      else {
+        p.claimedBy = body.action === "claim" ? ME : null;
+        state.activity.unshift(event({ id: body.id, itemId: start.id, action: body.action, amountMinor: 0, date: "2026-12-21" }));
+        state.version += 1;
+        reply = { status: 200, body: board() };
+      }
+      stored.set(key, { request: text, reply });
+    }
+    if (state.loseNextReply) {
+      state.loseNextReply = false;
+      throw new TypeError("Network request failed");
+    }
+    return answered(json(reply.status, reply.body));
+  };
   const routes: Record<string, Handler> = {
     [`GET ${base}`]: async () => {
       await state.hold;
@@ -154,6 +206,7 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     [`POST ${base}/contributions`]: write("contribute", spend),
     [`POST ${base}/pledges`]: write("pledge", (n) => void (state.plan.pledgedMinor = n)),
     [`POST ${base}/payments`]: write("pay", spend),
+    [`POST /groups/${G}/planning`]: planning,
   };
   const ledger = fakeLedger(routes);
   return {
@@ -677,6 +730,237 @@ describe("when it isn't saved", () => {
     expect(screen.queryByText(MESSAGES.offline)).toBeNull();
     expect(server.posts()).toHaveLength(0);
     expect(queue.has("alice")).toBe(false);
+  });
+});
+
+describe("claiming and releasing a bill", () => {
+  const PLANNING = `/groups/${G}/planning`;
+  const claimBody = (id: string, action: string, version = 7) => ({
+    id, version, month: "2026-12", action, itemId: BILL, amountMinor: 0, monthly: false, estimated: false, pooled: false,
+  });
+
+  /** Opens `kind`'s review on the bill on screen. */
+  async function reviewingClaim(button: string) {
+    await fireEvent.press(screen.getByRole("button", { name: button }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+  }
+
+  test("I'll handle it: confirmed first, saying it pays nothing; one planning command keyed by its operation ID; the bill read again", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    expect(screen.getByLabelText("Claimed by: Nobody yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy(); // paying is still there
+    await reviewingClaim("I'll handle it");
+    for (const line of ["You'll handle Electricity", "Everyone in the group will see you're handling it.",
+      "Claiming doesn't pay it. Nothing is paid or recorded, and nobody owes anything.", "Record a payment once it's paid."]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(server.posts()).toHaveLength(0); // nothing goes on the review
+
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    expect(await screen.findByText("Saved: You'll handle Electricity.")).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    const [call] = server.posts();
+    expect(call!.path).toBe(PLANNING);
+    expect(call!.body).toEqual(claimBody(call!.body.id, "claim"));
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    // The ledger's own details, read again: claimed, nothing paid.
+    expect(await screen.findByLabelText("Claimed by: You")).toBeTruthy();
+    expect(server.planGets()).toBe(3);
+    expect(screen.getByLabelText(`Paid so far: ${R(0)}`)).toBeTruthy();
+    expect(server.state.plan.usedMinor).toBe(0);
+    expect(screen.getByRole("button", { name: "Release the claim" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "I'll handle it" })).toBeNull();
+    expect(queue.has("alice")).toBe(false); // a claim moves no money
+  });
+
+  test("releasing your own claim: confirmed, one release, and nobody claims it after", async () => {
+    const server = planServer(bill({ claimedBy: ME }));
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("Release the claim");
+    expect(screen.getByText("Release your claim on Electricity")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: Release your claim on Electricity" }));
+    expect(await screen.findByText("Saved: Release your claim on Electricity.")).toBeTruthy();
+    const [call] = server.posts();
+    expect(call!.path).toBe(PLANNING);
+    expect(call!.body).toEqual(claimBody(call!.body.id, "release"));
+    expect(await screen.findByLabelText("Claimed by: Nobody yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "I'll handle it" })).toBeTruthy();
+  });
+
+  test("someone else's claim: nothing to release for a member who doesn't coordinate", async () => {
+    await mount(planServer(bill({ claimedBy: BOB })));
+    expect(await screen.findByLabelText("Claimed by: Bob")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Release the claim" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "I'll handle it" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy();
+  });
+
+  test("the household's coordinator may release someone else's claim, saying whose", async () => {
+    const server = planServer(bill({ claimedBy: BOB }), { kind: "household" }); // Alice coordinates
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("Release the claim");
+    expect(screen.getByText("Release Bob's claim on Electricity")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: Release Bob's claim on Electricity" }));
+    expect(await screen.findByLabelText("Claimed by: Nobody yet")).toBeTruthy();
+    expect(server.posts().map((c) => c.body.action)).toEqual(["release"]);
+  });
+
+  test("a paid bill offers no claim", async () => {
+    await mount(planServer(bill({ usedMinor: 124000, remainingMinor: 0, closed: true })));
+    expect(await screen.findByLabelText(`Electricity, Paid, ${R(124000)} paid`)).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  test("a pot offers no claim", async () => {
+    await mount(planServer(pot()));
+    expect(await screen.findByRole("header", { name: "Cape Town trip" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "I'll handle it" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Release the claim" })).toBeNull();
+  });
+
+  test("a lost reply: only the very same claim goes again, nothing else can start meanwhile, and it's saved once", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("I'll handle it");
+    server.state.loseNextReply = true; // it lands; the answer never comes
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    expect(await screen.findByText(CLAIM_MESSAGES.uncertain)).toBeTruthy();
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    expect(screen.getByText("You'll handle Electricity")).toBeTruthy(); // what goes again, as it was
+
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByText("Your claim change is waiting for an answer.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "I'll handle it" })).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Check the claim change waiting for an answer" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same again" }));
+    expect(await screen.findByText("Saved: You'll handle Electricity.")).toBeTruthy();
+    const [first, second] = server.posts();
+    expect(server.posts()).toHaveLength(2);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.activity.filter((e) => e.action === "claim")).toHaveLength(1); // saved once
+    expect(await screen.findByLabelText("Claimed by: You")).toBeTruthy();
+    expect(screen.queryByText("Your claim change is waiting for an answer.")).toBeNull();
+  });
+
+  test("a second tap while it's out sends nothing more", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("I'll handle it");
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    const confirm = screen.getByRole("button", { name: "Confirm: You'll handle Electricity" });
+    await fireEvent.press(confirm);
+    await fireEvent.press(confirm);
+    await act(async () => release());
+    expect(await screen.findByText("Saved: You'll handle Electricity.")).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+  });
+
+  test("the bill changed on screen since the review: nothing sent, confirmed again against the new one", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("I'll handle it");
+    server.state.version = 8;
+    await act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    expect(await screen.findByText(CLAIM_MESSAGES.stale)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    await reviewingClaim("I'll handle it");
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    expect(await screen.findByText("Saved: You'll handle Electricity.")).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.posts()[0]!.body.version).toBe(8);
+  });
+
+  test("someone else claimed it first: not saved, and the bill shows who did", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("I'll handle it");
+    // Bob's claim, with no live event about it yet.
+    server.state.version = 8;
+    server.state.plan = { ...server.state.plan, claimedBy: BOB };
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    expect(await screen.findByText(CLAIM_MESSAGES.stale)).toBeTruthy();
+    expect(await screen.findByLabelText("Claimed by: Bob")).toBeTruthy();
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    expect(screen.queryByRole("button", { name: "I'll handle it" })).toBeNull();
+    expect(screen.queryByText("Your claim change is waiting for an answer.")).toBeNull();
+    expect(server.posts()).toHaveLength(1);
+  });
+
+  test("refused by the ledger: its reason, nothing kept, the bill read again", async () => {
+    const server = planServer(bill());
+    server.state.refuseNext = { status: 400, body: { title: "validation_failed", code: "validation_failed", detail: "This bill is paid or already claimed." } };
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("I'll handle it");
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    expect(await screen.findByText("This bill is paid or already claimed.")).toBeTruthy();
+    await waitFor(() => expect(server.planGets()).toBe(3));
+    expect(screen.queryByText("Your claim change is waiting for an answer.")).toBeNull();
+    expect(screen.getByLabelText("Claimed by: Nobody yet")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "I'll handle it" })).not.toBeDisabled();
+  });
+
+  test("removed from the group meanwhile: the bill is gone", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("I'll handle it");
+    server.state.member = false;
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    expect(await screen.findByText(MESSAGES.gone)).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  test("offline: nothing is sent or started; back online it can be", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("I'll handle it");
+    await connection(false);
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    expect(await screen.findByText(CLAIM_MESSAGES.offline)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(screen.getByRole("button", { name: "I'll handle it" })).toBeDisabled();
+    expect(screen.getAllByText(CLAIM_MESSAGES.offline).length).toBeGreaterThan(0);
+    await connection(true);
+    await waitFor(() => expect(screen.getByRole("button", { name: "I'll handle it" })).not.toBeDisabled());
+    expect(server.posts()).toHaveLength(0);
+  });
+
+  test("another account signs in while it's out: its answer shows nowhere", async () => {
+    const server = planServer(bill());
+    const { switchTo } = await mount(server);
+    await opened(server, "Electricity");
+    await reviewingClaim("I'll handle it");
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: You'll handle Electricity" }));
+    await waitFor(() => expect(server.posts()).toHaveLength(1));
+
+    await switchTo("bob");
+    expect(await screen.findByRole("button", { name: "Record a payment" })).toBeTruthy();
+    await act(async () => release());
+    await waitFor(() => expect(server.state.answered).toBeGreaterThan(0));
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    expect(screen.queryByText("Your claim change is waiting for an answer.")).toBeNull();
+    expect(server.posts()).toHaveLength(1);
   });
 });
 

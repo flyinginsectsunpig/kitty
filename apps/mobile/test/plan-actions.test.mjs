@@ -9,6 +9,7 @@ import {
   PAID_AS_NAMES, paidAsName, paidAsOptions, review, shareLine, sharePreview, sharesText, splitStale, stale,
 } from "../src/plans/planActions.ts";
 import { createPlanReactions } from "../src/plans/planFeed.ts";
+import { CLAIM_MESSAGES, CLAIM_NAMES, claimCommand, claimFor, claimReview, claimStale, createClaimSubmitter } from "../src/plans/billClaims.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real plan details and actions model, over the real typed plan
 // client and the real reactions queue, against a stub ledger.
@@ -166,6 +167,8 @@ describe("the plan's context", () => {
     assert.deepEqual(ctx.members, [{ id: ME, name: "you" }, { id: BOB, name: "Bob" }, { id: CAT, name: "Cat" }]);
     assert.deepEqual([ctx.groupId, ctx.version, ctx.currency, ctx.month, ctx.meId, ctx.household], [G, V, "ZAR", "2026-12", ME, false]);
     assert.equal(context(resource(), { group: group({ kind: "household" }) }).household, true);
+    assert.equal(ctx.coordinatorId, null);
+    assert.equal(context(resource(), { group: group({ kind: "household", coordinatorMemberId: BOB }) }).coordinatorId, BOB);
   });
 
   test("gone when the caller isn't in the group any more, or it's a list (which opens on its own screen)", () => {
@@ -868,5 +871,414 @@ describe("closed screens and other accounts", () => {
     assert.equal(again.kind, "done");
     assert.equal(alice.ledger.state.applied.length, 1);
     assert.deepEqual(alice.signals.map((s) => s.user), [USER]);
+  });
+});
+
+// Claiming and releasing a bill ------------------------------------------------------------------------------------------
+
+const home = (over = {}) => group({ kind: "household", coordinatorMemberId: ME, ...over });
+const PLANNING = "/groups/{groupId}/planning";
+
+/**
+ * POST /groups/{groupId}/planning as openapi-fetch hands it back, with the ledger's claim rules: a claim on an open,
+ * unclaimed bill still unpaid or an estimate; a release by the claimant or a manager (`managers`). The same key replays its
+ * stored answer (422 with another body), a stale version or a used operation ID is 409 plan_changed, and the reply is the
+ * month's PlanDto. `script` as fakeLedger's, plus { status, data } to answer a 2xx with any body.
+ */
+function fakePlanning(plan = bill(), { caller = ME, managers = [] } = {}) {
+  const state = { version: V, plan: { ...plan }, applied: [], calls: [], script: [], replies: new Map(), ids: new Set() };
+  const reply = (status, data, error) => {
+    const response = new Response(null, { status });
+    return response.ok ? { data, response } : { error, response };
+  };
+  const dto = () => {
+    const p = state.plan;
+    return {
+      version: state.version, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: caller, reminders: false,
+      items: [{ id: p.id, kind: p.kind, title: p.title, category: p.category, amountMinor: p.targetMinor ?? 0, usedMinor: p.usedMinor,
+        remainingMinor: p.remainingMinor ?? 0, dueOn: p.dueOn, monthly: p.monthly, estimated: p.estimated, claimedBy: p.claimedBy, holderId: null, closed: p.closed }],
+      activity: [], removedIds: [], missingRates: 0,
+    };
+  };
+  const refuse = (detail) => ({ status: 400, error: problem(400, "validation_failed", detail) });
+  async function POST(path, init) {
+    state.calls.push({ path, params: init.params, headers: init.headers, body: init.body });
+    const next = state.script.shift() ?? {};
+    if (next.hold) await next.hold;
+    if (next.before === "network") throw new TypeError("fetch failed");
+    if (next.status) return reply(next.status, next.data, next.error);
+    const key = init.headers["Idempotency-Key"];
+    const request = JSON.stringify(init.body);
+    const seen = state.replies.get(key);
+    if (seen) return seen.request === request ? reply(seen.status, seen.data, seen.error) : reply(422, undefined, problem(422, "idempotency_key_reused"));
+    const { body } = init;
+    const p = state.plan;
+    let result;
+    if (body.version !== state.version || state.ids.has(body.id)) result = { status: 409, error: problem(409, "plan_changed") };
+    else if (body.itemId !== p.id) result = refuse("Choose an item in this group.");
+    else if (p.closed) result = refuse("This record is closed.");
+    else if (body.action === "claim" && (p.kind !== "bill" || p.claimedBy !== null || !(p.estimated || p.remainingMinor > 0))) result = refuse("This bill is paid or already claimed.");
+    else if (body.action === "release" && !(p.claimedBy === caller || (managers.includes(caller) && p.claimedBy !== null))) {
+      result = refuse("Only the owner of this claim or a coordinator can release it.");
+    } else if (body.action !== "claim" && body.action !== "release") result = refuse("Unknown planning operation.");
+    else {
+      p.claimedBy = body.action === "claim" ? caller : null;
+      state.version += 1;
+      state.ids.add(body.id);
+      state.applied.push(body);
+      result = { status: 200, data: dto() };
+    }
+    state.replies.set(key, { request, ...result });
+    if (next.after === "network") throw new TypeError("fetch failed");
+    return reply(result.status, result.data, result.error);
+  }
+  return { state, dto, client: { POST } };
+}
+
+/** One details screen's claim submitter over `ledger`, against the bill as `ctx` shows it. */
+function claims({ plan = bill(), ledger = fakePlanning(plan), ctx = context(plan) } = {}) {
+  const made = [];
+  const uuid = () => {
+    made.push(id(operations++));
+    return made[made.length - 1];
+  };
+  const net = { online: true };
+  const claimer = createClaimSubmitter({ client: ledger.client, groupId: G, planId: plan.id, uuid, online: () => net.online });
+  return { ledger, made, net, claimer, ctx };
+}
+const claimOf = (ctx, kind) => {
+  const r = claimReview(ctx, kind);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+const command = (made, action, over = {}) => ({
+  id: made, version: V, month: "2026-12", action, itemId: BILL, amountMinor: 0, monthly: false, estimated: false, pooled: false, ...over,
+});
+
+describe("claims: the module", () => {
+  test("imports only types, so Node and the app load it as is", () => {
+    const code = source("../src/plans/billClaims.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
+  });
+
+  test("a claim submitter needs the ledger client, its plan, operation IDs and to know it's online", () => {
+    const deps = { client: fakePlanning().client, groupId: G, planId: BILL, uuid: () => id(1), online: () => true };
+    assert.throws(() => createClaimSubmitter(undefined), TypeError);
+    assert.throws(() => createClaimSubmitter({ ...deps, client: {} }), TypeError);
+    assert.throws(() => createClaimSubmitter({ ...deps, uuid: undefined }), TypeError);
+    assert.throws(() => createClaimSubmitter({ ...deps, online: undefined }), TypeError);
+    for (const key of ["groupId", "planId"]) assert.throws(() => createClaimSubmitter({ ...deps, [key]: " " }), TypeError, key);
+    assert.ok(createClaimSubmitter(deps));
+  });
+});
+
+describe("claims: who may do what", () => {
+  test("an open, unclaimed bill still unpaid, or an estimate, can be claimed", () => {
+    assert.equal(claimFor(context(bill())), "claim");
+    assert.equal(claimFor(context(bill({ usedMinor: 4000, remainingMinor: 120000 }))), "claim");
+    assert.equal(claimFor(context(bill({ estimated: true, usedMinor: 124000, remainingMinor: 0 }))), "claim");
+    assert.equal(claimFor(context(bill({ estimated: true, usedMinor: 130000, remainingMinor: -6000 }))), "claim", "an estimate past its total");
+    assert.deepEqual([CLAIM_NAMES.claim, CLAIM_NAMES.release], ["I'll handle it", "Release the claim"]);
+  });
+
+  test("nothing on a paid or closed bill, a pot, a budget, or figures that aren't whole minor units", () => {
+    assert.equal(claimFor(context(bill({ usedMinor: 124000, remainingMinor: 0 }))), null, "paid but not yet closed");
+    assert.equal(claimFor(context(bill({ usedMinor: 124000, remainingMinor: 0, closed: true }))), null);
+    assert.equal(claimFor(context(bill({ closed: true }))), null, "closed unpaid");
+    assert.equal(claimFor(context(bill({ closed: true, claimedBy: ME }))), null, "closed, even the claimant's");
+    assert.equal(claimFor(context(bill({ remainingMinor: null }))), null);
+    assert.equal(claimFor(context(bill({ remainingMinor: 1.5 }))), null);
+    assert.equal(claimFor(context(resource())), null);
+    assert.equal(claimFor(context(budget())), null);
+  });
+
+  test("a claim can be released by whoever holds it", () => {
+    assert.equal(claimFor(context(bill({ claimedBy: ME }))), "release");
+    assert.equal(claimFor(context(bill({ claimedBy: ME, estimated: true, usedMinor: 124000, remainingMinor: 0 }))), "release");
+  });
+
+  test("someone else's claim: only the household's coordinator, as the group read names them, may release it", () => {
+    const bobs = bill({ claimedBy: BOB });
+    assert.equal(claimFor(context(bobs)), null, "a casual group's member");
+    assert.equal(claimFor(context(bobs, { group: home() })), "release");
+    assert.equal(claimFor(context(bobs, { group: home({ coordinatorMemberId: BOB }) })), null, "another member coordinates");
+    assert.equal(claimFor(context(bobs, { group: home({ coordinatorMemberId: null }) })), null);
+    assert.equal(claimFor(context(bobs, { group: group({ coordinatorMemberId: ME }) })), null, "never assumed outside a household");
+    assert.equal(claimFor(context(bill({ claimedBy: GONE }), { group: home() })), "release", "a former member's claim");
+  });
+});
+
+describe("claims: the review", () => {
+  test("a claim: who'll handle which bill, and that it pays nothing, before anything is sent", () => {
+    const r = claimOf(context(bill()), "claim");
+    assert.deepEqual([r.planId, r.kind, r.version, r.month, r.by, r.claimant], [BILL, "claim", V, "2026-12", ME, null]);
+    assert.equal(r.heading, "You'll handle Electricity");
+    assert.deepEqual(r.consequences, [
+      "Everyone in the group will see you're handling it.",
+      "Claiming doesn't pay it. Nothing is paid or recorded, and nobody owes anything.",
+      "Record a payment once it's paid.",
+    ]);
+    assert.equal(r.summary, `Check before saving: You'll handle Electricity. ${r.consequences.join(" ")}`);
+  });
+
+  test("releasing your own claim, or as coordinator someone else's, says whose", () => {
+    const own = claimOf(context(bill({ claimedBy: ME })), "release");
+    assert.equal(own.heading, "Release your claim on Electricity");
+    assert.equal(own.claimant, ME);
+    assert.match(own.consequences.join(" "), /Nothing is paid or recorded.*Payments already recorded stay\./);
+    const bobs = claimOf(context(bill({ claimedBy: BOB }), { group: home() }), "release");
+    assert.equal(bobs.heading, "Release Bob's claim on Electricity");
+    assert.equal(bobs.claimant, BOB);
+    assert.match(bobs.consequences[0], /^As the household's coordinator, you're letting go of Bob's claim/);
+    assert.equal(claimOf(context(bill({ claimedBy: GONE }), { group: home() }), "release").heading, "Release a former member's claim on Electricity");
+  });
+
+  test("only what this bill allows: nothing to confirm otherwise", () => {
+    assert.deepEqual(claimReview(context(bill()), "release"), { error: CLAIM_MESSAGES.unavailable });
+    assert.deepEqual(claimReview(context(bill({ claimedBy: ME })), "claim"), { error: CLAIM_MESSAGES.unavailable });
+    assert.deepEqual(claimReview(context(bill({ claimedBy: BOB })), "release"), { error: CLAIM_MESSAGES.unavailable });
+    assert.deepEqual(claimReview(context(bill({ closed: true })), "claim"), { error: CLAIM_MESSAGES.closed });
+    assert.deepEqual(claimReview(context(resource()), "claim"), { error: CLAIM_MESSAGES.unavailable });
+  });
+
+  test("the command: this bill, the version and month on screen, its operation ID, and no money", () => {
+    assert.deepEqual(claimCommand(claimOf(context(bill()), "claim"), id(9)), command(id(9), "claim"));
+    const later = context(bill({ claimedBy: ME }), { detail: detail(bill({ claimedBy: ME }), { version: V + 3, month: "2027-01" }) });
+    assert.deepEqual(claimCommand(claimOf(later, "release"), id(8)), command(id(8), "release", { version: V + 3, month: "2027-01" }));
+  });
+
+  test("stale once the bill on screen moved on, someone else claimed it, or it changed hands", () => {
+    const r = claimOf(context(bill()), "claim");
+    assert.equal(claimStale(r, context(bill())), false);
+    assert.equal(claimStale(r, context(bill(), { detail: detail(bill(), { version: V + 1 }) })), true, "a newer version");
+    assert.equal(claimStale(r, context(bill(), { detail: detail(bill(), { month: "2027-01" }) })), true, "another month");
+    assert.equal(claimStale(r, context(bill({ claimedBy: BOB }))), true, "claimed meanwhile, same version");
+    assert.equal(claimStale(r, context(bill({ usedMinor: 124000, remainingMinor: 0, closed: true }))), true, "paid meanwhile");
+    const release = claimOf(context(bill({ claimedBy: BOB }), { group: home() }), "release");
+    assert.equal(claimStale(release, context(bill({ claimedBy: BOB }), { group: home() })), false);
+    assert.equal(claimStale(release, context(bill({ claimedBy: CAT }), { group: home() })), true, "another person's claim now");
+    assert.equal(claimStale(release, context(bill({ claimedBy: BOB }), { group: home({ coordinatorMemberId: BOB }) })), true, "no longer coordinator");
+  });
+});
+
+describe("claims: sending", () => {
+  test("one POST to the planning route, keyed by its operation ID, with exactly the command confirmed; done at the ledger's new version", async () => {
+    const { ledger, made, claimer, ctx } = claims();
+    const r = claimOf(ctx, "claim");
+    assert.equal(ledger.state.calls.length, 0, "reviewing sends nothing");
+    const result = await claimer.submit(r);
+    assert.deepEqual(result, { kind: "done", review: r, operationId: made[0], version: V + 1 });
+    assert.ok(Object.isFrozen(result.review) && Object.isFrozen(result.review.consequences), "kept as it was sent");
+    assert.equal(ledger.state.calls.length, 1);
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, PLANNING);
+    assert.deepEqual(call.params, { path: { groupId: G } });
+    assert.deepEqual(call.headers, { "Idempotency-Key": made[0] });
+    assert.deepEqual(call.body, command(made[0], "claim"));
+    assert.equal(ledger.state.plan.claimedBy, ME);
+    assert.equal(claimer.pending, null);
+    assert.equal(claimer.sending, false);
+  });
+
+  test("releasing your own claim, and as coordinator someone else's: one release each", async () => {
+    const own = claims({ plan: bill({ claimedBy: ME }) });
+    assert.equal((await own.claimer.submit(claimOf(own.ctx, "release"))).kind, "done");
+    assert.deepEqual(own.ledger.state.calls[0].body, command(own.made[0], "release"));
+    assert.equal(own.ledger.state.plan.claimedBy, null);
+
+    const plan = bill({ claimedBy: BOB });
+    const coordinator = claims({ plan, ledger: fakePlanning(plan, { managers: [ME] }), ctx: context(plan, { group: home() }) });
+    assert.equal((await coordinator.claimer.submit(claimOf(coordinator.ctx, "release"))).kind, "done");
+    assert.deepEqual(coordinator.ledger.state.calls[0].body, command(coordinator.made[0], "release"));
+    assert.equal(coordinator.ledger.state.plan.claimedBy, null);
+  });
+
+  test("a second tap while it's out shares the first: one request", async () => {
+    const { ledger, claimer, ctx } = claims();
+    let release;
+    ledger.state.script.push({ hold: new Promise((r) => (release = r)) });
+    const r = claimOf(ctx, "claim");
+    const first = claimer.submit(r);
+    assert.equal(claimer.submit(r), first);
+    assert.equal(claimer.retry(), first, "a retry tap too");
+    assert.equal(claimer.sending, true);
+    release();
+    assert.equal((await first).kind, "done");
+    assert.equal(ledger.state.calls.length, 1);
+    assert.equal(claimer.sending, false);
+  });
+
+  test("offline: nothing is sent, nothing kept", async () => {
+    const { ledger, net, claimer, made, ctx } = claims();
+    net.online = false;
+    assert.deepEqual(await claimer.submit(claimOf(ctx, "claim")), { kind: "offline", message: CLAIM_MESSAGES.offline });
+    assert.equal(ledger.state.calls.length, 0);
+    assert.equal(made.length, 0, "no operation ID spent");
+    assert.equal(claimer.pending, null);
+  });
+
+  test("a claim for another plan is a mistake", () => {
+    const { claimer } = claims();
+    const other = claimOf(context(bill({ id: POT })), "claim");
+    assert.throws(() => claimer.submit(other), /another plan/);
+  });
+});
+
+describe("claims: no answer", () => {
+  test("the reply lost after it landed: kept, nothing else starts, and the retry is the very same request, applied once", async () => {
+    const { ledger, made, claimer, ctx } = claims();
+    const r = claimOf(ctx, "claim");
+    ledger.state.script.push({ after: "network" });
+    assert.deepEqual(await claimer.submit(r), { kind: "uncertain", message: CLAIM_MESSAGES.uncertain });
+    assert.equal(ledger.state.applied.length, 1, "it landed");
+    assert.deepEqual(claimer.pending, r);
+    assert.throws(() => claimer.submit(r), /still waiting/);
+
+    const again = await claimer.retry();
+    assert.deepEqual(again, { kind: "done", review: r, operationId: made[0], version: V + 1 });
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual(b.body, a.body);
+    assert.deepEqual(b.headers, a.headers);
+    assert.equal(made.length, 1, "no new operation ID");
+    assert.equal(ledger.state.applied.length, 1, "never twice");
+    assert.equal(claimer.pending, null);
+  });
+
+  test("no reply before it landed: the retry is the same request, and saves it", async () => {
+    const { ledger, made, claimer, ctx } = claims();
+    ledger.state.script.push({ before: "network" });
+    assert.equal((await claimer.submit(claimOf(ctx, "claim"))).kind, "uncertain");
+    assert.equal(ledger.state.applied.length, 0);
+    assert.equal((await claimer.retry()).kind, "done");
+    assert.deepEqual(ledger.state.calls.map((c) => c.body.id), [made[0], made[0]]);
+    assert.equal(ledger.state.applied.length, 1);
+  });
+
+  test("still running, the server failing, an empty reply or not looked at: kept for the same retry", async () => {
+    const replies = [
+      { status: 409, error: problem(409, "request_in_progress") }, { status: 503, error: "busy" }, { status: 500 }, { status: 200 },
+      { status: 401 }, { status: 408 }, { status: 429, error: problem(429, "too_many_requests") },
+    ];
+    for (const reply of replies) {
+      const { ledger, claimer, ctx } = claims();
+      const r = claimOf(ctx, "claim");
+      ledger.state.script.push(reply);
+      const result = await claimer.submit(r);
+      assert.equal(result.kind, "uncertain", JSON.stringify(reply));
+      assert.equal(result.message, reply.error?.code === "request_in_progress" ? CLAIM_MESSAGES.busy : CLAIM_MESSAGES.uncertain);
+      assert.deepEqual(claimer.pending, r);
+      assert.equal((await claimer.retry()).kind, "done");
+      assert.equal(new Set(ledger.state.calls.map((c) => c.headers["Idempotency-Key"])).size, 1);
+      assert.equal(ledger.state.applied.length, 1);
+    }
+  });
+
+  test("changing the review afterwards can't change what the retry sends", async () => {
+    const { ledger, made, claimer, ctx } = claims();
+    const r = claimOf(ctx, "claim");
+    ledger.state.script.push({ before: "network" });
+    await claimer.submit(r);
+    r.kind = "release";
+    r.version = V + 5;
+    r.planId = POT;
+    r.heading = "Release your claim";
+    const pending = claimer.pending;
+    assert.notEqual(pending, r);
+    assert.deepEqual([pending.kind, pending.version, pending.planId, pending.heading], ["claim", V, BILL, "You'll handle Electricity"]);
+    assert.throws(() => { pending.kind = "release"; }, TypeError);
+    assert.throws(() => { pending.consequences.push("Paid."); }, TypeError);
+    assert.equal((await claimer.retry()).kind, "done");
+    assert.deepEqual(ledger.state.calls[1].body, command(made[0], "claim"));
+  });
+
+  test("offline while one is pending: the retry waits, still kept", async () => {
+    const { ledger, net, claimer, ctx } = claims();
+    ledger.state.script.push({ before: "network" });
+    const r = claimOf(ctx, "claim");
+    await claimer.submit(r);
+    net.online = false;
+    assert.equal((await claimer.retry()).kind, "offline");
+    assert.equal(ledger.state.calls.length, 1);
+    assert.deepEqual(claimer.pending, r);
+  });
+
+  test("nothing pending: a retry is a mistake", () => {
+    assert.throws(() => claims().claimer.retry(), /no claim change waiting/);
+  });
+});
+
+describe("claims: definite answers", () => {
+  test("the bill changed first: not saved, nothing kept; the next one is a new operation", async () => {
+    const { ledger, made, claimer, ctx } = claims();
+    ledger.state.version += 1;
+    assert.deepEqual(await claimer.submit(claimOf(ctx, "claim")), { kind: "stale", message: CLAIM_MESSAGES.stale });
+    assert.equal(claimer.pending, null);
+    assert.equal(ledger.state.applied.length, 0);
+    const fresh = claimOf(context(bill(), { detail: detail(bill(), { version: V + 1 }) }), "claim");
+    assert.equal((await claimer.submit(fresh)).kind, "done");
+    assert.equal(made.length, 2);
+    assert.notEqual(ledger.state.calls[1].body.id, ledger.state.calls[0].body.id);
+    assert.equal(ledger.state.calls[1].body.version, V + 1);
+  });
+
+  test("two people claiming at once: the second is refused or stale, never both claimed", async () => {
+    const plan = bill();
+    const shared = fakePlanning(plan);
+    const alice = claims({ plan, ledger: shared });
+    const bob = claims({ plan, ledger: shared });
+    const [a, b] = await Promise.all([alice.claimer.submit(claimOf(alice.ctx, "claim")), bob.claimer.submit(claimOf(bob.ctx, "claim"))]);
+    assert.deepEqual([a.kind, b.kind], ["done", "stale"]);
+    assert.equal(shared.state.applied.length, 1);
+  });
+
+  test("removed from the group or the bill gone: gone, nothing kept", async () => {
+    for (const status of [403, 404]) {
+      const { ledger, claimer, ctx } = claims();
+      ledger.state.script.push({ status, error: problem(status, status === 403 ? "forbidden" : "not_found") });
+      assert.deepEqual(await claimer.submit(claimOf(ctx, "claim")), { kind: "gone" });
+      assert.equal(claimer.pending, null);
+    }
+  });
+
+  test("refused: the ledger's reason, nothing kept", async () => {
+    const plan = bill({ claimedBy: BOB });
+    // Coordinator on screen, but the ledger no longer agrees.
+    const { ledger, claimer } = claims({ plan, ctx: context(plan, { group: home() }) });
+    assert.deepEqual(await claimer.submit(claimOf(context(plan, { group: home() }), "release")),
+      { kind: "refused", message: "Only the owner of this claim or a coordinator can release it." });
+    assert.equal(claimer.pending, null);
+    assert.equal(ledger.state.plan.claimedBy, BOB);
+    ledger.state.script.push({ status: 422, error: problem(422, "idempotency_key_reused") });
+    const again = await claimer.submit(claimOf(context(plan, { group: home() }), "release"));
+    assert.deepEqual(again, { kind: "refused", message: "Kitty couldn't save that." });
+  });
+
+  test("an answer that doesn't show the change is never called saved, and isn't kept to send again", async () => {
+    const shapes = [
+      (dto) => ({ ...dto, items: dto.items.map((i) => ({ ...i, claimedBy: BOB })) }),
+      (dto) => ({ ...dto, items: [] }),
+      (dto) => ({ ...dto, version: V }),
+      () => ({ nothing: true }),
+    ];
+    for (const shape of shapes) {
+      const { ledger, claimer, ctx } = claims();
+      ledger.state.script.push({ status: 200, data: shape({ ...ledger.dto(), version: V + 1, items: ledger.dto().items.map((i) => ({ ...i, claimedBy: ME })) }) });
+      assert.deepEqual(await claimer.submit(claimOf(ctx, "claim")), { kind: "unconfirmed", message: CLAIM_MESSAGES.unconfirmed }, shape.toString());
+      assert.equal(claimer.pending, null);
+    }
+  });
+
+  test("closed while it's out: it lands, but nothing shows, and nothing more is sent", async () => {
+    const { ledger, claimer, ctx } = claims();
+    let release;
+    ledger.state.script.push({ hold: new Promise((r) => (release = r)) });
+    const out = claimer.submit(claimOf(ctx, "claim"));
+    claimer.close();
+    release();
+    assert.deepEqual(await out, { kind: "closed" });
+    assert.equal(ledger.state.applied.length, 1);
+    assert.deepEqual(await claimer.submit(claimOf(ctx, "claim")), { kind: "closed" });
+    assert.equal(ledger.state.calls.length, 1);
   });
 });

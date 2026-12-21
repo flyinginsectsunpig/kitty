@@ -16,6 +16,17 @@ import { useLedger } from "../ledger";
 import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, radius, space } from "../theme";
 import {
+  CLAIM_MESSAGES,
+  CLAIM_NAMES,
+  claimFor,
+  claimReview,
+  claimStale,
+  createClaimSubmitter,
+  type ClaimKind,
+  type ClaimOutcome,
+  type ClaimReview,
+} from "./billClaims";
+import {
   ACTION_NAMES,
   actionsFor,
   createActionSubmitter,
@@ -78,7 +89,7 @@ export type PlanDetailProps = {
 
 /**
  * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
- * pledging or paying where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
+ * pledging or paying, and claiming or releasing a bill, where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed.
  */
@@ -115,6 +126,13 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
       ? null
       : createActionSubmitter({ plans, groupId, planId, user: userKey, online: () => reachable.current, confirm: (signal) => reactions.confirm(signal) }),
   );
+  // Claiming or releasing the bill: its own one per screen, so a claim sent without an answer stays the one to send again.
+  const [claim, setClaim] = useState<ClaimReview | null>(null);
+  const [claimSending, setClaimSending] = useState(false);
+  const [claimPending, setClaimPending] = useState(false);
+  const [claimer] = useState(() =>
+    userKey === null ? null : createClaimSubmitter({ client: ledger, groupId, planId, uuid: randomUUID, online: () => reachable.current }),
+  );
 
   useEffect(() => {
     reachable.current = online;
@@ -126,6 +144,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
     setGone(true);
     setDraft(null);
     setAction(null);
+    setClaim(null);
   }, []);
 
   /** Shows `detail` unless a newer copy is already up, against `fresh` or the group last read. */
@@ -168,6 +187,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
     return () => {
       alive.current = false;
       submitter?.close();
+      claimer?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -178,11 +198,72 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
 
   const pull = usePullToRefresh(load);
 
+  // One write at a time on this screen: a money action or a claim change, never both, and nothing new while either waits.
+  const claimBusy = () => claimer?.sending === true || claimer?.pending != null;
+  const actionBusy = () => submitter?.sending === true || submitter?.pending != null;
+
   const begin = (kind: ActionKind) => {
+    if (claimBusy()) return;
     setSaved(null);
     setError(null);
     setAction(null);
+    setClaim(null);
     setDraft(newDraft(kind));
+  };
+
+  const beginClaim = (kind: ClaimKind) => {
+    if (!ctx || actionBusy() || claimBusy()) return;
+    setSaved(null);
+    setAction(null);
+    setDraft(null);
+    const checked = claimReview(ctx, kind);
+    if ("error" in checked) return setError(checked.error);
+    setError(null);
+    setClaim(checked);
+  };
+
+  const settleClaim = (result: ClaimOutcome) => {
+    setClaimPending(claimer?.pending != null);
+    switch (result.kind) {
+      case "done":
+        // Saved by the ledger's word: the bill's details are read again for what it says now, never filled in here.
+        setClaim(null);
+        setSaved(`Saved: ${result.review.heading}.`);
+        return void load();
+      case "gone":
+        return goneNow();
+      case "uncertain":
+        // Only the very one sent can go again, shown exactly as it was kept.
+        if (claimer?.pending) setClaim(claimer.pending);
+        return setError(result.message);
+      case "offline":
+        return setError(result.message);
+      case "stale":
+      case "refused":
+      case "unconfirmed":
+        setClaim(null);
+        setError(result.message);
+        return void load();
+      case "closed":
+        return;
+    }
+  };
+
+  const confirmClaim = async () => {
+    if (!ctx || !claim || !claimer || claimSending || claimer.sending || actionBusy()) return;
+    setError(null);
+    if (!claimer.pending) {
+      // A new claim change: only against the bill as it's on screen, with a connection.
+      if (!online) return setError(CLAIM_MESSAGES.offline);
+      if (claimStale(claim, ctx)) return settleClaim({ kind: "stale", message: CLAIM_MESSAGES.stale });
+    }
+    setClaimSending(true);
+    try {
+      const result = await (claimer.pending ? claimer.retry() : claimer.submit(claim));
+      if (alive.current) settleClaim(result);
+    } finally {
+      if (alive.current) setClaimSending(false);
+    }
   };
 
   // Any change to the form drops a review made from it: only what's on screen can be confirmed.
@@ -199,7 +280,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   };
 
   const toReview = () => {
-    if (!ctx || !draft || submitter?.pending) return; // with one waiting, only that one goes
+    if (!ctx || !draft || submitter?.pending || claimBusy()) return; // with one waiting, only that one goes
     const checked = review(ctx, draft, money, localDay(new Date()));
     if ("error" in checked) return setError(checked.error);
     setError(null);
@@ -237,7 +318,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   };
 
   const confirm = async () => {
-    if (!ctx || !action || !submitter || sending || submitter.sending) return;
+    if (!ctx || !action || !submitter || sending || submitter.sending || claimBusy()) return;
     setError(null);
     if (!submitter.pending) {
       // A new action: only against the plan as it's on screen, with a connection.
@@ -284,6 +365,8 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   const view = detailView(ctx, money, localDay(new Date()));
   const can = actionsFor(ctx);
   const waiting = submitter?.pending ?? null;
+  const claimable = claimFor(ctx);
+  const claimWaiting = claimer?.pending ?? null;
   const preview = draft ? sharePreview(ctx, draft, money) : null;
 
   return (
@@ -311,10 +394,30 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
         <Text key={n} style={styles.small}>{n}</Text>
       ))}
 
-      {(can.length > 0 || waiting !== null || saved !== null) && (
+      {(can.length > 0 || claimable !== null || waiting !== null || claimWaiting !== null || saved !== null) && (
         <Card>
           {saved && <Text style={styles.body} accessibilityLiveRegion="polite">{saved}</Text>}
-          {action ? (
+          {claim ? (
+            <>
+              <Text accessibilityRole="header" style={styles.heading}>Check before saving</Text>
+              <View accessible accessibilityLabel={claim.summary} style={styles.field}>
+                <Text style={styles.body}>{claim.heading}</Text>
+                {claim.consequences.map((c, i) => <Text key={i} style={styles.body}>{c}</Text>)}
+              </View>
+              <ErrorBanner message={error} />
+              {claimPending ? (
+                <>
+                  <Button title="Send it again" accessibilityLabel="Send the same again" onPress={() => void confirmClaim()} busy={claimSending} />
+                  <Button title="Close" variant="secondary" onPress={() => setClaim(null)} disabled={claimSending} />
+                </>
+              ) : (
+                <>
+                  <Button title="Confirm" accessibilityLabel={`Confirm: ${claim.heading}`} onPress={() => void confirmClaim()} busy={claimSending} />
+                  <Button title="Back" variant="secondary" onPress={() => setClaim(null)} disabled={claimSending} />
+                </>
+              )}
+            </>
+          ) : action ? (
             <>
               <Text accessibilityRole="header" style={styles.heading}>Check before saving</Text>
               <View accessible accessibilityLabel={action.summary} style={styles.field}>
@@ -375,15 +478,30 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
             <>
               <ErrorBanner message={error} />
               {can.map((k) => (
-                <Button key={k} title={ACTION_NAMES[k]} onPress={() => begin(k)} disabled={!online || waiting !== null} />
+                <Button key={k} title={ACTION_NAMES[k]} onPress={() => begin(k)} disabled={!online || waiting !== null || claimWaiting !== null || claimSending} />
               ))}
+              {claimable !== null && (
+                <Button
+                  title={CLAIM_NAMES[claimable]}
+                  variant="secondary"
+                  onPress={() => beginClaim(claimable)}
+                  disabled={!online || waiting !== null || claimWaiting !== null || sending || claimSending}
+                />
+              )}
               {waiting !== null && (
                 <>
                   <Text style={styles.small}>Your last one is waiting for an answer.</Text>
                   <Button title="Check it" accessibilityLabel="Check the one waiting for an answer" variant="secondary" onPress={() => setAction(waiting)} />
                 </>
               )}
-              {!online && <Text style={styles.small}>{MESSAGES.offline}</Text>}
+              {claimWaiting !== null && (
+                <>
+                  <Text style={styles.small}>Your claim change is waiting for an answer.</Text>
+                  <Button title="Check it" accessibilityLabel="Check the claim change waiting for an answer" variant="secondary" onPress={() => setClaim(claimWaiting)} />
+                </>
+              )}
+              {!online && (can.length > 0 || waiting !== null) && <Text style={styles.small}>{MESSAGES.offline}</Text>}
+              {!online && (claimable !== null || claimWaiting !== null) && <Text style={styles.small}>{CLAIM_MESSAGES.offline}</Text>}
             </>
           )}
         </Card>
