@@ -130,13 +130,15 @@ export default function PlansRoute() {
   // The design's own big title and Kitty take the place of the tab's header.
   useLayoutEffect(() => navigation.setOptions({ headerShown: false }), [navigation]);
   const handled = useCallback(() => router.setParams({ groupId: undefined, planId: undefined }), [router]);
-  return <PlansScreen groupId={one(params.groupId)} planId={one(params.planId)} onTargetHandled={handled} />;
+  // A pot's, bill's or budget's details open right here, as a list does; Home's target included.
+  return <PlansScreen groupId={one(params.groupId)} planId={one(params.planId)} onTargetHandled={handled} inlineDetails />;
 }
 
 /**
  * Every plan I'm in across my groups (phase 5): Needs you, then On track, as the ledger orders them. A list opens right
- * here, with a way back (Android's back too), and so do other plans' details with `inlineDetails`; otherwise they open
- * through `onOpenPlan`. After a save the ledger confirmed, Kitty reacts on its row, once, back on the feed.
+ * here, with a way back (Android's back too), and so do other plans' details with `inlineDetails` (the Plans tab);
+ * `onOpenPlan` takes them instead when given. Coming back reads the feed again. After a save the ledger confirmed, there
+ * or in a list, Kitty reacts on its row, once, back on the feed.
  */
 export function PlansScreen(props: PlansScreenProps) {
   const { userKey } = useOffline();

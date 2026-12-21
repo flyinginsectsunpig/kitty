@@ -488,7 +488,8 @@ describe("sending", () => {
     assert.deepEqual(signals, [], "nothing on review");
     const result = await submitter.submit(action);
     assert.equal(result.kind, "done");
-    assert.equal(result.review, action);
+    assert.deepEqual(result.review, action, "the review as it was confirmed");
+    assert.ok(Object.isFrozen(result.review) && Object.isFrozen(result.review.request.body), "kept as it was sent");
     assert.equal(result.operationId, made[0]);
     assert.equal(result.detail.plan.usedMinor, 900000);
     const [call] = ledger.state.calls;
@@ -572,7 +573,7 @@ describe("no answer", () => {
     const action = actionOf(ctx, { kind: "contribute", amount: "1800" });
     ledger.state.script.push({ before: "network" });
     assert.deepEqual(await submitter.submit(action), { kind: "uncertain", message: MESSAGES.uncertain });
-    assert.equal(submitter.pending, action);
+    assert.deepEqual(submitter.pending, action);
     assert.deepEqual(signals, [], "never on a failure");
     assert.throws(() => submitter.submit(actionOf(ctx, { kind: "contribute", amount: "10" })), /still waiting/);
 
@@ -601,18 +602,43 @@ describe("no answer", () => {
     assert.equal(reactions.confirm(signals[0]), null, "the same operation never reacts twice");
   });
 
-  test("changing the review afterwards can't change what the retry sends", async () => {
-    const { ledger, submitter, ctx } = setup();
-    const action = actionOf(ctx, { kind: "pay", amount: "100" });
+  test("changing the review afterwards can't change what the retry sends, shows or signals", async () => {
+    const { ledger, made, submitter, signals, ctx } = setup();
+    const action = actionOf(ctx, { kind: "contribute", amount: "100" });
     ledger.state.script.push({ before: "network" });
-    await submitter.submit(actionOf(ctx, { kind: "contribute", amount: "100" }));
+    assert.equal((await submitter.submit(action)).kind, "uncertain");
+
+    // The review it was sent from, changed every way it can be.
     action.request.body.amountMinor = 1;
+    action.request.body.version = V + 5;
+    action.amountMinor = 1;
+    action.amountText = "R 0,01";
+    action.heading = "Add R 0,01 to Cape Town trip";
+    action.consequences.length = 0;
+
     const pending = submitter.pending;
-    pending.request.body.amountMinor = 1;
-    await submitter.retry();
+    assert.notEqual(pending, action, "the submitter keeps its own copy");
+    assert.deepEqual(
+      [pending.amountMinor, pending.amountText, pending.heading, pending.request.body.amountMinor, pending.request.body.version, pending.consequences.length],
+      [10000, "R 100,00", "Add R 100,00 to Cape Town trip", 10000, V, 3],
+    );
+    // And what it kept can't be changed either.
+    assert.throws(() => { pending.request.body.amountMinor = 1; }, TypeError);
+    assert.throws(() => { pending.amountMinor = 1; }, TypeError);
+    assert.throws(() => { pending.consequences.push("Nobody owes anything."); }, TypeError);
+    assert.equal(pending.request.body.amountMinor, 10000);
+
+    const again = await submitter.retry();
+    assert.equal(again.kind, "done");
     const [a, b] = ledger.state.calls;
     assert.deepEqual(b.body, a.body);
-    assert.equal(b.body.amountMinor, 10000);
+    assert.deepEqual(b.headers, a.headers);
+    assert.deepEqual(b.body, { version: V, amountMinor: 10000, date: TODAY, note: null, id: made[0] });
+    assert.equal(made.length, 1, "no new operation ID");
+    assert.equal(again.review.heading, "Add R 100,00 to Cape Town trip");
+    assert.equal(again.review.amountMinor, 10000);
+    assert.deepEqual(signals.map((s) => [s.operationId, s.amountMinor]), [[made[0], 10000]]);
+    assert.equal(ledger.state.plan.usedMinor, 730000, "saved once, as it was sent");
   });
 
   test("never landed and the plan moved meanwhile: not saved, let go; the next one is a new operation", async () => {
@@ -643,7 +669,7 @@ describe("no answer", () => {
       const result = await submitter.submit(action);
       assert.equal(result.kind, "uncertain", JSON.stringify(reply));
       assert.equal(result.message, reply.error?.code === "request_in_progress" ? MESSAGES.busy : MESSAGES.uncertain);
-      assert.equal(submitter.pending, action);
+      assert.deepEqual(submitter.pending, action);
       assert.deepEqual(signals, []);
       assert.equal((await submitter.retry()).kind, "done");
       assert.equal(new Set(ledger.state.calls.map((c) => c.headers["Idempotency-Key"])).size, 1);
@@ -659,7 +685,7 @@ describe("no answer", () => {
     net.online = false;
     assert.equal((await submitter.retry()).kind, "offline");
     assert.equal(ledger.state.calls.length, 1);
-    assert.equal(submitter.pending, action);
+    assert.deepEqual(submitter.pending, action);
   });
 
   test("nothing pending: a retry is a mistake", () => {

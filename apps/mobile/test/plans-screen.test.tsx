@@ -51,12 +51,19 @@ const LABELS = {
   food: `Groceries, 17 Acacia Rd · This month, ${R(90000)}, Left of ${R(300000)}`,
 };
 
-/** /me/plans and what the Plans tab opens: `down` drops every request, `status` answers /me/plans so, `hold` keeps it waiting. */
+/**
+ * /me/plans and what the Plans tab opens: `down` drops every request, `status` answers /me/plans so, `hold` keeps it
+ * waiting. The Cape Town pot's details and contributions are the ledger's own, at `cape` and `capeVersion`.
+ */
 function plansServer(plans: unknown[] = design()) {
-  const state = { plans, down: false, status: 200, hold: null as Promise<void> | null, groups: [{ id: FLAT, name: "17 Acacia Rd", baseCurrency: "ZAR", memberCount: 2, myNet: [] }] };
+  const state = {
+    plans, down: false, status: 200, hold: null as Promise<void> | null, groups: [{ id: FLAT, name: "17 Acacia Rd", baseCurrency: "ZAR", memberCount: 2, myNet: [] }],
+    cape: capePlan(), capeVersion: 4,
+  };
   const reach = () => {
     if (state.down) throw new TypeError("Network request failed");
   };
+  const capeDetail = () => ({ version: state.capeVersion, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [], plan: state.cape, items: null });
   const routes: Record<string, Handler> = {
     "GET /me/plans": async () => {
       await state.hold;
@@ -68,6 +75,21 @@ function plansServer(plans: unknown[] = design()) {
       version: 3, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [], plan: shopPlan(),
       items: [{ id: MILK, text: "Milk", quantity: 1, estimatedPriceMinor: null, addedById: ME, position: 0, ticked: false }],
     })),
+    [`GET /groups/${TRIP}`]: async () => (reach(), json(200, {
+      id: TRIP, name: "Cape crew", baseCurrency: "ZAR", colour: null, kind: "standard", coordinatorMemberId: null,
+      members: [{ id: ME, displayName: "Alice", userId: ME, isPlaceholder: false, paymentDetails: null }],
+    })),
+    [`GET /groups/${TRIP}/plans/${CAPE}`]: async () => (reach(), json(200, capeDetail())),
+    [`POST /groups/${TRIP}/plans/${CAPE}/contributions`]: async (req) => {
+      reach();
+      const { version, amountMinor } = await req.json();
+      if (version !== state.capeVersion) return json(409, { code: "plan_changed" });
+      const was = state.cape;
+      state.cape = { ...was, usedMinor: was.usedMinor + amountMinor, remainingMinor: was.remainingMinor! - amountMinor,
+        askLeftMinor: Math.max(0, was.askLeftMinor! - amountMinor) };
+      state.capeVersion += 1;
+      return json(200, capeDetail());
+    },
   };
   const ledger = fakeLedger(routes);
   return { ...ledger, state, reads: () => ledger.calls.filter((c) => c.method === "GET" && c.path === "/me/plans").length };
@@ -79,14 +101,15 @@ const started = jest.fn();
 const routes = {
   "(app)/(tabs)/plans": Plans,
   "(app)/(tabs)/home": () => <HomeNextUp />,
-  "(app)/reacting": () => <PlansScreen reactions={queue} />,
+  "(app)/reacting": () => <PlansScreen reactions={queue} inlineDetails />,
   "(app)/callbacks": () => <PlansScreen onOpenPlan={opened} onStartPlan={started} />,
+  "(app)/board": () => <PlansScreen />,
   "(app)/groups/[id]/planning": () => <Text>Planning board</Text>,
   "(app)/groups/new": () => <Text>New group page</Text>,
 };
 
 let announced: string[];
-let backs: (() => boolean | null | undefined)[];
+let backs: Parameters<typeof BackHandler.addEventListener>[1][];
 beforeEach(() => {
   announced = [];
   backs = [];
@@ -105,7 +128,7 @@ afterEach(() => jest.restoreAllMocks());
 
 const pressBack = () =>
   act(async () => {
-    for (const handler of [...backs].reverse()) if (handler()) return;
+    for (const handler of [...backs].reverse()) if (handler({} as never)) return;
   });
 const planRows = () =>
   screen.getAllByRole("button").map((b) => String(b.props.accessibilityLabel)).filter((l) => /^(Electricity|Cape Town trip|Shopping|Groceries), /.test(l));
@@ -226,8 +249,35 @@ describe("opening plans", () => {
     expect(app.getPathname()).toBe("/plans");
   });
 
-  test("any other plan opens its group's planning board until its details screen comes", async () => {
+  test("a pot opens its details right here, and Back to Plans comes back to a fresh feed", async () => {
+    const server = plansServer();
+    const { app } = await renderApp(routes, server.client, "/plans");
+    await fireEvent.press(await screen.findByRole("button", { name: LABELS.cape }));
+    expect(await screen.findByRole("header", { name: "Cape Town trip" })).toBeTruthy();
+    expect(screen.getByText("Pot · Cape crew")).toBeTruthy();
+    expect(screen.getByLabelText(`Cape Town trip, Open, ${R(720000)} of ${R(1200000)}, 60% funded`)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add money" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: LABELS.cape })).toBeNull();
+    expect(app.getPathname()).toBe("/plans");
+    const before = server.reads();
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Plans" }));
+    expect(await screen.findByRole("button", { name: LABELS.cape })).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Cape Town trip" })).toBeNull();
+    await waitFor(() => expect(server.reads()).toBe(before + 1));
+  });
+
+  test("Android's back closes a plan's details and stays on Plans", async () => {
     const { app } = await renderApp(routes, plansServer().client, "/plans");
+    await fireEvent.press(await screen.findByRole("button", { name: LABELS.cape }));
+    await screen.findByRole("header", { name: "Cape Town trip" });
+    await pressBack();
+    expect(await screen.findByRole("button", { name: LABELS.cape })).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Cape Town trip" })).toBeNull();
+    expect(app.getPathname()).toBe("/plans");
+  });
+
+  test("without details here, any other plan opens its group's planning board", async () => {
+    const { app } = await renderApp(routes, plansServer().client, "/board");
     await fireEvent.press(await screen.findByRole("button", { name: LABELS.cape }));
     expect(await screen.findByText("Planning board")).toBeTruthy();
     expect(app.getPathname()).toBe(`/groups/${TRIP}/planning`);
@@ -275,10 +325,14 @@ describe("a target from Home", () => {
     expect(screen.queryByRole("checkbox", { name: "Milk" })).toBeNull();
   });
 
-  test("any other plan opens its planning board", async () => {
+  test("any other plan opens its details once, right here", async () => {
     const { app } = await renderApp(routes, plansServer().client, `/plans?groupId=${TRIP}&planId=${CAPE}`);
-    expect(await screen.findByText("Planning board")).toBeTruthy();
-    expect(app.getPathname()).toBe(`/groups/${TRIP}/planning`);
+    expect(await screen.findByRole("header", { name: "Cape Town trip" })).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Plans" }));
+    expect(await screen.findByRole("button", { name: LABELS.cape })).toBeTruthy();
+    await refresh();
+    expect(screen.queryByRole("header", { name: "Cape Town trip" })).toBeNull();
   });
 
   test("a plan no longer there is said, over the feed", async () => {
@@ -405,6 +459,33 @@ describe("reactions", () => {
     expect(screen.getByRole("button", { name: `Electricity, 17 Acacia Rd, ${R(124000)}, Paid` })).toBeTruthy();
     expect(announced).toEqual(["Electricity is paid."]);
     await waitFor(() => expect(screen.queryByTestId("paid-check")).toBeNull(), { timeout: 3000 });
+  }, slow);
+
+  test("money added in a pot's details: nothing on the tap or review; the pencil draws it once back on the feed, once", async () => {
+    const server = plansServer();
+    await renderApp(routes, server.client, "/reacting");
+    await fireEvent.press(await screen.findByRole("button", { name: LABELS.cape }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Add money" }));
+    await fireEvent.changeText(screen.getByLabelText("Amount to add"), "1800");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    const heading = `Add ${R(180000)} to Cape Town trip`;
+    await fireEvent.press(await screen.findByRole("button", { name: `Confirm: ${heading}` }));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(server.state.cape.usedMinor).toBe(900000);
+    expect(announced).toEqual([]); // waits for the feed
+    expect(queue.has(USER)).toBe(true);
+
+    server.state.plans = [cape({ usedMinor: 900000, remainingMinor: 300000, askLeftMinor: 60000 }), shop(), power(), food()];
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Plans" }));
+    expect(await screen.findByTestId("pencil-kitty")).toBeTruthy();
+    expect(screen.getByTestId("pot-bar-new")).toBeTruthy();
+    expect(screen.getByTestId("header-kitty-away")).toBeTruthy();
+    expect(announced).toEqual([`${R(180000)} added · Cape Town trip is 75% funded.`]);
+    await waitFor(() => expect(screen.getByTestId("header-kitty")).toBeTruthy(), { timeout: 4000 });
+    await waitFor(() => expect(planRows()).toContain(drawn));
+    await refresh();
+    expect(screen.queryByTestId("pencil-kitty")).toBeNull(); // a refresh never replays it
+    expect(announced).toHaveLength(1);
   }, slow);
 
   test("added to a list while it's open: Kitty scribbles once back on the feed, then returns to the header", async () => {

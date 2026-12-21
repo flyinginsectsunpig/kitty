@@ -1,0 +1,570 @@
+import type { PlanResource } from "@kitty/core";
+import { formatMoney } from "@kitty/money";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import type { ReactNode } from "react";
+import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
+import { LedgerProvider } from "../src/ledger";
+import { OfflineProvider } from "../src/offline/OfflineProvider";
+import { PlanDetail } from "../src/plans/PlanDetail";
+import { MESSAGES } from "../src/plans/planActions";
+import { createPlanReactions } from "../src/plans/planFeed";
+import { fakeLedger, json, type Handler } from "./support/fake-ledger";
+import { fakeAuthClient, memoryStore } from "./support/render-app";
+import { fakeAccessToken } from "./support/token";
+
+jest.mock("@microsoft/signalr", () => require("./support/fake-signalr"));
+
+const hub = jest.requireMock("@microsoft/signalr") as typeof import("./support/fake-signalr");
+const network = jest.requireMock("expo-network");
+let networkListeners: ((s: { isConnected: boolean; isInternetReachable: boolean }) => void)[] = [];
+
+/** Where the details screen reports confirmed saves, in place of the app's one queue. */
+const queue = createPlanReactions({ money: { format: formatMoney } });
+
+beforeEach(() => {
+  hub.connections.splice(0);
+  networkListeners = [];
+  network.addNetworkStateListener.mockImplementation((cb: (typeof networkListeners)[number]) => {
+    networkListeners.push(cb);
+    return { remove: () => void (networkListeners = networkListeners.filter((l) => l !== cb)) };
+  });
+  while (queue.take("alice"));
+});
+afterEach(() => {
+  network.getNetworkStateAsync.mockResolvedValue({ isConnected: true, isInternetReachable: true });
+  network.addNetworkStateListener.mockImplementation(() => ({ remove: () => {} }));
+});
+
+const G = "11111111-1111-4111-8111-111111111111";
+const OTHER = "11111111-1111-4111-8111-111111111112";
+const POT = "22222222-2222-4222-8222-222222222221";
+const BILL = "22222222-2222-4222-8222-222222222222";
+const BUDGET = "22222222-2222-4222-8222-222222222223";
+const ME = "33333333-3333-4333-8333-333333333333";
+const BOB = "33333333-3333-4333-8333-333333333334";
+const R = (minor: number) => formatMoney(minor, "ZAR");
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+const pot = (over: Partial<PlanResource> = {}): PlanResource => ({
+  id: POT, kind: "pot", title: "Cape Town trip", category: "travel", targetMinor: 1200000, usedMinor: 720000, remainingMinor: 480000, dueOn: null,
+  monthly: false, estimated: false, claimedBy: null, holderId: null, closed: false, custody: "members", pledgedMinor: 0, askPerMemberMinor: null,
+  askLeftMinor: null, budgetPeriod: null, budgetEndsOn: null, itemCount: null, itemsLeft: null, ...over,
+});
+const bill = (over: Partial<PlanResource> = {}) => pot({ id: BILL, kind: "bill", title: "Electricity", category: "utilities", targetMinor: 124000,
+  usedMinor: 0, remainingMinor: 124000, dueOn: "2099-12-24", custody: null, ...over });
+const budget = (over: Partial<PlanResource> = {}) => pot({ id: BUDGET, kind: "budget", title: "Groceries", category: "groceries", targetMinor: 300000,
+  usedMinor: 210000, remainingMinor: 90000, dueOn: "2026-12-01", custody: null, budgetPeriod: "monthly", ...over });
+let events = 0;
+const event = (over: Record<string, unknown> = {}) => ({
+  id: `55555555-5555-4555-8555-${String(++events).padStart(12, "0")}`, itemId: POT, action: "contribute", actorId: ME, amountMinor: 1000,
+  date: "2026-12-05", sourceId: null, reversed: false, note: "", memberId: null, listItemId: null, ...over,
+});
+const member = (id: string, displayName: string) => ({ id, displayName, userId: id, isPlaceholder: false, paymentDetails: null });
+
+type Reply = { status: number; body: unknown };
+
+/**
+ * One plan on the ledger, in a group of Alice (the caller) and Bob. Writes apply as the ledger's do: an Idempotency-Key
+ * replays its stored answer (422 with another body) and a stale version is 409 plan_changed. `down` drops every request,
+ * `member` false is a removed member's 404, `loseNextRequest` drops the next write before it lands, `loseNextReply` lands
+ * it and drops its reply, `refuseNext` answers the next write so, `hold` keeps reads waiting, `holdWrites` writes, and
+ * `gets` scripts the next reads' answers. `answered` goes up as the app reads a write's reply.
+ */
+function planServer(start: PlanResource, { kind = "standard", missingRates = 0 } = {}) {
+  const state = {
+    version: 7,
+    plan: { ...start },
+    activity: [] as Record<string, unknown>[],
+    down: false,
+    member: true,
+    loseNextRequest: false,
+    loseNextReply: false,
+    refuseNext: null as Reply | null,
+    hold: null as Promise<void> | null,
+    holdWrites: null as Promise<void> | null,
+    gets: [] as (() => Promise<Response>)[],
+    answered: 0,
+  };
+  const base = `/groups/${G}/plans/${start.id}`;
+  const detail = () => ({
+    version: state.version, currency: "ZAR", month: "2026-12", meId: ME, missingRates, activity: state.activity.map((e) => ({ ...e })),
+    plan: { ...state.plan }, items: null,
+  });
+  const reach = () => {
+    if (state.down) throw new TypeError("Network request failed");
+    return state.member ? null : json(404, { code: "not_found" });
+  };
+  const answered = (res: Response) => {
+    for (const read of ["json", "text"] as const) {
+      const body = res[read].bind(res);
+      Object.assign(res, { [read]: () => body().finally(() => void (state.answered += 1)) });
+    }
+    return res;
+  };
+  const stored = new Map<string, { request: string; reply: Reply }>();
+  const write = (action: string, apply: (amountMinor: number) => void): Handler => async (req) => {
+    await state.holdWrites;
+    const refused = reach();
+    if (refused) return refused;
+    if (state.loseNextRequest) {
+      state.loseNextRequest = false;
+      throw new TypeError("Network request failed");
+    }
+    const text = await req.text();
+    const key = req.headers.get("Idempotency-Key") ?? "";
+    const seen = stored.get(key);
+    let reply: Reply;
+    if (seen) reply = seen.request === text ? seen.reply : { status: 422, body: { code: "idempotency_key_reused" } };
+    else {
+      const body = JSON.parse(text);
+      if (state.refuseNext) {
+        reply = state.refuseNext;
+        state.refuseNext = null;
+      } else if (body.version !== state.version) reply = { status: 409, body: { code: "plan_changed" } };
+      else {
+        apply(body.amountMinor);
+        state.activity.unshift(event({ id: body.id, itemId: start.id, action, amountMinor: body.amountMinor, date: body.date ?? null }));
+        state.version += 1;
+        reply = { status: 200, body: detail() };
+      }
+      stored.set(key, { request: text, reply });
+    }
+    if (state.loseNextReply) {
+      state.loseNextReply = false;
+      throw new TypeError("Network request failed");
+    }
+    return answered(json(reply.status, reply.body));
+  };
+  const spend = (n: number) => {
+    state.plan.usedMinor += n;
+    if (state.plan.remainingMinor !== null) state.plan.remainingMinor -= n;
+  };
+  const routes: Record<string, Handler> = {
+    [`GET ${base}`]: async () => {
+      await state.hold;
+      return reach() ?? (await state.gets.shift()?.()) ?? json(200, detail());
+    },
+    [`GET /groups/${G}`]: async () => reach() ?? json(200, {
+      id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind, coordinatorMemberId: kind === "household" ? ME : null,
+      members: [member(ME, "Alice"), member(BOB, "Bob")],
+    }),
+    [`POST ${base}/contributions`]: write("contribute", spend),
+    [`POST ${base}/pledges`]: write("pledge", (n) => void (state.plan.pledgedMinor = n)),
+    [`POST ${base}/payments`]: write("pay", spend),
+  };
+  const ledger = fakeLedger(routes);
+  return {
+    ...ledger, state, detail, base, planId: start.id,
+    planGets: () => ledger.calls.filter((c) => c.method === "GET" && c.path === base).length,
+    posts: () => ledger.calls.filter((c) => c.method === "POST"),
+  };
+}
+
+type Server = ReturnType<typeof planServer>;
+
+async function mount(server: Server, { sub = "alice" } = {}) {
+  const store = memoryStore();
+  const tokens = (user: string) => ({ accessToken: fakeAccessToken(user), refreshToken: "r", expiresAt: Math.floor(Date.now() / 1000) + 3600 });
+  await store.set("kitty.tokens", JSON.stringify(tokens(sub)));
+  const client = fakeAuthClient();
+  const auth: Session = { current: null };
+  await render(
+    <AuthProvider client={client} store={store}>
+      <Probe into={auth} />
+      <LedgerProvider client={server.client}>
+        <OfflineProvider>
+          <SignedIn>
+            <PlanDetail groupId={G} planId={server.planId} groupName="Flat 4" reactions={queue} />
+          </SignedIn>
+        </OfflineProvider>
+      </LedgerProvider>
+    </AuthProvider>,
+  );
+  return {
+    /** Another account signs in on this phone while the plan is open. */
+    async switchTo(user: string) {
+      jest.mocked(client.login).mockResolvedValueOnce({ kind: "signedIn", tokens: tokens(user) });
+      await act(async () => void (await auth.current!.login({ email: `${user}@example.com`, password: "pw" })));
+    },
+  };
+}
+
+/** As the app's signed-in routes: the screen mounts once the account is known. */
+function SignedIn({ children }: { children: ReactNode }) {
+  return useAuth().userKey ? <>{children}</> : null;
+}
+
+type Session = { current: ReturnType<typeof useAuth> | null };
+function Probe({ into }: { into: Session }) {
+  into.current = useAuth();
+  return null;
+}
+
+/** The plan is on screen and the hub's catch-up read is done, so nothing reads it again unasked. */
+async function opened(server: Server, title: string) {
+  expect(await screen.findByRole("header", { name: title })).toBeTruthy();
+  await waitFor(() => expect(server.planGets()).toBe(2));
+}
+
+/** Starts `action`, types `amount` into `field`, picks `paidAs` if given, and opens the review. */
+async function reviewing(action: string, field: string, amount: string, paidAs?: string) {
+  await fireEvent.press(screen.getByRole("button", { name: action }));
+  await fireEvent.changeText(await screen.findByLabelText(field), amount);
+  if (paidAs) await fireEvent.press(screen.getByRole("radio", { name: paidAs }));
+  await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+  expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+}
+
+const confirmButton = (heading: string) => screen.getByRole("button", { name: `Confirm: ${heading}` });
+const headline = (label: string) => screen.getByLabelText(label);
+const history = () => screen.queryAllByLabelText(/^(You|Bob) (added|pledged|paid) /).map((e) => e.props.accessibilityLabel);
+const connection = (up: boolean) => act(async () => networkListeners.forEach((l) => l({ isConnected: up, isInternetReachable: up })));
+
+describe("showing a plan", () => {
+  test("says it's loading, then a pot's figures, how far it's got, and its history, newest first", async () => {
+    const server = planServer(pot({ pledgedMinor: 50000 }));
+    server.state.activity = [event({ amountMinor: 180000, date: "2026-12-05" }), event({ action: "pledge", actorId: BOB, amountMinor: 50000, date: "2026-12-04" })];
+    let release!: () => void;
+    server.state.hold = new Promise<void>((r) => (release = r));
+    await mount(server);
+    expect(await screen.findByLabelText("Loading the plan")).toBeTruthy();
+    await act(async () => release());
+    expect(await screen.findByRole("header", { name: "Cape Town trip" })).toBeTruthy();
+    expect(screen.queryByLabelText("Loading the plan")).toBeNull();
+    expect(screen.getByText("Pot · Flat 4")).toBeTruthy();
+    expect(headline(`Cape Town trip, Open, ${R(720000)} of ${R(1200000)}, 60% funded`)).toBeTruthy();
+    expect(screen.getByTestId("pot-bar")).toBeTruthy();
+    for (const fact of [`In the pot: ${R(720000)}`, `Goal: ${R(1200000)}`, `To go: ${R(480000)}`, `Pledged, not yet in: ${R(50000)}`,
+      "Kept by: Each person keeps what they put in"]) {
+      expect(screen.getByLabelText(fact)).toBeTruthy();
+    }
+    expect(history()).toEqual([`You added ${R(180000)}, 5 Dec 2026`, `Bob pledged ${R(50000)}, 4 Dec 2026`]);
+    expect(screen.getByRole("button", { name: "Add money" })).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pledge" })).not.toBeDisabled();
+  });
+
+  test("a bill: what's left, when it's due, and who claimed it", async () => {
+    await mount(planServer(bill({ claimedBy: BOB })));
+    expect(await screen.findByRole("header", { name: "Electricity" })).toBeTruthy();
+    expect(screen.getByText("Bill · Flat 4")).toBeTruthy();
+    expect(headline(`Electricity, Unpaid, ${R(124000)} left to pay`)).toBeTruthy();
+    for (const fact of [`Bill: ${R(124000)}`, `Paid so far: ${R(0)}`, `Left to pay: ${R(124000)}`, "Due: 24 Dec 2099", "Claimed by: Bob"]) {
+      expect(screen.getByLabelText(fact)).toBeTruthy();
+    }
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Add money" })).toBeNull();
+    expect(screen.getByText("Nothing recorded yet.")).toBeTruthy();
+  });
+
+  test("a budget: what the ledger counted against its limit, what's left out, and nothing to add or pay", async () => {
+    await mount(planServer(budget(), { missingRates: 2 }));
+    expect(await screen.findByRole("header", { name: "Groceries" })).toBeTruthy();
+    expect(headline(`Groceries, On track, ${R(90000)} left of ${R(300000)}`)).toBeTruthy();
+    for (const fact of [`Spent: ${R(210000)}`, `Limit: ${R(300000)}`, `Left: ${R(90000)}`, "Month: December 2026",
+      "Counts: Groceries spending this month, and anything recorded against this budget"]) {
+      expect(screen.getByLabelText(fact)).toBeTruthy();
+    }
+    expect(screen.getByText(MESSAGES.missingRates)).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  test("pull to refresh reads it again: a budget gone over says by how much", async () => {
+    const server = planServer(budget());
+    await mount(server);
+    await opened(server, "Groceries");
+    server.state.version = 8;
+    server.state.plan = { ...server.state.plan, usedMinor: 330000, remainingMinor: -30000 };
+    await act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    expect(await screen.findByLabelText(`Groceries, Over budget, ${R(30000)} over ${R(300000)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`Over by: ${R(30000)}`)).toBeTruthy();
+    expect(server.planGets()).toBe(3);
+  });
+
+  test("live: a newer version reads again; an older answer arriving late never replaces it", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    const c = hub.connections[0]!;
+    expect(c.invoked).toEqual([{ method: "JoinGroup", args: [G] }]);
+    let release!: () => void;
+    const older = { ...server.detail(), version: 8, plan: { ...server.state.plan, usedMinor: 750000, remainingMinor: 450000 } };
+    server.state.gets.push(() => new Promise<Response>((r) => (release = () => r(json(200, older)))));
+    await act(async () => c.emit("PlanChanged", { groupId: G, version: 8 }));
+    server.state.version = 9;
+    server.state.plan = { ...server.state.plan, usedMinor: 900000, remainingMinor: 300000 };
+    await act(async () => c.emit("PlanChanged", { groupId: G, version: 9 }));
+    expect(await screen.findByLabelText(`Cape Town trip, Open, ${R(900000)} of ${R(1200000)}, 75% funded`)).toBeTruthy();
+    await act(async () => release());
+    expect(screen.queryByLabelText(/62% funded$/)).toBeNull();
+    expect(headline(`Cape Town trip, Open, ${R(900000)} of ${R(1200000)}, 75% funded`)).toBeTruthy();
+
+    const reads = server.planGets();
+    await act(async () => c.emit("PlanChanged", { groupId: G, version: 9 }));
+    await act(async () => c.emit("PlanChanged", { groupId: OTHER, version: 99 }));
+    expect(server.planGets()).toBe(reads);
+    expect(queue.has("alice")).toBe(false); // a refresh never reacts
+  });
+
+  test("removed from the group: the plan is gone, and nothing is offered or sent", async () => {
+    const server = planServer(pot());
+    server.state.member = false;
+    await mount(server);
+    expect(await screen.findByText(MESSAGES.gone)).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(server.posts()).toHaveLength(0);
+  });
+});
+
+describe("adding money, pledging and paying", () => {
+  test("adding money: the exact amount and what it does are confirmed first; one request keyed by its operation ID; the pencil only once it's confirmed", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await reviewing("Add money", "Amount to add", "1800");
+    const heading = `Add ${R(180000)} to Cape Town trip`;
+    expect(screen.getByText(heading)).toBeTruthy();
+    expect(screen.getByText(R(180000))).toBeTruthy();
+    expect(screen.getByText("ZAR")).toBeTruthy();
+    for (const line of ["Each person keeps what they put in: this records it as yours, in the pot.", `The pot will have ${R(900000)} of ${R(1200000)}.`,
+      "No expense is recorded and nobody owes anything."]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(server.posts()).toHaveLength(0);
+    expect(queue.has("alice")).toBe(false); // nothing on the tap or the review
+
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    const [call] = server.posts();
+    expect(call!.path).toBe(`${server.base}/contributions`);
+    expect(call!.body).toEqual({ id: expect.any(String), version: 7, amountMinor: 180000, date: expect.stringMatching(DAY), note: null });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    // The ledger's figures straight away.
+    expect(headline(`Cape Town trip, Open, ${R(900000)} of ${R(1200000)}, 75% funded`)).toBeTruthy();
+    expect(screen.getByLabelText(`To go: ${R(300000)}`)).toBeTruthy();
+    expect(history()[0]).toMatch(new RegExp(`^You added ${R(180000)}, `));
+    expect(queue.take("alice")).toMatchObject({ kind: "pencil", id: call!.body.id, groupId: G, from: 0.6, to: 0.75, celebrate: false });
+    expect(queue.take("alice")).toBeNull();
+  });
+
+  test("only up to what's still to go; reaching the goal has Kitty take its glasses off", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: "Add money" }));
+    await fireEvent.changeText(screen.getByLabelText("Amount to add"), "4800,01");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(`Only ${R(480000)} is still to go. Add up to that.`)).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText("Amount to add"), "4800");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(`That reaches the goal of ${R(1200000)}.`)).toBeTruthy();
+    await fireEvent.press(confirmButton(`Add ${R(480000)} to Cape Town trip`));
+    expect(await screen.findByLabelText(`Cape Town trip, Goal reached, ${R(1200000)} of ${R(1200000)}, 100% funded`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(queue.take("alice")).toMatchObject({ kind: "pencil", to: 1, celebrate: true });
+    expect(screen.queryByRole("button", { name: "Add money" })).toBeNull(); // full: pledges only
+    expect(screen.getByRole("button", { name: "Pledge" })).toBeTruthy();
+  });
+
+  test("a lost reply: only the very same one goes again, nothing else can start meanwhile, and Kitty reacts once", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await reviewing("Add money", "Amount to add", "1800");
+    const heading = `Add ${R(180000)} to Cape Town trip`;
+    server.state.loseNextReply = true; // it lands; the answer never comes
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(server.state.plan.usedMinor).toBe(900000);
+    expect(queue.has("alice")).toBe(false); // never on a failure
+    expect(screen.getByText(heading)).toBeTruthy(); // what goes again, as it was
+
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByText("Your last one is waiting for an answer.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add money" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pledge" })).toBeDisabled();
+    expect(screen.queryByLabelText("Amount to add")).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Check the one waiting for an answer" }));
+    expect(screen.getByText(heading)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same again" }));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(2);
+    const [first, second] = server.posts();
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.plan.usedMinor).toBe(900000); // saved once
+    expect(headline(`Cape Town trip, Open, ${R(900000)} of ${R(1200000)}, 75% funded`)).toBeTruthy();
+    expect(queue.take("alice")).toMatchObject({ kind: "pencil", id: first!.body.id });
+    expect(queue.take("alice")).toBeNull();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+  });
+
+  test("a bill paid in full, split equally: each person's exact part and who owes whom first, then its check", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    await fireEvent.press(screen.getByRole("button", { name: "Record a payment" }));
+    expect(screen.getByRole("radio", { name: "Just me" })).toBeSelected(); // nobody owes anything unless the payer splits it
+    expect(screen.queryByRole("radio", { name: "Household money" })).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("Amount paid"), "1240");
+    await fireEvent.press(screen.getByRole("radio", { name: "Split equally" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    const heading = `Pay ${R(124000)} towards Electricity`;
+    expect(await screen.findByText(heading)).toBeTruthy();
+    for (const line of ["That pays the bill in full.", "Recorded as an expense you paid, split equally between you and Bob.", "Bob owes you their share.",
+      `You: ${R(62000)}`, `Bob: ${R(62000)}`]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    const [call] = server.posts();
+    expect(call!.path).toBe(`${server.base}/payments`);
+    expect(call!.body).toEqual({
+      id: expect.any(String), version: 7, amountMinor: 124000, date: expect.stringMatching(DAY), note: null, expenseId: null, pooled: false,
+      weights: { [ME]: 1, [BOB]: 1 },
+    });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    expect(headline(`Electricity, Paid, ${R(124000)} paid`)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Record a payment" })).toBeNull();
+    expect(queue.take("alice")).toMatchObject({ kind: "check", id: call!.body.id });
+  });
+
+  test("in a household, household money pays with no expense and nobody owing; part of a bill gets no check", async () => {
+    const server = planServer(bill(), { kind: "household" });
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewing("Record a payment", "Amount paid", "200", "Household money");
+    for (const line of [`${R(104000)} will be left to pay.`, "Paid from household money: no expense is recorded and nobody owes anything."]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    await fireEvent.press(confirmButton(`Pay ${R(20000)} towards Electricity`));
+    expect(await screen.findByText(`Saved: Pay ${R(20000)} towards Electricity.`)).toBeTruthy();
+    expect(server.posts()[0]!.body).toMatchObject({ amountMinor: 20000, pooled: true, weights: null, expenseId: null });
+    expect(headline(`Electricity, Unpaid, ${R(104000)} left to pay`)).toBeTruthy();
+    expect(queue.has("alice")).toBe(false);
+  });
+
+  test("a pledge is a promise: saved with no money moved and no reaction", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await reviewing("Pledge", "Amount to pledge", "500");
+    expect(screen.getByText("A promise, not money: nothing is paid and nobody owes anything.")).toBeTruthy();
+    await fireEvent.press(confirmButton(`Pledge ${R(50000)} to Cape Town trip`));
+    expect(await screen.findByText(`Saved: Pledge ${R(50000)} to Cape Town trip.`)).toBeTruthy();
+    const [call] = server.posts();
+    expect(call!.path).toBe(`${server.base}/pledges`);
+    expect(call!.body).toEqual({ id: expect.any(String), version: 7, amountMinor: 50000, note: null });
+    expect(screen.getByLabelText(`Pledged, not yet in: ${R(50000)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`In the pot: ${R(720000)}`)).toBeTruthy();
+    expect(queue.has("alice")).toBe(false);
+  });
+});
+
+describe("when it isn't saved", () => {
+  test("the plan changed first: not saved, the new figures shown, and confirming again is a new operation", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await reviewing("Add money", "Amount to add", "10");
+    // Someone else's contribution, with no live event about it yet.
+    server.state.version = 8;
+    server.state.plan = { ...server.state.plan, usedMinor: 800000, remainingMinor: 400000 };
+    await fireEvent.press(confirmButton(`Add ${R(1000)} to Cape Town trip`));
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    expect(await screen.findByLabelText(`Cape Town trip, Open, ${R(800000)} of ${R(1200000)}, 66% funded`)).toBeTruthy();
+    expect(queue.has("alice")).toBe(false);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(`The pot will have ${R(801000)} of ${R(1200000)}.`)).toBeTruthy();
+    await fireEvent.press(confirmButton(`Add ${R(1000)} to Cape Town trip`));
+    expect(await screen.findByText(`Saved: Add ${R(1000)} to Cape Town trip.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(2);
+    const [first, second] = server.posts();
+    expect([first!.body.version, second!.body.version]).toEqual([7, 8]);
+    expect(second!.body.id).not.toBe(first!.body.id);
+    expect(server.state.plan.usedMinor).toBe(801000);
+    expect(queue.take("alice")).toMatchObject({ kind: "pencil", id: second!.body.id });
+    expect(queue.take("alice")).toBeNull();
+  });
+
+  test("refused by the ledger: its reason, back on the form, nothing kept or signalled", async () => {
+    const server = planServer(bill());
+    server.state.refuseNext = { status: 400, body: { title: "validation_failed", code: "validation_failed", detail: "This payment exceeds the unpaid bill." } };
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewing("Record a payment", "Amount paid", "200");
+    await fireEvent.press(confirmButton(`Pay ${R(20000)} towards Electricity`));
+    expect(await screen.findByText("This payment exceeds the unpaid bill.")).toBeTruthy();
+    expect(screen.getByLabelText("Amount paid")).toBeTruthy();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+    expect(server.state.plan.usedMinor).toBe(0);
+    expect(queue.has("alice")).toBe(false);
+  });
+
+  test("removed from the group meanwhile: the plan is gone and nothing is signalled", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await reviewing("Add money", "Amount to add", "10");
+    server.state.member = false;
+    await fireEvent.press(confirmButton(`Add ${R(1000)} to Cape Town trip`));
+    expect(await screen.findByText(MESSAGES.gone)).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Cape Town trip" })).toBeNull();
+    expect(server.state.plan.usedMinor).toBe(720000);
+    expect(queue.has("alice")).toBe(false);
+  });
+
+  test("offline: nothing new is sent or started; back online it can be", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await reviewing("Add money", "Amount to add", "10");
+    await connection(false);
+    await fireEvent.press(confirmButton(`Add ${R(1000)} to Cape Town trip`));
+    expect(await screen.findByText(MESSAGES.offline)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: "Add money" })).toBeDisabled();
+    expect(screen.getByText(MESSAGES.offline)).toBeTruthy();
+
+    await connection(true);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Add money" })).not.toBeDisabled());
+    expect(screen.queryByText(MESSAGES.offline)).toBeNull();
+    expect(server.posts()).toHaveLength(0);
+    expect(queue.has("alice")).toBe(false);
+  });
+});
+
+describe("switching accounts", () => {
+  test("the next account's screen starts afresh, and the last one's save, answered late, shows and signals nowhere", async () => {
+    const server = planServer(pot());
+    const { switchTo } = await mount(server);
+    await opened(server, "Cape Town trip");
+    await reviewing("Add money", "Amount to add", "1800");
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.press(confirmButton(`Add ${R(180000)} to Cape Town trip`));
+    await waitFor(() => expect(server.posts()).toHaveLength(1));
+
+    await switchTo("bob");
+    expect(await screen.findByRole("button", { name: "Add money" })).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+
+    await act(async () => release());
+    await waitFor(() => expect(server.state.answered).toBeGreaterThan(0)); // alice's save landed and the app read the reply
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(server.state.plan.usedMinor).toBe(900000);
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    expect(queue.has("alice")).toBe(false);
+    expect(queue.has("bob")).toBe(false);
+    expect(screen.getByRole("button", { name: "Add money" })).not.toBeDisabled();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+  });
+});

@@ -479,6 +479,18 @@ function outcome(e: unknown): Extract<ActionOutcome, { kind: "uncertain" | "stal
 
 type PlanClient = Pick<ReturnType<typeof planResources>, "contribute" | "pledge" | "pay">;
 
+/** A deep, frozen copy of a confirmed review: whoever made it can't change what's kept, shown, sent again or signalled. */
+function kept(action: ActionReview): ActionReview {
+  const freeze = (v: unknown) => {
+    if (typeof v !== "object" || v === null) return;
+    Object.values(v).forEach(freeze);
+    Object.freeze(v);
+  };
+  const copy = JSON.parse(JSON.stringify(action)) as ActionReview;
+  freeze(copy);
+  return copy;
+}
+
 /**
  * Sends one plan's actions for one account: one at a time, and one without a definite answer only ever again as it was.
  * `plans` is planResources for the plan's group, `online` says whether to send at all, and `confirm` hears each save the
@@ -537,7 +549,7 @@ export function createActionSubmitter(deps: {
   }
 
   return {
-    /** The action sent without a definite answer, if any: until it has one, nothing else can be sent. */
+    /** The action sent without a definite answer, if any, frozen as it was sent: until it has one, nothing else can be sent. */
     get pending(): ActionReview | null {
       return frozen?.review ?? null;
     },
@@ -551,9 +563,10 @@ export function createActionSubmitter(deps: {
       if (frozen) throw new Error("An action is still waiting for an answer: send it again as it was.");
       if (action?.planId !== deps.planId) throw new Error("That action is for another plan.");
       if (!deps.online()) return Promise.resolve({ kind: "offline", message: MESSAGES.offline });
-      const write = start(action);
-      frozen = { write, review: action }; // kept before it goes, so a lost answer can only be retried
-      return send(write, action);
+      const review = kept(action);
+      const write = start(review);
+      frozen = { write, review }; // kept before it goes, so a lost answer can only be retried
+      return send(write, review);
     },
     /** Sends the pending action again: the same body and operation ID. */
     retry(): Promise<ActionOutcome> {

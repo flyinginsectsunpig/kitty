@@ -186,7 +186,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   };
 
   const toReview = () => {
-    if (!ctx || !draft) return;
+    if (!ctx || !draft || submitter?.pending) return; // with one waiting, only that one goes
     const checked = review(ctx, draft, money, localDay(new Date()));
     if ("error" in checked) return setError(checked.error);
     setError(null);
@@ -205,6 +205,10 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
       case "gone":
         return goneNow();
       case "uncertain":
+        // Only the very one sent can go again: shown exactly as it was kept, with no form left to change.
+        setDraft(null);
+        if (submitter?.pending) setAction(submitter.pending);
+        return setError(result.message);
       case "offline":
         return setError(result.message);
       case "stale":
