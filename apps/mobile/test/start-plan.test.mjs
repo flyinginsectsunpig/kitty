@@ -589,7 +589,7 @@ describe("sending", () => {
     const r = reviewFor({ kind: "bill", title: "Electricity", amount: "1240" });
     const result = await submitter.submit(r);
     assert.equal(result.kind, "done");
-    assert.deepEqual(result.plan, { groupId: FLAT, planId: made[0], kind: "bill", title: "Electricity", groupName: "Flat 4", groupKind: "casual" });
+    assert.deepEqual(result.plan, { groupId: FLAT, planId: made[0], kind: "bill", title: "Electricity", groupName: "Flat 4", groupKind: "casual", newGroup: false });
     assert.equal(result.review, r);
     const [call] = ledger.state.calls;
     assert.equal(call.path, "/groups/{groupId}/plans");
@@ -607,7 +607,7 @@ describe("sending", () => {
     const result = await submitter.submit(r);
     assert.equal(result.kind, "done");
     const [groupId, planId] = made;
-    assert.deepEqual(result.plan, { groupId, planId, kind: "budget", title: "Groceries", groupName: "Flat 4", groupKind: "household" });
+    assert.deepEqual(result.plan, { groupId, planId, kind: "budget", title: "Groceries", groupName: "Flat 4", groupKind: "household", newGroup: true });
     assert.deepEqual(ledger.state.calls.map((c) => c.path), ["/groups/with-plan"]);
     const [call] = ledger.state.calls;
     assert.deepEqual(call.headers, { "Idempotency-Key": groupId });
@@ -745,6 +745,7 @@ describe("no answer", () => {
       const again = await submitter.retry();
       assert.equal(again.kind, "done");
       assert.equal(again.plan.planId, to === "new" ? made[1] : made[0]);
+      assert.equal(again.plan.newGroup, to === "new", "read back, it's still said whether its group was made with it");
       assert.equal(ledger.state.applied.length, 1);
       assert.equal(ledger.state.reads.length, 1, "read back once");
     });

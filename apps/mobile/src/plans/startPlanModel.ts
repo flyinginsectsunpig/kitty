@@ -329,8 +329,8 @@ export function confirmLabel(r: Pick<StartReview, "title" | "groupName" | "newGr
   return r.newGroup ? `Confirm: start ${r.title} in the new group ${r.groupName}` : `Confirm: start ${r.title} in ${r.groupName}`;
 }
 
-/** A plan the ledger confirmed: where it is, to open it, and the group it was dealt to. */
-export type StartedPlan = { groupId: string; planId: string; kind: StartKind; title: string; groupName: string; groupKind: GroupKind };
+/** A plan the ledger confirmed: where it is, to open it, and the group it was dealt to; `newGroup` when made with it. */
+export type StartedPlan = { groupId: string; planId: string; kind: StartKind; title: string; groupName: string; groupKind: GroupKind; newGroup: boolean };
 
 export type StartOutcome =
   | { kind: "done"; plan: StartedPlan; detail: PlanResourceDetail; review: StartReview }
@@ -373,6 +373,7 @@ export function createStartSubmitter(deps: {
     const plan: StartedPlan = {
       groupId: a.groupId, planId: a.detail.plan.id, kind: isKind(a.detail.plan.kind) ? a.detail.plan.kind : r.kind, title: a.detail.plan.title || r.title,
       groupName: a.groupName?.trim() || r.groupName, groupKind: a.groupKind === "household" ? "household" : a.groupKind === undefined ? r.groupKind : "casual",
+      newGroup: r.request.to === "new",
     };
     return { kind: "done", plan, detail: a.detail, review: r };
   };

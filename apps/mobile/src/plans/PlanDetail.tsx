@@ -64,6 +64,7 @@ import {
 } from "./planActions";
 import { localDay, type PlanReactions } from "./planFeed";
 import { planReactions, PotBar } from "./PlannerKitty";
+import { PlanPeople } from "./PlanPeople";
 
 const money: ActionMoney = {
   parse: parseMoney,
@@ -97,6 +98,10 @@ export type PlanDetailProps = {
   groupName?: string;
   /** Where confirmed saves go; the app's one queue by default. */
   reactions?: PlanReactions;
+  /** Opens the group's People page. Without it, who the plan is shared with isn't shown. */
+  onPeople?: () => void;
+  /** Goes up each time the screen is back in view (from the group's People page): the plan and its people are read again. */
+  returns?: number;
 };
 
 /**
@@ -104,7 +109,8 @@ export type PlanDetailProps = {
  * pledging, spending what the caller holds or paying, claiming or releasing a bill, and confirming an estimated bill's total,
  * where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
- * once, for Kitty to react to on the feed.
+ * once, for Kitty to react to on the feed. With `onPeople`, it says who's in the group, from the group it already read,
+ * and leads to the group's People page.
  */
 export function PlanDetail(props: PlanDetailProps) {
   const { userKey } = useOffline();
@@ -113,7 +119,7 @@ export function PlanDetail(props: PlanDetailProps) {
   return <DetailScreen key={`${userKey}:${props.groupId}:${props.planId}`} {...props} />;
 }
 
-function DetailScreen({ groupId, planId, groupName, reactions = planReactions }: PlanDetailProps) {
+function DetailScreen({ groupId, planId, groupName, reactions = planReactions, onPeople, returns = 0 }: PlanDetailProps) {
   const styles = useStyles();
   const ledger = useLedger();
   const { userKey, online } = useOffline();
@@ -219,6 +225,14 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   useLivePlan(groupId, (version) => {
     if (version === null || version > shown.current) void load();
   }, !gone);
+
+  // Back in view: people added or joined there don't change the plan's version, so the group is read again with it.
+  const returned = useRef(returns);
+  useEffect(() => {
+    if (returned.current === returns) return;
+    returned.current = returns;
+    if (!gone) void load();
+  }, [returns, gone, load]);
 
   const pull = usePullToRefresh(load);
 
@@ -503,6 +517,15 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
         <Text key={n} style={styles.small}>{n}</Text>
       ))}
       {finaliseWithheld(ctx) && <Text style={styles.small}>{FINALISE_MESSAGES.monthly}</Text>}
+
+      {onPeople && (
+        <PlanPeople
+          groupName={group.current?.name.trim() || groupName || "this group"}
+          names={ctx.members.map((m) => m.name)}
+          online={online}
+          onOpen={onPeople}
+        />
+      )}
 
       {(can.length > 0 || claimable !== null || finalisable || waiting !== null || claimWaiting !== null || finaliseWaiting !== null || saved !== null) && (
         <Card>

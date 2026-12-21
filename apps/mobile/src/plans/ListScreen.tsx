@@ -20,6 +20,7 @@ import { blocked, createCheckoutSubmitter, type CheckoutReview } from "./listChe
 import { listAddSignal } from "./planActions";
 import type { PlanReactions } from "./planFeed";
 import { planReactions } from "./PlannerKitty";
+import { PlanPeople } from "./PlanPeople";
 
 /** What the screen keeps of a list, on screen and on the phone: no prices, no activity, nothing about money. */
 type ListItemCopy = { id: string; text: string; quantity: number | null; position: number; ticked: boolean };
@@ -44,15 +45,24 @@ const label = (item: ListItemCopy) => (item.quantity !== null && item.quantity >
  * and sync on reconnect, foreground or pull to refresh, shown as waiting until then. Adding, reordering and finishing
  * the shop need a connection. It stays live through the plan hub, re-reading on each change, and never shows an older
  * copy over a newer one. An item the ledger confirmed adding goes to `reactions` (the app's one queue by default), once.
+ * With `people`, it leads to the group's People page, without reading the group for it.
  */
-export function ListScreen({ groupId, planId, reactions }: { groupId: string; planId: string; reactions?: PlanReactions }) {
+export function ListScreen(props: ListScreenProps) {
   const { userKey } = useOffline();
   // A new account, group or list is a new screen: no draft, busy state, copy or error carries over, and replies to the
   // last one's requests land on a screen that's gone.
-  return <ListView key={`${userKey}:${listKey(groupId, planId)}`} groupId={groupId} planId={planId} reactions={reactions} />;
+  return <ListView key={`${userKey}:${listKey(props.groupId, props.planId)}`} {...props} />;
 }
 
-function ListView({ groupId, planId, reactions = planReactions }: { groupId: string; planId: string; reactions?: PlanReactions }) {
+export type ListScreenProps = {
+  groupId: string;
+  planId: string;
+  reactions?: PlanReactions;
+  /** The group's name and the way to its People page; `fresh` when the group was made with this list just now. */
+  people?: { groupName: string; fresh: boolean; onOpen: () => void };
+};
+
+function ListView({ groupId, planId, reactions = planReactions, people }: ListScreenProps) {
   const styles = useStyles();
   const ledger = useLedger();
   const { userKey, online, ticks, tickItem, listCopies, listNotes, dismissListNote, forgetList, syncNow } = useOffline();
@@ -320,6 +330,8 @@ function ListView({ groupId, planId, reactions = planReactions }: { groupId: str
         {!connected && <Text style={styles.small}>Adding and reordering need a connection.</Text>}
         {connected && status === "offline" && <Text style={styles.small}>Live updates paused · pull to refresh</Text>}
       </Card>
+
+      {people && <PlanPeople groupName={people.groupName} fresh={people.fresh} online={online} onOpen={people.onOpen} />}
 
       {shopping ? (
         <ListCheckout

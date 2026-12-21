@@ -1,7 +1,10 @@
 import { formatMoney } from "@kitty/money";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { AccessibilityInfo, BackHandler, StyleSheet, Text } from "react-native";
+import { AccessibilityInfo, BackHandler, Share, StyleSheet, Text } from "react-native";
 import Plans from "../src/app/(app)/(tabs)/plans";
+import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
+import Members from "../src/app/(app)/groups/[id]/members";
+import { PEOPLE_MESSAGES, peopleLabel } from "../src/plans/PlanPeople";
 import { PlansScreen } from "../src/plans/PlansScreen";
 import { ASK_NOTE, ESTIMATE_NOTE, MESSAGES, MONTHLY_NOTE } from "../src/plans/startPlanModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
@@ -44,7 +47,8 @@ const resource = (body: any) => ({
  * My groups (Flat 4, casual; 17 Acacia Rd, a household), their boards, and what Start a plan sends. A write keyed as before
  * replays its stored answer; a plan at another version is 409 plan_changed; `member` false is being removed from every
  * group; `drop` loses the next write before ("before") or after ("after") it lands; `answer` scripts the next write's reply;
- * `hold` keeps writes waiting.
+ * `hold` keeps writes waiting. `people` lists a group's members (just me unless set), and a name added on its People page
+ * joins them; `feed` is /me/plans; `seed` puts a plan on a group's board.
  */
 function startServer() {
   const state = {
@@ -60,13 +64,15 @@ function startServer() {
     hold: null as Promise<void> | null,
     seen: new Map<string, Answer & { request: string }>(),
     applied: [] as any[],
+    people: new Map<string, unknown[]>(),
+    feed: [] as unknown[],
   };
   const routes: Record<string, Handler> = {};
   const gone = () => json(404, { status: 404, title: "not_found", code: "not_found" });
+  const alice = { id: ME, displayName: "Alice", userId: ME, isPlaceholder: false, paymentDetails: null };
   const groupDto = (id: string) => {
     const g = state.info.get(id)!;
-    return { id, name: g.name, baseCurrency: g.baseCurrency, colour: null, kind: g.kind, coordinatorMemberId: null,
-      members: [{ id: ME, displayName: "Alice", userId: ME, isPlaceholder: false, paymentDetails: null }] };
+    return { id, name: g.name, baseCurrency: g.baseCurrency, colour: null, kind: g.kind, coordinatorMemberId: null, members: [...(state.people.get(id) ?? [alice])] };
   };
   const detail = (groupId: string, planId: string) => {
     const board = state.boards.get(groupId)!;
@@ -120,9 +126,17 @@ function startServer() {
         state.applied.push(body);
         return { status: 201, body: detail(groupId, body.id) };
       });
+    // The People page's Add by name: someone not on Kitty yet joins the group.
+    routes[`POST /groups/${groupId}/members`] = (req) =>
+      keyed(req, (body) => {
+        const person = { id: `eeeeeeee-eeee-4eee-8eee-${String(state.seen.size).padStart(12, "0")}`, displayName: body.displayName, userId: null, isPlaceholder: true, paymentDetails: null };
+        state.people.set(groupId, [...(state.people.get(groupId) ?? [alice]), person]);
+        return { status: 201, body: person };
+      });
   }
 
-  routes["GET /me/plans"] = async () => json(200, []);
+  routes["GET /me"] = async () => json(200, { id: ME, displayName: "Alice", email: null });
+  routes["GET /me/plans"] = async () => json(200, state.feed);
   routes["GET /groups"] = async () => json(200, state.groups);
   routes["POST /groups/with-plan"] = (req) =>
     keyed(req, ({ group, plan }) => {
@@ -141,6 +155,12 @@ function startServer() {
   return {
     ...ledger,
     state,
+    seed(groupId: string, body: any) {
+      const plan = resource(body);
+      state.boards.get(groupId)!.plans.set(plan.id, plan);
+      servePlan(groupId, plan.id);
+      return plan;
+    },
     posts: () => ledger.calls.filter((c) => c.method === "POST"),
     reads: (path: string) => ledger.calls.filter((c) => c.method === "GET" && c.path === path).length,
   };
@@ -754,4 +774,127 @@ describe("when it goes wrong", () => {
     expect(server.posts()).toHaveLength(1);
     expect(server.state.applied).toHaveLength(1);
   }, slow);
+});
+
+describe("the plan's people, on its group's real People page", () => {
+  const peopleRoutes = {
+    ...routes,
+    "(app)/groups/[id]/_layout": GroupLayout,
+    "(app)/groups/[id]/members": Members,
+    "(app)/groups/[id]/index": () => <Text>Group home</Text>,
+  };
+  const person = (id: string, displayName: string) => ({ id, displayName, userId: id, isPlaceholder: false, paymentDetails: null });
+  const alice = person(ME, "Alice");
+  const bob = person("cccccccc-cccc-4ccc-8ccc-ccccccccccc2", "Bob");
+  const carol = person("cccccccc-cccc-4ccc-8ccc-ccccccccccc3", "Carol");
+
+  test("a new group's pot: just me, then its own People page; a name added there; back on the same pot with its people read again", async () => {
+    const share = jest.spyOn(Share, "share");
+    const server = startServer();
+    const { app } = await renderApp(peopleRoutes, server.client, "/plans");
+    await openCards();
+    await fill("Pot: Save up together", "Cape Town trip", "New group", () => fireEvent.changeText(screen.getByLabelText("Group name"), "Cape Town"));
+    await review();
+    await fireEvent.press(await screen.findByRole("button", { name: "Confirm: start Cape Town trip in the new group Cape Town" }));
+    expect(await screen.findByRole("header", { name: "Cape Town trip" }, { timeout: 3000 })).toBeTruthy();
+    const groupId = server.posts()[0]!.body.group.id;
+    expect(screen.getByRole("header", { name: "People" })).toBeTruthy();
+    expect(screen.getByText(PEOPLE_MESSAGES.alone("Cape Town"))).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: peopleLabel("Cape Town") }));
+    expect(await screen.findByText("Add by name")).toBeTruthy();
+    expect(app.getPathname()).toBe(`/groups/${groupId}/members`); // the very group the ledger made
+    expect(server.posts()).toHaveLength(1); // opening it sends nothing: no invite made or shared for me
+
+    await fireEvent.press(screen.getByText("Add by name"));
+    await fireEvent.changeText(screen.getByLabelText("Their name"), "Gran");
+    await fireEvent.press(screen.getByText("Add"));
+    expect(await screen.findByText("Gran")).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByLabelText("2 people in Cape Town: You and Gran")).toBeTruthy();
+    expect(screen.getByRole("header", { name: "Cape Town trip" })).toBeTruthy();
+    expect(screen.queryByText(PEOPLE_MESSAGES.alone("Cape Town"))).toBeNull();
+    expect(app.getPathname()).toBe("/plans");
+    // One start for the group and its pot, one name added on the People page, and nothing else.
+    expect(server.posts().map((c) => c.path)).toEqual(["/groups/with-plan", `/groups/${groupId}/members`]);
+    expect(server.posts()[1]!.body).toEqual({ displayName: "Gran" });
+    expect(server.state.applied).toHaveLength(1);
+    expect(share).not.toHaveBeenCalled();
+  }, slow);
+
+  test("a new group's list: the same way there, without reading the group for it; back, Android's too, keeps the list open", async () => {
+    const server = startServer();
+    const { app } = await renderApp(peopleRoutes, server.client, "/plans");
+    await openCards();
+    await fill("List: Shop together", "Bring list", "New group", () => fireEvent.changeText(screen.getByLabelText("Group name"), "Trip"));
+    await review();
+    await fireEvent.press(await screen.findByRole("button", { name: "Confirm: start Bring list in the new group Trip" }));
+    expect(await screen.findByText("Nothing on this list yet.", undefined, { timeout: 3000 })).toBeTruthy();
+    const groupId = server.posts()[0]!.body.group.id;
+    expect(screen.getByText(PEOPLE_MESSAGES.alone("Trip"))).toBeTruthy();
+    expect(server.reads(`/groups/${groupId}`)).toBe(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: peopleLabel("Trip") }));
+    expect(await screen.findByText("Invite someone")).toBeTruthy();
+    expect(app.getPathname()).toBe(`/groups/${groupId}/members`);
+    // Android's back on the People page is that page's own, never the list's under it; the page's Back if it isn't handled.
+    await pressBack();
+    if (app.getPathname() !== "/plans") await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("header", { name: "Bring list" })).toBeTruthy();
+    expect(screen.getByText("Nothing on this list yet.")).toBeTruthy();
+    expect(screen.getByText(PEOPLE_MESSAGES.invite("Trip"))).toBeTruthy(); // no longer said to be just me
+    expect(app.getPathname()).toBe("/plans");
+    expect(server.posts().map((c) => c.path)).toEqual(["/groups/with-plan"]);
+  }, slow);
+
+  test("reopened from the feed: each plan to its own group's People page, never the last one's; back to that plan; nothing read for one not open", async () => {
+    const server = startServer();
+    server.state.people.set(FLAT, [alice, bob]);
+    server.state.people.set(HOME, [alice, carol]);
+    const away = server.seed(FLAT, { id: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1", kind: "pot", title: "Weekend away", targetMinor: 150000, monthly: false, estimated: false });
+    const shop = server.seed(HOME, { id: "dddddddd-dddd-4ddd-8ddd-ddddddddddd2", kind: "list", title: "Saturday shop", monthly: false, estimated: false });
+    server.state.feed = [
+      { groupId: FLAT, groupName: "Flat 4", groupKind: "casual", currency: "ZAR", needsYou: false, plan: away },
+      { groupId: HOME, groupName: "17 Acacia Rd", groupKind: "household", currency: "ZAR", needsYou: false, plan: shop },
+    ];
+    const { app } = await renderApp(peopleRoutes, server.client, "/plans");
+
+    await fireEvent.press(await screen.findByRole("button", { name: /^Weekend away, / }));
+    expect(await screen.findByLabelText("2 people in Flat 4: You and Bob")).toBeTruthy();
+    expect(server.reads(`/groups/${HOME}`)).toBe(0); // 17 Acacia Rd's list isn't open: its group isn't read
+    await fireEvent.press(screen.getByRole("button", { name: peopleLabel("Flat 4") }));
+    expect(await screen.findByText("Bob")).toBeTruthy();
+    expect(app.getPathname()).toBe(`/groups/${FLAT}/members`);
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("header", { name: "Weekend away" })).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Plans" }));
+    await fireEvent.press(await screen.findByRole("button", { name: /^Saturday shop, / }));
+    expect(await screen.findByText("Nothing on this list yet.")).toBeTruthy();
+    expect(screen.getByText(PEOPLE_MESSAGES.invite("17 Acacia Rd"))).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: peopleLabel("17 Acacia Rd") }));
+    expect(await screen.findByText("Carol")).toBeTruthy();
+    expect(app.getPathname()).toBe(`/groups/${HOME}/members`);
+    expect(screen.queryByText("Bob")).toBeNull(); // Flat 4's people never show under 17 Acacia Rd
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("header", { name: "Saturday shop" })).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+    expect(server.posts()).toEqual([]);
+  }, slow);
+
+  test("offline: the way there stays, saying adding and inviting need a connection", async () => {
+    const server = startServer();
+    server.state.people.set(FLAT, [alice, bob]);
+    const away = server.seed(FLAT, { id: "dddddddd-dddd-4ddd-8ddd-ddddddddddd1", kind: "pot", title: "Weekend away", targetMinor: 150000, monthly: false, estimated: false });
+    server.state.feed = [{ groupId: FLAT, groupName: "Flat 4", groupKind: "casual", currency: "ZAR", needsYou: false, plan: away }];
+    await renderApp(peopleRoutes, server.client, "/plans");
+    await fireEvent.press(await screen.findByRole("button", { name: /^Weekend away, / }));
+    expect(await screen.findByLabelText("2 people in Flat 4: You and Bob")).toBeTruthy();
+    expect(screen.queryByText(PEOPLE_MESSAGES.offline)).toBeNull();
+    await connection(false);
+    expect(await screen.findByText(PEOPLE_MESSAGES.offline)).toBeTruthy();
+    expect(screen.getByRole("button", { name: peopleLabel("Flat 4") })).not.toBeDisabled();
+  });
 });

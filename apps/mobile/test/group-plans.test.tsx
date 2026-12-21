@@ -8,6 +8,8 @@ import { Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
 import Overview from "../src/app/(app)/groups/[id]/index";
+import Members from "../src/app/(app)/groups/[id]/members";
+import { peopleLabel } from "../src/plans/PlanPeople";
 import { writeCache } from "../src/offline/cache";
 import { HISTORY_MESSAGES, HISTORY_READS } from "../src/groups/PlanHistory";
 import { PLANS_CACHE } from "../src/plans/planFeed";
@@ -544,6 +546,25 @@ describe("Overview through the real Plans route", () => {
     else await screen.findByRole("header", { name: title });
     expect(app.getPathname()).toBe("/plans");
     expect([...new Set(s.calls.filter((c) => c.path.includes("/plans/")).map((c) => c.path))]).toEqual([`/groups/${G}/plans/${id}`]);
+    expect(s.calls.every((c) => c.method === "GET")).toBe(true);
+  });
+
+  test.each([
+    ["casual", LABELS.trip, "Holiday"],
+    ["household", LABELS.power, "Electricity"],
+    ["household", LABELS.food, "Groceries"],
+    ["household", LABELS.shop, "Shopping"],
+  ] as const)("%s %s leads to Flat 4B's own People page and back to the plan, writing nothing", async (kind, label, title) => {
+    const s = server(kind);
+    const { app } = await renderApp({ ...real, "(app)/groups/[id]/members": Members }, s.client, `/groups/${G}`);
+    await fireEvent.press(await screen.findByRole("button", { name: label }));
+    await fireEvent.press(await screen.findByRole("button", { name: peopleLabel("Flat 4B") }));
+    expect(await screen.findByRole("button", { name: "Invite someone" })).toBeTruthy();
+    expect(app.getPathname()).toBe(`/groups/${G}/members`);
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("header", { name: title })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back to Plans" })).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
     expect(s.calls.every((c) => c.method === "GET")).toBe(true);
   });
 

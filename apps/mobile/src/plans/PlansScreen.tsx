@@ -1,6 +1,6 @@
-import { myPlans, type MyPlan, type PlanResource } from "@kitty/core";
+import { isUuid, myPlans, type MyPlan, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
-import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -148,7 +148,8 @@ export function PlansScreen(props: PlansScreenProps) {
   return <PlansView key={userKey ?? ""} {...props} />;
 }
 
-type Open = PlanTarget & { groupName: string };
+/** `newGroup` while the group made with it is only known to be me: once its People page was opened, it isn't. */
+type Open = PlanTarget & { groupName: string; newGroup?: boolean };
 
 function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStartPlan, onTargetHandled, reactions }: PlansScreenProps) {
   const styles = useStyles();
@@ -166,7 +167,12 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
   const today = localDay(new Date());
   const model = useMemo(() => (feed.plans === null ? null : planFeed(feed.plans, { money: feedMoney, today })), [feed.plans, today]);
   const pull = usePullToRefresh(() => syncNow().finally(reload));
-  useReloadOnReturn(reload); // back from a planning board or a new group
+  // Back from a planning board, a new group or a group's People page: the feed, and the plan open, if any, read again.
+  const [returns, setReturns] = useState(0);
+  useReloadOnReturn(() => {
+    setReturns((n) => n + 1);
+    return reload();
+  });
 
   const playing = usePlanReaction({
     user: userKey,
@@ -180,12 +186,12 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
   });
 
   const openRow = useCallback(
-    ({ groupId: group, planId: plan, kind, groupName }: Open) => {
+    ({ groupId: group, planId: plan, kind, groupName, newGroup = false }: Open) => {
       setNotice(null);
       setStarting(false);
-      if (kind === "list") setOpen({ groupId: group, planId: plan, kind, groupName });
+      if (kind === "list") setOpen({ groupId: group, planId: plan, kind, groupName, newGroup });
       else if (onOpenPlan) onOpenPlan({ groupId: group, planId: plan, kind });
-      else if (inlineDetails) setOpen({ groupId: group, planId: plan, kind, groupName });
+      else if (inlineDetails) setOpen({ groupId: group, planId: plan, kind, groupName, newGroup });
       else router.push(`/groups/${group}/planning`);
     },
     [onOpenPlan, inlineDetails, router],
@@ -193,9 +199,9 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
 
   // A plan the ledger confirmed: the feed is read again for it, and it opens as its row would.
   const started = useCallback(
-    ({ groupId: group, planId: plan, kind, groupName }: StartedPlan) => {
+    ({ groupId: group, planId: plan, kind, groupName, newGroup }: StartedPlan) => {
       void reload();
-      openRow({ groupId: group, planId: plan, kind, groupName });
+      openRow({ groupId: group, planId: plan, kind, groupName, newGroup });
     },
     [reload, openRow],
   );
@@ -205,14 +211,27 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
     void reload(); // what was ticked, added, paid or pledged there
   }, [reload]);
 
-  useEffect(() => {
-    if (!open) return;
-    const back = BackHandler.addEventListener("hardwareBackPress", () => {
-      close();
-      return true;
-    });
-    return () => back.remove();
-  }, [open, close]);
+  // The open plan's own group's People page, by the ID its details were read with; the plan stays open under it.
+  const people = useCallback(
+    (target: Open) => {
+      if (!isUuid(target.groupId)) return;
+      setOpen((o) => (o !== null && o.groupId === target.groupId && o.planId === target.planId ? { ...o, newGroup: false } : o));
+      router.push(`/groups/${target.groupId}/members`);
+    },
+    [router],
+  );
+
+  // Only while the Plans screen is the one in view: on a page opened over it, Android's back is that page's.
+  useFocusEffect(
+    useCallback(() => {
+      if (!open) return;
+      const back = BackHandler.addEventListener("hardwareBackPress", () => {
+        close();
+        return true;
+      });
+      return () => back.remove();
+    }, [open, close]),
+  );
 
   // Home's target opens once the feed has it; one it never has is said once the ledger has answered.
   const handled = useRef<string | null>(null);
@@ -241,9 +260,21 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
           </Pressable>
         </View>
         {open.kind === "list" ? (
-          <ListScreen groupId={open.groupId} planId={open.planId} reactions={reactions} />
+          <ListScreen
+            groupId={open.groupId}
+            planId={open.planId}
+            reactions={reactions}
+            people={{ groupName: open.groupName, fresh: open.newGroup === true, onOpen: () => people(open) }}
+          />
         ) : (
-          <PlanDetail groupId={open.groupId} planId={open.planId} groupName={open.groupName} reactions={reactions} />
+          <PlanDetail
+            groupId={open.groupId}
+            planId={open.planId}
+            groupName={open.groupName}
+            reactions={reactions}
+            onPeople={() => people(open)}
+            returns={returns}
+          />
         )}
       </View>
     );
