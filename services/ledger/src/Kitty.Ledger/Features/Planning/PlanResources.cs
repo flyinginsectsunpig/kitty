@@ -88,7 +88,21 @@ public static class PlanResources
     {
         http.Response.Headers.CacheControl = "private, no-store";
         var today = PlanningEndpoints.Today(clock);
-        if (!PlanningEndpoints.Month(body.Month, today, out var first) || body.Id == Guid.Empty || body.Kind is not { } kind ||
+        if (CreateRefused(body, today, out var first) is { } refused) return refused;
+        var command = CreateCommand(body, first);
+        var caller = GroupMemberFilter.CallerMember(http);
+        return await PlanningEndpoints.CommitAsync(groupId, caller, first, today, db, writer, _ => command, true,
+            async (group, board) => Results.Created($"/groups/{groupId}/plans/{body.Id}",
+                await DetailAsync(db, group, board, caller.Member.Id, body.Id, first, ct)), ct);
+    }
+
+    /// <summary>
+    /// What a new typed plan is refused for before the writer sees it, or null; first is the month it is placed in. Shared
+    /// by POST /plans and POST /groups/with-plan, so a first plan passes the same checks as any other.
+    /// </summary>
+    internal static IResult? CreateRefused(CreatePlanRequest body, DateOnly today, out DateOnly first)
+    {
+        if (!PlanningEndpoints.Month(body.Month, today, out first) || body.Id == Guid.Empty || body.Kind is not { } kind ||
             body.TargetMinor <= 0 || kind != PlanResourceKind.Pot && body.HolderId != null ||
             kind == PlanResourceKind.Budget && body.DueOn != null)
             return ApiError.Validation("Check the month, plan ID and kind. A target is positive when given, only pots have holders, and budgets take a month, not a due date.");
@@ -96,17 +110,16 @@ public static class PlanResources
         if (kind == PlanResourceKind.List && (body.TargetMinor != null || body.DueOn != null || body.Monthly || body.Estimated ||
             body.AskPerMemberMinor != null || body.BudgetPeriod != null || body.BudgetEndsOn != null))
             return ApiError.Validation("A list takes a title and category only: no target, due date, estimate, ask or budget period.");
-        // New pots use collection accounting: one holder keeps the money.
-        var command = new PlanCommand(body.Id, body.Version, first.ToString("yyyy-MM", CultureInfo.InvariantCulture),
-            kind switch { PlanResourceKind.Bill => "bill", PlanResourceKind.Budget => "budget", PlanResourceKind.List => "list", _ => "collection" },
+        return null;
+    }
+
+    /// <summary>The writer's command for a new plan that <see cref="CreateRefused"/> let through. New pots use collection accounting: one holder keeps the money.</summary>
+    internal static PlanCommand CreateCommand(CreatePlanRequest body, DateOnly first) =>
+        new(body.Id, body.Version, first.ToString("yyyy-MM", CultureInfo.InvariantCulture),
+            body.Kind switch { PlanResourceKind.Bill => "bill", PlanResourceKind.Budget => "budget", PlanResourceKind.List => "list", _ => "collection" },
             Title: body.Title, Category: body.Category, AmountMinor: body.TargetMinor ?? 0, DueOn: body.DueOn, Monthly: body.Monthly,
             Estimated: body.Estimated, MemberId: body.HolderId, BudgetPeriod: body.BudgetPeriod, BudgetEndsOn: body.BudgetEndsOn,
-            AskPerMemberMinor: body.AskPerMemberMinor) { List = kind == PlanResourceKind.List ? new ListChange() : null };
-        var caller = GroupMemberFilter.CallerMember(http);
-        return await PlanningEndpoints.CommitAsync(groupId, caller, first, today, db, writer, _ => command, true,
-            async (group, board) => Results.Created($"/groups/{groupId}/plans/{body.Id}",
-                await DetailAsync(db, group, board, caller.Member.Id, body.Id, first, ct)), ct);
-    }
+            AskPerMemberMinor: body.AskPerMemberMinor) { List = body.Kind == PlanResourceKind.List ? new ListChange() : null };
 
     private static Task<IResult> UpdateAsync(Guid groupId, Guid planId, UpdatePlanRequest body, LedgerDbContext db,
         HttpContext http, TimeProvider clock, PlanWriter writer, CancellationToken ct) =>
