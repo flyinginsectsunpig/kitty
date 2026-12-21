@@ -10,17 +10,20 @@ import { coinFaces } from "../../../home/faces";
 import { greeting } from "../../../home/greeting";
 import { TellKitty, TopGroups, Welcome } from "../../../home/HomeParts";
 import { useOwingLimit } from "../../../home/limit";
+import { HomeNextUp } from "../../../home/NextUp";
 import { useGroupBalances } from "../../../home/useGroupBalances";
 import { useLoad } from "../../../hooks/useLoad";
 import { usePullToRefresh } from "../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { useOffline } from "../../../offline/OfflineProvider";
+import { usePlanFeed } from "../../../plans/PlansScreen";
 import { font, makeStyles, space } from "../../../theme";
 
 /**
- * Home: a greeting, the coin with what I owe and am owed across every group, the AI box, and my top groups. With no
- * groups yet it welcomes me instead. Works offline from the last copy of my groups, like the Groups tab.
+ * Home: a greeting, the coin with what I owe and am owed across every group, what needs me next from my plans, the AI
+ * box, and my top groups. With no groups yet it welcomes me instead. Works offline from the last copies of my groups and
+ * my plans, each kept for the signed-in account only.
  */
 export default function HomeScreen() {
   const styles = useStyles();
@@ -28,10 +31,12 @@ export default function HomeScreen() {
   const ledger = useLedger();
   const { queue, syncNow, online } = useOffline();
   const { groups } = useGroupBalances();
+  const plans = usePlanFeed();
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
   const { limit } = useOwingLimit();
-  const pull = usePullToRefresh(() => syncNow().finally(() => groups.reload()));
-  useReloadOnReturn(groups.reload); // back from a group, a new group or the limit setting
+  const reload = () => Promise.all([groups.reload(), plans.reload()]).then(() => {});
+  const pull = usePullToRefresh(() => syncNow().finally(reload));
+  useReloadOnReturn(reload); // back from a group, a plan, a new group or the limit setting
   const offlineSince = groups.offlineSince;
 
   return (
@@ -58,6 +63,7 @@ export default function HomeScreen() {
                   </Link>
                 )}
               </View>
+              <HomeNextUp feed={plans} />
               <TellKitty offline={!online} onChanged={() => void groups.reload()} />
               <TopGroups groups={list} />
             </>

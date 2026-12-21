@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 
 import { useReloadOnReturn } from '../hooks/useReloadOnReturn';
 import { localDay, nextUpItems, planFeed } from '../plans/planFeed';
-import { feedMoney, usePlanFeed } from '../plans/PlansScreen';
+import { feedMoney, usePlanFeed, type PlanFeed } from '../plans/PlansScreen';
 import { font, makeStyles, space } from '../theme';
 
 export type NextUpItem = {
@@ -59,7 +59,7 @@ export function NextUp({ items, onOpen }: Props) {
           >
             <Text style={styles.body}>{item.groupName}</Text>
             <Text style={styles.title}>{item.title}</Text>
-            <Text style={styles.body}>{item.detail}</Text>
+            {item.detail ? <Text style={styles.body}>{item.detail}</Text> : null}
             {amount ? <Text style={styles.title}>{amount}</Text> : null}
           </Pressable>
         );
@@ -71,12 +71,21 @@ export function NextUp({ items, onOpen }: Props) {
 /**
  * Next up on Home: what needs me from the Plans tab's own feed (/me/plans, offline copy included), in the ledger's
  * order. Pressing one opens it on the Plans tab. Shows nothing until there's something to show, and no load errors:
- * the Plans tab has those.
+ * the Plans tab has those. Home passes its own `feed`, so its pull and return read it again; without one, this reads
+ * the feed itself and again on return.
  */
-export function HomeNextUp() {
-  const router = useRouter();
+export function HomeNextUp({ feed }: { feed?: PlanFeed }) {
+  return feed ? <FeedNextUp feed={feed} /> : <OwnNextUp />;
+}
+
+function OwnNextUp() {
   const feed = usePlanFeed();
   useReloadOnReturn(feed.reload);
+  return <FeedNextUp feed={feed} />;
+}
+
+function FeedNextUp({ feed }: { feed: PlanFeed }) {
+  const router = useRouter();
   const today = localDay(new Date());
   const model = useMemo(() => (feed.plans === null ? null : planFeed(feed.plans, { money: feedMoney, today })), [feed.plans, today]);
   const items = useMemo(() => (model === null ? [] : nextUpItems(model)), [model]);

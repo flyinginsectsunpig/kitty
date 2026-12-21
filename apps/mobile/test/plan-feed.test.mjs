@@ -204,6 +204,27 @@ describe("Home's Next up and targets", () => {
     ]);
   });
 
+  test("never an On track plan; the same plan ID in two groups is two items, each opening only its own group's plan", () => {
+    const flatPower = mine(resource({ title: "Flat power" }), { needsYou: true });
+    const tripPower = mine(resource({ title: "Trip power" }), { groupId: TRIP, groupName: "Cape crew", needsYou: true });
+    // On track first and in between, and the Flat's bill sent twice: as the ledger sent it, first copy kept.
+    const feed = planFeed([food(), tripPower, food({ id: RENT, title: "Rent" }), flatPower, cape(), { ...flatPower, plan: { ...flatPower.plan, title: "Again" } }], deps);
+    const items = nextUpItems(feed);
+    assert.deepEqual(items.map((i) => [i.id, i.title]), [[`${TRIP}:${POWER}`, "Trip power"], [`${FLAT}:${POWER}`, "Flat power"], [`${TRIP}:${CAPE}`, "Cape Town trip"]]);
+    // What Home opens for each: the row with that id, never another group's plan of the same ID.
+    assert.deepEqual(items.map((i) => feed.needsYou.find((r) => r.key === i.id)).map((r) => [r.groupId, r.planId]), [[TRIP, POWER], [FLAT, POWER], [TRIP, CAPE]]);
+    assert.deepEqual(nextUpItems(planFeed([food(), food({ id: RENT })], deps)), [], "nothing needs me: nothing next");
+  });
+
+  test("a plan with nothing more to say doesn't say its group twice", () => {
+    const quiet = mine(resource({ id: RENT, title: "Rent" }), { needsYou: true }); // unclaimed, no due date, not an estimate
+    const unknown = mine(resource({ id: SHOP, kind: "chore", title: "Bins" }), { needsYou: true });
+    const odd = cape({}, { currency: "XXX" }); // no goal to show: the subtitle is just the group, but the note still says
+    assert.deepEqual(nextUpItems(planFeed([quiet, unknown, odd, { ...food(), needsYou: true }], deps)).map((i) => [i.groupName, i.detail]), [
+      ["17 Acacia Rd", ""], ["17 Acacia Rd", ""], ["Cape crew", "Your part left"], ["17 Acacia Rd", "Left of ZAR 3000.00"],
+    ]);
+  });
+
   test("a target is found by group and plan together", () => {
     const feed = planFeed(design(), deps);
     assert.equal(findRow(feed, FLAT, FOOD).title, "Groceries");

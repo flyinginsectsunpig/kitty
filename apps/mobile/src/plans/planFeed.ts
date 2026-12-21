@@ -189,13 +189,16 @@ export function planFeed(plans: readonly MyPlan[], deps: { money: FeedMoney; tod
   return { needsYou: rows.filter((r) => r.needsYou), onTrack: rows.filter((r) => !r.needsYou) };
 }
 
-/** Home's Next up: what needs the caller, in the ledger's order (Next up shows the first few). */
+/**
+ * Home's Next up: what needs the caller, in the ledger's order (Next up shows the first few). The detail is the row's
+ * note, else its subtitle unless that's only the group again; empty when there's nothing more to say.
+ */
 export function nextUpItems(feed: Feed): { id: string; groupName: string; title: string; detail: string; amountLabel?: string }[] {
   return feed.needsYou.map((r) => ({
     id: r.key,
     groupName: r.groupName,
     title: r.title,
-    detail: r.note ?? r.subtitle,
+    detail: r.note ?? (r.subtitle === r.groupName ? "" : r.subtitle),
     ...(r.amount === null ? {} : { amountLabel: r.amount }),
   }));
 }

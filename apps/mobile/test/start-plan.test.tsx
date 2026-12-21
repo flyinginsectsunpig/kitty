@@ -365,7 +365,9 @@ describe("a new group with it", () => {
     expect(app.getPathname()).toBe("/plans");
 
     expect(server.posts().map((c) => c.path)).toEqual(["/groups/with-plan"]); // never a second write
-    const [{ body, headers }] = server.posts() as [{ body: any; headers: Headers }];
+    const [post] = server.posts();
+    if (post === undefined) throw new Error("the start was never sent");
+    const { body, headers } = post;
     expect(body.group).toEqual({ name: "Flat 4", baseCurrency: "EUR", kind: "household", id: body.group.id });
     expect(body.plan).toEqual({ kind: "list", title: "Saturday shop", monthly: false, estimated: false, id: body.plan.id, version: 0 });
     expect(headers.get("Idempotency-Key")).toBe(body.group.id);
