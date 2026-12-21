@@ -16,7 +16,10 @@ import type { SaveSignal } from "./planFeed";
  * reversals are on the routes but outside this screen.
  */
 
-/** @kitty/money, passed in: parse what was typed, show an amount, and split a total by shares as the ledger rounds it. */
+/**
+ * @kitty/money, passed in: parse what was typed, show an amount, and split a total by share weights as the ledger rounds it
+ * (previewSplit by shares: each share floored, then a minor unit each in the ledger's member order).
+ */
 export type ActionMoney = {
   parse(text: string, currency: string): number | null;
   format(minor: number, currency: string): string;
@@ -43,6 +46,9 @@ export type DetailContext = {
   missingRates: number;
 };
 
+/** The most shares the ledger takes for one person. */
+export const MAX_SHARES = 1000;
+
 export const MESSAGES = {
   offline: "Adding, pledging and paying need a connection.",
   gone: "This plan is no longer available.",
@@ -51,6 +57,7 @@ export const MESSAGES = {
   closed: "This plan is closed: nothing more can be added or paid.",
   unavailable: "That can't be done on this plan.",
   household: "Only a household can pay from household money.",
+  shares: `Give everyone a whole number of shares, from 1 to ${MAX_SHARES}.`,
   stale: "The plan changed. Check the new figures and confirm again.",
   uncertain: "Kitty didn't confirm it. It may already be saved: send the very same one again (never saved twice), or refresh to check.",
   busy: "Still saving that. Try again in a moment.",
@@ -261,11 +268,19 @@ export function detailView(ctx: DetailContext, money: ActionMoney, today: string
 // Acting ---------------------------------------------------------------------------------------------------------------
 
 export type ActionKind = "contribute" | "pledge" | "pay";
-/** How a bill payment is recorded: an expense for the payer alone, one split equally, or household money with no expense. */
+/**
+ * How a bill payment is recorded: an expense for the payer alone, one split with the group (a casual group equally; a
+ * household by whole shares each person is given, 1 each to start), or household money with no expense.
+ */
 export type PaidAs = "mine" | "split" | "household";
 
 export const ACTION_NAMES: Record<ActionKind, string> = { contribute: "Add money", pledge: "Pledge", pay: "Record a payment" };
 export const PAID_AS_NAMES: Record<PaidAs, string> = { mine: "Just me", split: "Split equally", household: "Household money" };
+
+/** A way to pay as this group offers it: a household's split is by shares. */
+export function paidAsName(ctx: DetailContext, paidAs: PaidAs): string {
+  return paidAs === "split" && ctx.household ? "Split by shares" : PAID_AS_NAMES[paidAs];
+}
 
 /** Room left in a pot with a goal; null for one with none (the ledger caps it at its expense limit). */
 function roomOf(p: PlanResource): number | null {
@@ -290,11 +305,19 @@ export function paidAsOptions(ctx: DetailContext): PaidAs[] {
   return ctx.household ? ["mine", "split", "household"] : ["mine", "split"];
 }
 
-/** The form as typed. A payment starts as the payer's alone: nobody is put in debt unless the payer picks a split. */
-export type ActionDraft = { kind: ActionKind; amount: string; paidAs: PaidAs };
+/**
+ * The form as typed. A payment starts as the payer's alone: nobody is put in debt unless the payer picks a split.
+ * `shares` holds a household's split as typed, by member; anyone missing has 1, and anyone no longer in the group is ignored.
+ */
+export type ActionDraft = { kind: ActionKind; amount: string; paidAs: PaidAs; shares: Record<string, string> };
 
 export function newDraft(kind: ActionKind): ActionDraft {
-  return { kind, amount: "", paidAs: "mine" };
+  return { kind, amount: "", paidAs: "mine", shares: {} };
+}
+
+/** What's in a person's share box: what they typed, or 1. */
+export function sharesText(draft: ActionDraft, memberId: string): string {
+  return draft.shares[memberId] ?? "1";
 }
 
 /** A request body as it will be sent, less the operation ID the write adds. */
@@ -303,8 +326,8 @@ export type ActionRequest =
   | { kind: "pledge"; body: Omit<PlanPledge, "id"> }
   | { kind: "pay"; body: Omit<PlanPayment, "id"> };
 
-/** One person's exact part of a split payment, as the ledger will round it. */
-export type ShareLine = { id: string; name: string; minor: number; amountText: string };
+/** One person's exact part of a split payment, as the ledger will round it, and their shares in a household (null: equal). */
+export type ShareLine = { id: string; name: string; weight: number | null; minor: number; amountText: string };
 
 /** Everything the person confirms before anything is sent, and the request it becomes. */
 export type ActionReview = {
@@ -322,20 +345,43 @@ export type ActionReview = {
   summary: string;
 };
 
-function shareLines(ctx: DetailContext, amountMinor: number, money: ActionMoney, show: (n: number) => string): ShareLine[] | null {
-  const split = money.split(amountMinor, ctx.members.map((m) => ({ memberId: m.id, value: 1 })));
-  if (!Array.isArray(split)) return null;
-  const lines = ctx.members.map((m) => {
-    const part = split.find((s) => s.memberId === m.id)?.minor ?? -1;
-    return { id: m.id, name: m.name, minor: part, amountText: part < 0 ? "" : show(part) };
+/** Each person's whole shares as typed, in member list order, or null when any isn't from 1 to MAX_SHARES. */
+function weightsOf(ctx: DetailContext, draft: ActionDraft): number[] | null {
+  const weights = ctx.members.map((m) => {
+    const text = sharesText(draft, m.id).trim();
+    return /^\d{1,4}$/.test(text) ? Number(text) : 0;
   });
-  if (split.length !== lines.length || lines.some((l) => l.minor < 0) || lines.reduce((t, l) => t + l.minor, 0) !== amountMinor) return null;
+  return weights.some((w) => w < 1 || w > MAX_SHARES) ? null : weights;
+}
+
+/**
+ * Each person's exact part, as the ledger will round it, in member list order: by `weights` (a household's shares), or
+ * equally when there are none. The parts always add up to the payment; anything else is never offered.
+ */
+function shareLines(ctx: DetailContext, amountMinor: number, weights: number[] | null, money: ActionMoney, show: (n: number) => string): ShareLine[] | null {
+  const split = money.split(amountMinor, ctx.members.map((m, i) => ({ memberId: m.id, value: weights?.[i] ?? 1 })));
+  if (!Array.isArray(split)) return null;
+  const lines = ctx.members.map((m, i) => {
+    const part = split.find((s) => s.memberId === m.id)?.minor ?? -1;
+    return { id: m.id, name: m.name, weight: weights?.[i] ?? null, minor: part, amountText: part < 0 ? "" : show(part) };
+  });
+  if (split.length !== lines.length || lines.some((l) => !minor(l.minor) || l.minor < 0) || lines.reduce((t, l) => t + l.minor, 0) !== amountMinor) return null;
   return lines;
 }
 
-/** One person's part, as shown and read out: "You: R 61,50". */
+/** A household's split by shares as it stands, while the form is filled in: null until the amount and every share are usable. */
+export function sharePreview(ctx: DetailContext, draft: ActionDraft, money: ActionMoney): ShareLine[] | null {
+  if (!ctx.household || draft.kind !== "pay" || draft.paidAs !== "split") return null;
+  const parsed = money.parse(draft.amount, ctx.currency);
+  if (parsed === null || !minor(parsed) || parsed <= 0) return null;
+  const weights = weightsOf(ctx, draft);
+  return weights === null ? null : shareLines(ctx, parsed, weights, money, shower(ctx, money));
+}
+
+/** One person's part, as shown and read out: "You: R 61,50", and in a household "You: R 61,50 · 1 share". */
 export function shareLine(line: ShareLine): string {
-  return `${line.name === "you" ? "You" : line.name}: ${line.amountText}`;
+  const part = `${line.name === "you" ? "You" : line.name}: ${line.amountText}`;
+  return line.weight === null ? part : `${part} · ${line.weight === 1 ? "1 share" : `${line.weight} shares`}`;
 }
 
 /** The review the person confirms, or what to fix first. `today` (YYYY-MM-DD) dates a contribution or payment. */
@@ -399,15 +445,19 @@ export function review(ctx: DetailContext, draft: ActionDraft, money: ActionMone
           return done({ kind: "pay", body: { ...base, pooled: true, weights: null } }, heading,
             [after, "Paid from household money: no expense is recorded and nobody owes anything."]);
         case "split": {
-          const shares = shareLines(ctx, amountMinor, money, show);
+          // A household splits by the shares each person was given, never by anything inferred; a casual group equally.
+          const weights = ctx.household ? weightsOf(ctx, draft) : null;
+          if (ctx.household && weights === null) return { error: MESSAGES.shares };
+          const shares = shareLines(ctx, amountMinor, weights, money, show);
           if (shares === null) return { error: MESSAGES.amount };
           const others = ctx.members.filter((m) => m.id !== ctx.meId).map((m) => m.name);
           const owing = others.length === 0 ? "Nobody else is in the group, so nobody owes anything."
             : others.length === 1 ? `${others[0]} owes you their share.` : `${names(others)} each owe you their share.`;
           return done(
-            { kind: "pay", body: { ...base, pooled: false, weights: Object.fromEntries(ctx.members.map((m) => [m.id, 1])) } },
+            // Exactly the weights the shown parts came from.
+            { kind: "pay", body: { ...base, pooled: false, weights: Object.fromEntries(shares.map((l) => [l.id, l.weight ?? 1])) } },
             heading,
-            [after, `Recorded as an expense you paid, split equally between ${names(ctx.members.map((m) => m.name))}.`, owing],
+            [after, `Recorded as an expense you paid, split ${ctx.household ? "by shares" : "equally"} between ${names(ctx.members.map((m) => m.name))}.`, owing],
             shares,
           );
         }
@@ -419,6 +469,13 @@ export function review(ctx: DetailContext, draft: ActionDraft, money: ActionMone
 /** A new action is checked against the plan on screen: if that moved on, the person confirms again. */
 export function stale(action: ActionReview, shownVersion: number): boolean {
   return action.request.body.version !== shownVersion;
+}
+
+/** A split names who pays what: if the people on screen changed since, even with the plan as it was, they confirm again. */
+export function splitStale(action: ActionReview, members: PlanPerson[]): boolean {
+  const shares = action.shares;
+  if (shares === null) return false;
+  return shares.length !== members.length || shares.some((l, i) => l.id !== members[i]?.id || l.name !== members[i]?.name);
 }
 
 // Saved signals --------------------------------------------------------------------------------------------------------

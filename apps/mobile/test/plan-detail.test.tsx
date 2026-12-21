@@ -42,6 +42,7 @@ const BILL = "22222222-2222-4222-8222-222222222222";
 const BUDGET = "22222222-2222-4222-8222-222222222223";
 const ME = "33333333-3333-4333-8333-333333333333";
 const BOB = "33333333-3333-4333-8333-333333333334";
+const CAT = "33333333-3333-4333-8333-333333333335";
 const R = (minor: number) => formatMoney(minor, "ZAR");
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -68,12 +69,14 @@ type Reply = { status: number; body: unknown };
  * replays its stored answer (422 with another body) and a stale version is 409 plan_changed. `down` drops every request,
  * `member` false is a removed member's 404, `loseNextRequest` drops the next write before it lands, `loseNextReply` lands
  * it and drops its reply, `refuseNext` answers the next write so, `hold` keeps reads waiting, `holdWrites` writes, and
- * `gets` scripts the next reads' answers. `answered` goes up as the app reads a write's reply.
+ * `gets` scripts the next reads' answers. `answered` goes up as the app reads a write's reply. `members` is the group as
+ * the next group read lists it.
  */
 function planServer(start: PlanResource, { kind = "standard", missingRates = 0 } = {}) {
   const state = {
     version: 7,
     plan: { ...start },
+    members: [member(ME, "Alice"), member(BOB, "Bob")],
     activity: [] as Record<string, unknown>[],
     down: false,
     member: true,
@@ -146,7 +149,7 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     },
     [`GET /groups/${G}`]: async () => reach() ?? json(200, {
       id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind, coordinatorMemberId: kind === "household" ? ME : null,
-      members: [member(ME, "Alice"), member(BOB, "Bob")],
+      members: state.members.map((m) => ({ ...m })),
     }),
     [`POST ${base}/contributions`]: write("contribute", spend),
     [`POST ${base}/pledges`]: write("pledge", (n) => void (state.plan.pledgedMinor = n)),
@@ -411,6 +414,8 @@ describe("adding money, pledging and paying", () => {
     expect(screen.queryByRole("radio", { name: "Household money" })).toBeNull();
     await fireEvent.changeText(screen.getByLabelText("Amount paid"), "1240");
     await fireEvent.press(screen.getByRole("radio", { name: "Split equally" }));
+    expect(screen.queryByRole("radio", { name: "Split by shares" })).toBeNull();
+    expect(screen.queryByLabelText("Shares for Bob")).toBeNull(); // a casual group splits equally: no shares to give
     await fireEvent.press(screen.getByRole("button", { name: "Review" }));
     const heading = `Pay ${R(124000)} towards Electricity`;
     expect(await screen.findByText(heading)).toBeTruthy();
@@ -462,6 +467,139 @@ describe("adding money, pledging and paying", () => {
     expect(screen.getByLabelText(`Pledged, not yet in: ${R(50000)}`)).toBeTruthy();
     expect(screen.getByLabelText(`In the pot: ${R(720000)}`)).toBeTruthy();
     expect(queue.has("alice")).toBe(false);
+  });
+});
+
+describe("a household's bill, split by shares", () => {
+  const preview = (lines: string[]) => screen.getByLabelText(`Each person's part: ${lines.join(". ")}.`);
+
+  /** A household's bill, open on the payment form with `amount` typed and split by shares picked. */
+  async function splitting(amount: string) {
+    const server = planServer(bill(), { kind: "household" });
+    await mount(server);
+    await opened(server, "Electricity");
+    await fireEvent.press(screen.getByRole("button", { name: "Record a payment" }));
+    await fireEvent.changeText(screen.getByLabelText("Amount paid"), amount);
+    await fireEvent.press(screen.getByRole("radio", { name: "Split by shares" }));
+    return server;
+  }
+
+  test("everyone starts at 1 share; unequal shares with odd cents are previewed exactly, then sent exactly so once confirmed", async () => {
+    const server = planServer(bill(), { kind: "household" });
+    await mount(server);
+    await opened(server, "Electricity");
+    await fireEvent.press(screen.getByRole("button", { name: "Record a payment" }));
+    expect(screen.getByRole("radio", { name: "Just me" })).toBeSelected(); // nobody owes anything unless the payer splits it
+    expect(screen.getByRole("radio", { name: "Household money" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Split equally" })).toBeNull();
+    expect(screen.queryByLabelText("Shares for Bob")).toBeNull();
+
+    await fireEvent.changeText(screen.getByLabelText("Amount paid"), "100,01");
+    await fireEvent.press(screen.getByRole("radio", { name: "Split by shares" }));
+    expect(screen.getByLabelText("Shares for you").props.value).toBe("1");
+    expect(screen.getByLabelText("Shares for Bob").props.value).toBe("1");
+    expect(preview([`You: ${R(5001)} · 1 share`, `Bob: ${R(5000)} · 1 share`])).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Shares for Bob"), "2");
+    expect(preview([`You: ${R(3334)} · 1 share`, `Bob: ${R(6667)} · 2 shares`])).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    const heading = `Pay ${R(10001)} towards Electricity`;
+    expect(await screen.findByText(heading)).toBeTruthy();
+    for (const line of [`${R(113999)} will be left to pay.`, "Recorded as an expense you paid, split by shares between you and Bob.", "Bob owes you their share.",
+      `You: ${R(3334)} · 1 share`, `Bob: ${R(6667)} · 2 shares`]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(server.posts()).toHaveLength(0); // nothing goes on the review
+    expect(queue.has("alice")).toBe(false);
+
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    const [call] = server.posts();
+    expect(call!.path).toBe(`${server.base}/payments`);
+    expect(call!.body).toEqual({
+      id: expect.any(String), version: 7, amountMinor: 10001, date: expect.stringMatching(DAY), note: null, expenseId: null, pooled: false,
+      weights: { [ME]: 1, [BOB]: 2 },
+    });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    expect(headline(`Electricity, Unpaid, ${R(113999)} left to pay`)).toBeTruthy();
+  });
+
+  test("shares that aren't whole numbers from 1 to 1000, or an amount not yet usable: no preview, no review, nothing sent", async () => {
+    const server = await splitting("10");
+    for (const typed of ["0", "", "1001", "1.5", "abc", "-1"]) {
+      await fireEvent.changeText(screen.getByLabelText("Shares for Bob"), typed);
+      expect(screen.queryByLabelText(/^Each person's part/)).toBeNull();
+      await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+      expect(await screen.findByText(MESSAGES.shares)).toBeTruthy();
+      expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+    }
+    await fireEvent.changeText(screen.getByLabelText("Shares for Bob"), "3");
+    expect(preview([`You: ${R(250)} · 1 share`, `Bob: ${R(750)} · 3 shares`])).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Amount paid"), "");
+    expect(screen.queryByLabelText(/^Each person's part/)).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(MESSAGES.amount)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    expect(queue.has("alice")).toBe(false);
+  });
+
+  test("changing the shares after a review drops it: only the new figures can be confirmed, and only they are sent", async () => {
+    const server = await splitting("10");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    const heading = `Pay ${R(1000)} towards Electricity`;
+    expect(await screen.findByText(`Bob: ${R(500)} · 1 share`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(screen.queryByRole("button", { name: `Confirm: ${heading}` })).toBeNull();
+    expect(screen.getByLabelText("Shares for Bob").props.value).toBe("1"); // the form as it was left
+
+    await fireEvent.changeText(screen.getByLabelText("Shares for Bob"), "3");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(`Bob: ${R(750)} · 3 shares`)).toBeTruthy();
+    expect(screen.getByText(`You: ${R(250)} · 1 share`)).toBeTruthy();
+    expect(screen.queryByText(`Bob: ${R(500)} · 1 share`)).toBeNull();
+    expect(server.posts()).toHaveLength(0);
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.posts()[0]!.body).toMatchObject({ amountMinor: 1000, pooled: false, weights: { [ME]: 1, [BOB]: 3 } });
+  });
+
+  test("someone joins between the review and the confirm: not sent; they start at 1 share and it's confirmed again", async () => {
+    const server = await splitting("10");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    const heading = `Pay ${R(1000)} towards Electricity`;
+    expect(await screen.findByText(`Bob: ${R(500)} · 1 share`)).toBeTruthy();
+    // The group changed but the plan didn't: the same version, read again.
+    server.state.members.push(member(CAT, "Cat"));
+    await act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    expect(await screen.findByLabelText("Shares for Cat")).toBeTruthy();
+    expect(screen.getByLabelText("Shares for Cat").props.value).toBe("1");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(`Cat: ${R(333)} · 1 share`)).toBeTruthy();
+    expect(screen.getByText("Bob and Cat each owe you their share.")).toBeTruthy();
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.posts()[0]!.body.weights).toEqual({ [ME]: 1, [BOB]: 1, [CAT]: 1 });
+  });
+
+  test("just me in a household stays the payer's alone, whatever shares were typed: no split and nobody owing", async () => {
+    const server = await splitting("200");
+    await fireEvent.changeText(screen.getByLabelText("Shares for Bob"), "4");
+    await fireEvent.press(screen.getByRole("radio", { name: "Just me" }));
+    expect(screen.queryByLabelText("Shares for Bob")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText("Recorded as an expense you paid, for you alone. Nobody owes anything.")).toBeTruthy();
+    expect(screen.queryByText(/ · \d+ shares?$/)).toBeNull();
+    await fireEvent.press(confirmButton(`Pay ${R(20000)} towards Electricity`));
+    expect(await screen.findByText(`Saved: Pay ${R(20000)} towards Electricity.`)).toBeTruthy();
+    expect(server.posts()[0]!.body).toMatchObject({ amountMinor: 20000, pooled: false, weights: null, expenseId: null });
   });
 });
 

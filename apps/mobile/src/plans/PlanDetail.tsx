@@ -9,6 +9,7 @@ import { Button } from "../components/Button";
 import { Chips } from "../components/Chips";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Card, Screen } from "../components/Screen";
+import { TextField } from "../components/TextField";
 import { useLivePlan } from "../hooks/useLivePlan";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { useLedger } from "../ledger";
@@ -20,12 +21,16 @@ import {
   createActionSubmitter,
   detailContext,
   detailView,
+  MAX_SHARES,
   MESSAGES,
   newDraft,
-  PAID_AS_NAMES,
+  paidAsName,
   paidAsOptions,
   review,
   shareLine,
+  sharePreview,
+  sharesText,
+  splitStale,
   stale,
   type ActionDraft,
   type ActionKind,
@@ -180,9 +185,17 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
     setDraft(newDraft(kind));
   };
 
+  // Any change to the form drops a review made from it: only what's on screen can be confirmed.
   const change = (next: Partial<ActionDraft>) => {
     setError(null);
+    setAction(null);
     setDraft((d) => (d ? { ...d, ...next } : d));
+  };
+
+  const setShares = (memberId: string, text: string) => {
+    setError(null);
+    setAction(null);
+    setDraft((d) => (d ? { ...d, shares: { ...d.shares, [memberId]: text } } : d));
   };
 
   const toReview = () => {
@@ -229,7 +242,8 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
     if (!submitter.pending) {
       // A new action: only against the plan as it's on screen, with a connection.
       if (!online) return setError(MESSAGES.offline);
-      if (stale(action, ctx.version)) return settle({ kind: "stale", message: MESSAGES.stale });
+      // A split also names who pays what: the people on screen must still be exactly those it names.
+      if (stale(action, ctx.version) || splitStale(action, ctx.members)) return settle({ kind: "stale", message: MESSAGES.stale });
     }
     setSending(true);
     try {
@@ -270,6 +284,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   const view = detailView(ctx, money, localDay(new Date()));
   const can = actionsFor(ctx);
   const waiting = submitter?.pending ?? null;
+  const preview = draft ? sharePreview(ctx, draft, money) : null;
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
@@ -330,7 +345,27 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
                 <AmountInput label={AMOUNT_LABELS[draft.kind]} currency={ctx.currency} value={draft.amount} onChange={(amount) => change({ amount })} style={styles.input} />
               </View>
               {draft.kind === "pay" && (
-                <Chips label="Who is it for?" options={paidAsOptions(ctx)} value={draft.paidAs} onChange={(paidAs) => change({ paidAs })} render={(o) => PAID_AS_NAMES[o]} />
+                <Chips label="Who is it for?" options={paidAsOptions(ctx)} value={draft.paidAs} onChange={(paidAs) => change({ paidAs })} render={(o) => paidAsName(ctx, o)} />
+              )}
+              {draft.kind === "pay" && draft.paidAs === "split" && ctx.household && (
+                <View style={styles.field}>
+                  <Text style={styles.small}>{`Give each person a whole number of shares, up to ${MAX_SHARES}. Everyone starts with 1.`}</Text>
+                  {ctx.members.map((m) => (
+                    <TextField
+                      key={m.id}
+                      label={`Shares for ${m.name}`}
+                      value={sharesText(draft, m.id)}
+                      onChangeText={(text) => setShares(m.id, text)}
+                      keyboardType="number-pad"
+                      maxLength={4}
+                    />
+                  ))}
+                  {preview && (
+                    <View accessible accessibilityLabel={`Each person's part: ${preview.map(shareLine).join(". ")}.`}>
+                      {preview.map((l) => <Text key={l.id} style={styles.small}>{shareLine(l)}</Text>)}
+                    </View>
+                  )}
+                </View>
               )}
               <ErrorBanner message={error} />
               <Button title="Review" onPress={toReview} />

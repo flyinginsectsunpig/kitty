@@ -5,8 +5,8 @@ import { describe, test } from "node:test";
 import { planResources } from "../../../packages/core/src/plan-resources.ts";
 import { previewSplit } from "../../../packages/money/src/split.ts";
 import {
-  ACTION_NAMES, actionSignal, actionsFor, createActionSubmitter, dayText, detailContext, detailView, listAddSignal, MESSAGES, newDraft,
-  PAID_AS_NAMES, paidAsOptions, review, shareLine, stale,
+  ACTION_NAMES, actionSignal, actionsFor, createActionSubmitter, dayText, detailContext, detailView, listAddSignal, MAX_SHARES, MESSAGES, newDraft,
+  PAID_AS_NAMES, paidAsName, paidAsOptions, review, shareLine, sharePreview, sharesText, splitStale, stale,
 } from "../src/plans/planActions.ts";
 import { createPlanReactions } from "../src/plans/planFeed.ts";
 
@@ -455,6 +455,117 @@ describe("the review", () => {
     const action = actionOf(context(), { kind: "contribute", amount: "10" });
     assert.equal(stale(action, V), false);
     assert.equal(stale(action, V + 1), true);
+  });
+});
+
+describe("splitting a bill in a household, by shares", () => {
+  const home = (over = {}) => context(bill(), { group: group({ kind: "household", ...over }) });
+  const pay = (ctx, amount, shares = {}, paidAs = "split") => actionOf(ctx, { kind: "pay", amount, paidAs, shares });
+
+  test("a casual group splits equally; a household by shares; both keep just me and (a household) household money", () => {
+    assert.equal(paidAsName(context(bill()), "split"), "Split equally");
+    assert.equal(paidAsName(home(), "split"), "Split by shares");
+    assert.deepEqual(["mine", "household"].map((o) => paidAsName(home(), o)), ["Just me", "Household money"]);
+    assert.deepEqual(newDraft("pay"), { kind: "pay", amount: "", paidAs: "mine", shares: {} }, "nobody owes anything until the payer picks a split");
+  });
+
+  test("everyone starts at 1 share: each person's exact part as the ledger rounds it, and the exact weights sent", () => {
+    const ctx = home();
+    assert.deepEqual(ctx.members.map((m) => sharesText(newDraft("pay"), m.id)), ["1", "1", "1"]);
+    const action = pay(ctx, "100,01");
+    assert.deepEqual(action.request, {
+      kind: "pay", body: { version: V, amountMinor: 10001, date: TODAY, note: null, expenseId: null, pooled: false, weights: { [ME]: 1, [BOB]: 1, [CAT]: 1 } },
+    });
+    assert.deepEqual(action.shares.map((l) => [l.id, l.weight, l.minor]), [[ME, 1, 3334], [BOB, 1, 3334], [CAT, 1, 3333]]);
+    assert.deepEqual(action.shares.map(shareLine), ["You: R 33,34 · 1 share", "Bob: R 33,34 · 1 share", "Cat: R 33,33 · 1 share"]);
+    assert.deepEqual(action.consequences, [
+      "R 1139,99 will be left to pay.", "Recorded as an expense you paid, split by shares between you, Bob and Cat.", "Bob and Cat each owe you their share.",
+    ]);
+  });
+
+  test("unequal shares with odd cents: floored by weight, the leftover cents a minor unit each in the ledger's member order", () => {
+    const action = pay(home(), "10", { [ME]: "3", [BOB]: " 2 ", [CAT]: "2" });
+    assert.deepEqual(action.request.body.weights, { [ME]: 3, [BOB]: 2, [CAT]: 2 });
+    assert.deepEqual(action.shares.map((l) => [l.id, l.minor]), [[ME, 429], [BOB, 286], [CAT, 285]]);
+    assert.equal(action.shares.reduce((t, l) => t + l.minor, 0), 1000, "always the whole payment");
+    assert.deepEqual(action.shares.map(shareLine), ["You: R 4,29 · 3 shares", "Bob: R 2,86 · 2 shares", "Cat: R 2,85 · 2 shares"]);
+    assert.match(action.summary, /split by shares between you, Bob and Cat\. Bob and Cat each owe you their share\. You: R 4,29 · 3 shares\. Bob: R 2,86 · 2 shares\. Cat: R 2,85 · 2 shares\.$/);
+    assert.deepEqual(action.request.body.weights, Object.fromEntries(action.shares.map((l) => [l.id, l.weight])), "what's shown is what's sent");
+
+    // Listed as the group lists them, rounded as the ledger orders them: never by the order on screen.
+    const listed = home({ members: [member(CAT, "Cat"), member(BOB, "Bob"), member(ME, "Alice")] });
+    assert.deepEqual(pay(listed, "0,04").shares.map((l) => [l.id, l.minor]), [[CAT, 1], [BOB, 1], [ME, 2]]);
+  });
+
+  test("anything but a whole number of shares from 1 to the ledger's most is refused, never guessed at or sent", () => {
+    assert.equal(MAX_SHARES, 1000);
+    for (const typed of ["0", "", " ", "1001", "1.5", "1,5", "-1", "abc", "1e3", "10000", "+2", "٣"]) {
+      const draft = { ...newDraft("pay"), amount: "10", paidAs: "split", shares: { [BOB]: typed } };
+      assert.deepEqual(review(home(), draft, money, TODAY), { error: MESSAGES.shares }, JSON.stringify(typed));
+      assert.equal(sharePreview(home(), draft, money), null, JSON.stringify(typed));
+    }
+    assert.deepEqual(pay(home(), "10", { [ME]: "1000", [BOB]: "1000", [CAT]: "1" }).request.body.weights, { [ME]: 1000, [BOB]: 1000, [CAT]: 1 });
+    // The amount is still checked first, and still only up to what's left.
+    assert.deepEqual(errorOf(home(), { kind: "pay", amount: "", paidAs: "split", shares: { [BOB]: "0" } }), { error: MESSAGES.amount });
+    assert.deepEqual(errorOf(home(), { kind: "pay", amount: "1240,01", paidAs: "split" }), { error: "Only R 1240,00 is left to pay." });
+  });
+
+  test("the preview while typing: only in a household's split, and only once the amount and every share are usable", () => {
+    const draft = (over) => ({ ...newDraft("pay"), paidAs: "split", amount: "10", ...over });
+    assert.deepEqual(sharePreview(home(), draft({ shares: { [ME]: "3", [BOB]: "2", [CAT]: "2" } }), money).map(shareLine),
+      ["You: R 4,29 · 3 shares", "Bob: R 2,86 · 2 shares", "Cat: R 2,85 · 2 shares"]);
+    assert.equal(sharePreview(home(), draft({ amount: "" }), money), null);
+    assert.equal(sharePreview(home(), draft({ amount: "10," }), money), null, "half typed");
+    assert.equal(sharePreview(home(), draft({ paidAs: "mine" }), money), null);
+    assert.equal(sharePreview(home(), draft({ paidAs: "household" }), money), null);
+    assert.equal(sharePreview(context(bill()), draft(), money), null, "a casual group splits equally, shown on the review");
+  });
+
+  test("shares typed for someone no longer in the group are never sent; someone new starts at 1", () => {
+    const action = pay(home(), "10", { [GONE]: "5", [BOB]: "2" });
+    assert.deepEqual(action.request.body.weights, { [ME]: 1, [BOB]: 2, [CAT]: 1 });
+    assert.deepEqual(action.shares.map((l) => l.id), [ME, BOB, CAT]);
+  });
+
+  test("a casual group's split stays equal, whatever shares a draft holds", () => {
+    const action = actionOf(context(bill()), { kind: "pay", amount: "10", paidAs: "split", shares: { [BOB]: "5" } });
+    assert.deepEqual(action.request.body.weights, { [ME]: 1, [BOB]: 1, [CAT]: 1 });
+    assert.deepEqual(action.shares.map(shareLine), ["You: R 3,34", "Bob: R 3,33", "Cat: R 3,33"]);
+    assert.equal(action.consequences[1], "Recorded as an expense you paid, split equally between you, Bob and Cat.");
+  });
+
+  test("just me and household money in a household: no split, no debt, whatever shares were typed", () => {
+    const mine = pay(home(), "10", { [BOB]: "5" }, "mine");
+    assert.deepEqual([mine.request.body.pooled, mine.request.body.weights, mine.shares], [false, null, null]);
+    assert.equal(mine.consequences[1], "Recorded as an expense you paid, for you alone. Nobody owes anything.");
+    const pooled = pay(home(), "10", { [BOB]: "5" }, "household");
+    assert.deepEqual([pooled.request.body.pooled, pooled.request.body.weights, pooled.shares], [true, null, null]);
+  });
+
+  test("a split confirmed against other people than those on screen must be confirmed again", () => {
+    const action = pay(home(), "10", { [BOB]: "2" });
+    assert.equal(splitStale(action, home().members), false);
+    assert.equal(splitStale(action, home({ members: [member(ME, "Alice"), member(BOB, "Bob")] }).members), true, "someone left");
+    assert.equal(splitStale(action, home({ members: [...group().members, member(GONE, "Dan")] }).members), true, "someone joined");
+    assert.equal(splitStale(action, home({ members: [member(ME, "Alice"), member(BOB, "Robert"), member(CAT, "Cat")] }).members), true, "renamed");
+    assert.equal(splitStale(pay(home(), "10", {}, "mine"), []), false, "no split, nobody else in it");
+    assert.equal(splitStale(actionOf(context(), { kind: "contribute", amount: "10" }), []), false);
+  });
+
+  test("nothing is sent before it's confirmed; then one payment with exactly the weights shown", async () => {
+    const plan = bill();
+    const ledger = fakeLedger(plan);
+    const { made, submitter, signals } = setup({ plan, ledger });
+    const action = pay(home(), "10", { [ME]: "3", [BOB]: "2", [CAT]: "2" });
+    assert.equal(ledger.state.calls.length, 0, "reviewing sends nothing");
+    assert.equal((await submitter.submit(action)).kind, "done");
+    assert.equal(ledger.state.calls.length, 1);
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, "/groups/{groupId}/plans/{planId}/payments");
+    assert.deepEqual(call.body, {
+      version: V, amountMinor: 1000, date: TODAY, note: null, expenseId: null, pooled: false, weights: { [ME]: 3, [BOB]: 2, [CAT]: 2 }, id: made[0],
+    });
+    assert.equal(signals.length, 1);
   });
 });
 
