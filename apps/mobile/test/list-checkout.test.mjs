@@ -281,6 +281,43 @@ describe("sending", () => {
     assert.equal(submitter.sending, false);
   });
 
+  test("the confirmed total goes exactly, in the minor units of the list's own currency", async () => {
+    /** Precision as @kitty/money has it: two decimals for rand, none for yen. */
+    const EXPONENT = { ZAR: 2, JPY: 0 };
+    const asked = [];
+    const precise = {
+      parse(text, currency) {
+        asked.push(currency);
+        const m = /^(\d{1,9})(?:[.,](\d+))?$/.exec(text.trim());
+        const fraction = m?.[2] ?? "";
+        return m && fraction.length <= EXPONENT[currency] ? Number(m[1] + fraction.padEnd(EXPONENT[currency], "0")) : null;
+      },
+      format: (minor, currency) => `${currency} ${minor}`,
+      box: (minor) => String(minor),
+    };
+    const amountOf = (ctx, amount, m = precise) => {
+      const shop = review(ctx, draft({ amount }), m);
+      return "error" in shop ? shop.error : shop.request.amountMinor;
+    };
+
+    const rand = context();
+    assert.deepEqual(["0,01", "184,5", "184.50", "184", "184,505"].map((a) => amountOf(rand, a)), [1, 18450, 18450, 18400, MESSAGES.amount]);
+    const yen = context({ detail: detail({ currency: "JPY" }), group: group({ baseCurrency: " JPY " }), plans: plansList([pot(POT)], { currency: "JPY" }) });
+    assert.equal(yen.currency, "JPY");
+    assert.deepEqual(["1500", "1500,5"].map((a) => amountOf(yen, a)), [1500, MESSAGES.amount], "no cents in yen, and never rescaled");
+    assert.deepEqual([...new Set(asked)], ["ZAR", "JPY"], "parsed in the list's currency, not assumed rand");
+    // A parser handing back a fraction of a minor unit, or more than a number holds exactly, is never sent.
+    for (const parsed of [184.5, 2 ** 53, Infinity]) assert.equal(amountOf(rand, "184,50", { ...precise, parse: () => parsed }), MESSAGES.amount, String(parsed));
+
+    const { ledger, made, submitter } = setup();
+    const shop = review(yen, draft({ amount: "1500" }), precise);
+    assert.equal(shop.amountText, "JPY 1500");
+    assert.equal((await submitter.submit(shop)).kind, "done");
+    const [call] = ledger.state.calls;
+    assert.deepEqual(call.body, { ...shop.request, id: made[0] });
+    assert.equal(call.body.amountMinor, 1500);
+  });
+
   test("offline: nothing is sent and nothing is kept", async () => {
     const { ledger, net, submitter, shop } = setup();
     net.online = false;

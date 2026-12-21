@@ -262,7 +262,10 @@ describe("confirming", () => {
     expect(screen.getByText("Split equally between you and Bob")).toBeTruthy();
     expect(screen.getByText("You paid. Everyone else owes you an equal share.")).toBeTruthy();
     expect(screen.getByText("1 unticked item stays on the list.")).toBeTruthy();
-    expect(screen.getByLabelText(new RegExp(`^Check before recording: ${R(18450)} for Milk × 2, Eggs\\. Split equally`))).toBeTruthy();
+    // Labels are matched with whitespace normalized, so the amount's no-break space reads as a plain one.
+    expect(
+      screen.getByLabelText("Check before recording: R 184,50 for Milk × 2, Eggs. Split equally between you and Bob. You paid. Everyone else owes you an equal share."),
+    ).toBeTruthy();
     expect(server.checkouts()).toHaveLength(0);
 
     await press(record);
