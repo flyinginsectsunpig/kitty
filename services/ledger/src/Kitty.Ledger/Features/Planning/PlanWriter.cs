@@ -277,6 +277,8 @@ public sealed partial class PlanWriter(LedgerDbContext db, AuditWriter audit, Ou
             case "finalise":
                 Positive(cmd.AmountMinor);
                 Require(item.Estimated && cmd.AmountMinor >= used && (manager || item.ClaimedBy == me), "Confirm a bill total that covers payments to date.");
+                // A series' first record seeds every later month, so it keeps the estimate this total replaces.
+                if (item.Id == item.SeriesId) item.SeriesEstimateMinor ??= item.AmountMinor;
                 item.AmountMinor = cmd.AmountMinor;
                 item.Estimated = false;
                 return;

@@ -62,6 +62,9 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
                 t.HasCheckConstraint("CK_PlanRecords_BudgetPeriod", "\"BudgetPeriod\" IS NULL OR (\"Kind\" = 'budget' AND \"BudgetPeriod\" IN ('monthly', 'until'))");
                 // A list holds no money: no target and no ask.
                 t.HasCheckConstraint("CK_PlanRecords_List", "\"Kind\" <> 'list' OR (\"AmountMinor\" = 0 AND \"AskPerMemberMinor\" IS NULL)");
+                // Only a finalised bill keeps the positive estimate it replaced.
+                t.HasCheckConstraint("CK_PlanRecords_SeriesEstimateMinor",
+                    "\"SeriesEstimateMinor\" IS NULL OR (\"SeriesEstimateMinor\" > 0 AND \"Kind\" = 'bill' AND NOT \"Estimated\")");
             });
         });
         b.Entity<PlanAlert>().HasKey(x => new { x.GroupId, x.MemberId });

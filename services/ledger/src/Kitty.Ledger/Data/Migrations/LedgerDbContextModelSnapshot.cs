@@ -703,6 +703,9 @@ namespace Kitty.Ledger.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<long?>("SeriesEstimateMinor")
+                        .HasColumnType("bigint");
+
                     b.Property<Guid?>("SeriesId")
                         .HasColumnType("uuid");
 
@@ -726,6 +729,8 @@ namespace Kitty.Ledger.Data.Migrations
                             t.HasCheckConstraint("CK_PlanRecords_BudgetPeriod", "\"BudgetPeriod\" IS NULL OR (\"Kind\" = 'budget' AND \"BudgetPeriod\" IN ('monthly', 'until'))");
 
                             t.HasCheckConstraint("CK_PlanRecords_List", "\"Kind\" <> 'list' OR (\"AmountMinor\" = 0 AND \"AskPerMemberMinor\" IS NULL)");
+
+                            t.HasCheckConstraint("CK_PlanRecords_SeriesEstimateMinor", "\"SeriesEstimateMinor\" IS NULL OR (\"SeriesEstimateMinor\" > 0 AND \"Kind\" = 'bill' AND NOT \"Estimated\")");
                         });
                 });
 

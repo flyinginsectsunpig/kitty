@@ -22,6 +22,7 @@ public sealed class PlanningCalendar(LedgerDbContext db, Notifier notifier)
             var anchor = original.DueOn!.Value;
             var last = series.Max(i => i.DueOn!.Value);
             int offset = (last.Year - anchor.Year) * 12 + last.Month - anchor.Month;
+            var (amount, estimated) = Defaults(original);
             for (var n = 0; n < 12 && last < cutoff; n++)
             {
                 last = FinanceRules.MonthlyDue(anchor, ++offset);
@@ -30,7 +31,7 @@ public sealed class PlanningCalendar(LedgerDbContext db, Notifier notifier)
                 {
                     GroupId = groupId, Id = Guid.NewGuid(), CreatorId = original.CreatorId,
                     Kind = "bill", DueOn = last, Title = original.Title, Category = original.Category,
-                    SeriesId = original.Id, Estimated = original.Estimated, AmountMinor = original.AmountMinor
+                    SeriesId = original.Id, Estimated = estimated, AmountMinor = amount
                 };
                 db.PlanRecords.Add(next);
                 db.PlanEntries.Add(new PlanEntry
@@ -59,6 +60,13 @@ public sealed class PlanningCalendar(LedgerDbContext db, Notifier notifier)
         await tx.CommitAsync(ct);
         return queued;
     }
+
+    /// <summary>
+    /// What a new month of a series starts at: the estimate its first record kept when finalised, otherwise that record as it
+    /// stands. A series finalised before estimates were kept has nothing to go back to, so it repeats its total.
+    /// </summary>
+    public static (long AmountMinor, bool Estimated) Defaults(PlanRecord original) =>
+        original.SeriesEstimateMinor is { } estimate ? (estimate, true) : (original.AmountMinor, original.Estimated);
 }
 
 public sealed class PlanningWorker(IServiceScopeFactory scopes, TimeProvider clock, ILogger<PlanningWorker> logger) : BackgroundService

@@ -23,6 +23,11 @@ public sealed class PlanRecord
     public long AmountMinor { get; set; }
     public DateOnly? DueOn { get; set; }
     public Guid? SeriesId { get; set; }
+    /// <summary>
+    /// The estimate a monthly bill's first record carried before it was finalised, so later months keep estimating it; null on
+    /// every other record, and on series finalised before this was kept.
+    /// </summary>
+    public long? SeriesEstimateMinor { get; set; }
     public bool Estimated { get; set; }
     public bool Cancelled { get; set; }
     /// <summary>What each member is asked to put in; stored ahead of pots, which will write it.</summary>
