@@ -12,8 +12,8 @@ import type { SaveSignal } from "./planFeed";
  * whom, and sent once with its operation ID as the Idempotency-Key. A write whose answer never came may have landed: it
  * stays frozen and only ever goes again as it was. Nothing is queued for later; every action needs a connection.
  *
- * Claiming or releasing a bill goes through the ledger's /planning command instead (billClaims.ts). Not offered, because
- * the typed plan routes don't take them: confirming an estimated bill's total, and recording spending against a budget
+ * Claiming or releasing a bill, and confirming an estimated bill's total, go through the ledger's /planning command
+ * instead (billClaims.ts, billFinalise.ts). Not offered, because the typed plan routes don't take them: recording spending against a budget
  * (that's an expense tagged to it), and spending from a pot each person keeps their own part of (the ledger checks what
  * each holds, which no read shows). Withdrawals, linked spends, refunds and reversals are on the routes but outside this screen.
  */

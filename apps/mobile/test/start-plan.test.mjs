@@ -5,8 +5,8 @@ import { describe, test } from "node:test";
 import { planResources } from "../../../packages/core/src/plan-resources.ts";
 import { startGroup } from "../../../packages/core/src/start-plan.ts";
 import {
-  ASK_NOTE, CARDS, check, confirmLabel, createStartSubmitter, currencyOf, dayText, fieldsOf, isDay, MAX_MINOR, MESSAGES, NEW_GROUP, newForm, review,
-  START_KINDS, startGroups, summary,
+  ASK_NOTE, CARDS, check, confirmLabel, createStartSubmitter, currencyOf, dayText, ESTIMATE_NOTE, fieldsOf, isDay, MAX_MINOR, MESSAGES, MONTHLY_NOTE, NEW_GROUP,
+  newForm, review, START_KINDS, startGroups, summary,
 } from "../src/plans/startPlanModel.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real Start a plan model, over the real typed plan client and
@@ -61,11 +61,18 @@ const resource = (body) => ({
   askPerMemberMinor: body.askPerMemberMinor ?? null, askLeftMinor: body.askPerMemberMinor ?? null, budgetPeriod: body.budgetPeriod ?? null,
   budgetEndsOn: body.budgetEndsOn ?? null, itemCount: null, itemsLeft: null,
 });
-/** PlanWriter.Create: only a pot (a collection) asks each member, positive and within SplitCalculator.MaxTotalMinor. */
+/**
+ * PlanWriter.Create: only a pot (a collection) asks each member, positive and within SplitCalculator.MaxTotalMinor; only a
+ * bill repeats monthly, and only from a first due date; only a bill is an estimate.
+ */
 const askRefused = (plan) =>
   plan.askPerMemberMinor != null && (plan.kind !== "pot" || !Number.isSafeInteger(plan.askPerMemberMinor) || plan.askPerMemberMinor <= 0 || plan.askPerMemberMinor > MAX_MINOR)
     ? { status: 400, error: problem(400, "validation_failed", "Only a collection asks each member for an amount, positive and within the expense limit.") }
-    : null;
+    : plan.monthly && (plan.kind !== "bill" || plan.dueOn == null)
+      ? { status: 400, error: problem(400, "validation_failed", "Monthly bills need a first due date.") }
+      : plan.estimated && plan.kind !== "bill"
+        ? { status: 400, error: problem(400, "validation_failed", "Only bills can be estimates.") }
+        : null;
 
 /**
  * POST /groups/{groupId}/plans, POST /groups/with-plan and GET /groups/{groupId}/plans/{planId} as openapi-fetch hands them
@@ -204,7 +211,8 @@ describe("my groups and the form", () => {
     assert.equal(newForm("bill", []).group, NEW_GROUP);
     assert.equal(newForm("bill", null).group, null);
     assert.deepEqual(newForm("list", []), {
-      kind: "list", title: "", amount: "", ask: "", date: "", period: "monthly", endsOn: "", group: NEW_GROUP, groupName: "", groupKind: "casual", currency: "ZAR",
+      kind: "list", title: "", amount: "", ask: "", date: "", period: "monthly", endsOn: "", monthly: false, estimated: false, group: NEW_GROUP, groupName: "",
+      groupKind: "casual", currency: "ZAR",
     });
   });
 
@@ -221,6 +229,13 @@ describe("my groups and the form", () => {
     assert.deepEqual(fieldsOf("budget"), { amount: "Limit", ask: null, date: null, period: true });
     assert.deepEqual(fieldsOf("bill"), { amount: "Amount", ask: null, date: "Due on (optional)", period: false });
     assert.deepEqual(fieldsOf("list"), { amount: null, ask: null, date: null, period: false });
+  });
+
+  test("a bill's fields are named for its choices: an estimated amount, and a first due date once it repeats", () => {
+    assert.deepEqual(fieldsOf("bill", { monthly: false, estimated: false }), fieldsOf("bill"));
+    assert.deepEqual(fieldsOf("bill", { monthly: true, estimated: false }), { amount: "Amount", ask: null, date: "First due on", period: false });
+    assert.deepEqual(fieldsOf("bill", { monthly: false, estimated: true }), { amount: "Estimated amount", ask: null, date: "Due on (optional)", period: false });
+    assert.deepEqual(fieldsOf("pot", { monthly: true, estimated: true }), fieldsOf("pot"), "only a bill's change");
   });
 
   test("dates are real calendar days the ledger takes", () => {
@@ -423,6 +438,110 @@ describe("a pot's ask of each person", () => {
     assert.ok(!("askPerMemberMinor" in none.request.plan));
     assert.equal(none.askText, null);
     assert.ok(!none.lines.includes(ASK_NOTE));
+  });
+});
+
+describe("a household bill: monthly and estimated", () => {
+  const electricity = { kind: "bill", title: "Electricity", amount: "1240", group: HOME };
+
+  test("left as they start: once, exact, sent exactly as a bill always was", () => {
+    const spec = specFor(electricity);
+    assert.deepEqual(spec.plan, { kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: null, monthly: false, estimated: false });
+    assert.deepEqual(spec.lines, ["Bill · Electricity", "Amount ZAR 124000", "No due date", "In 17 Acacia Rd (ZAR)"]);
+  });
+
+  test("monthly: refused without its first due date, or with one that isn't a real day; then repeating from it", () => {
+    assert.deepEqual(check(form({ ...electricity, monthly: true }), ctx(), money), { error: MESSAGES.firstDue });
+    for (const date of ["2027-02-30", "1899-12-31", "2027-1-5"]) assert.deepEqual(check(form({ ...electricity, monthly: true, date }), ctx(), money), { error: MESSAGES.date }, date);
+    const spec = specFor({ ...electricity, monthly: true, date: "2027-01-05" });
+    assert.deepEqual(spec.plan, { kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: false });
+    assert.deepEqual(spec.lines, ["Bill · Electricity", "Amount ZAR 124000", "Every month, first due 5 Jan 2027", MONTHLY_NOTE, "In 17 Acacia Rd (ZAR)"]);
+    assert.match(MONTHLY_NOTE, /pays nothing and nobody owes anything/);
+  });
+
+  test("estimated: still a positive amount within the ledger's limit, said to be an estimate on its own line", () => {
+    for (const amount of ["", "0", "abc"]) assert.deepEqual(check(form({ ...electricity, estimated: true, amount }), ctx(), money), { error: MESSAGES.bill }, amount);
+    assert.deepEqual(check(form({ ...electricity, estimated: true, amount: String(MAX_MINOR / 100 + 1) }), ctx(), money), { error: MESSAGES.big });
+    const spec = specFor({ ...electricity, estimated: true, date: "2026-12-28" });
+    assert.deepEqual(spec.plan, { kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2026-12-28", monthly: false, estimated: true });
+    assert.deepEqual(spec.lines, ["Bill · Electricity", "Estimated ZAR 124000", "Due 28 Dec 2026", ESTIMATE_NOTE, "In 17 Acacia Rd (ZAR)"]);
+    assert.equal(spec.amountText, "ZAR 124000");
+  });
+
+  test("both, read out on the summary as one, and confirmed against the board just read", () => {
+    const r = reviewFor({ ...electricity, monthly: true, estimated: true, date: "2027-01-05" }, { version: 9, currency: "ZAR" });
+    assert.deepEqual(r.request, {
+      to: "existing", groupId: HOME, version: 9,
+      plan: { kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true },
+    });
+    assert.equal(summary(r),
+      `Check before starting: Bill · Electricity. Estimated ZAR 124000. Every month, first due 5 Jan 2027. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. In 17 Acacia Rd (ZAR).`);
+    assert.throws(() => { r.request.plan.monthly = false; }, TypeError, "frozen");
+  });
+
+  test("in a new household group: the same bill on the draft, in its currency", () => {
+    const spec = specFor({ ...electricity, group: NEW_GROUP, groupName: "Flat 4", groupKind: "household", currency: "EUR", monthly: true, estimated: true, date: "2027-01-05" });
+    assert.deepEqual(spec.draft, {
+      group: { name: "Flat 4", baseCurrency: "EUR", kind: "household" },
+      plan: { kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true },
+    });
+    assert.deepEqual(spec.lines.slice(1), ["Estimated EUR 124000", "Every month, first due 5 Jan 2027", ESTIMATE_NOTE, MONTHLY_NOTE,
+      "In a new group: Flat 4 · Household · Fridge · EUR"]);
+  });
+
+  test("never sent with a pot, budget or list, whatever the form still holds from the bill", () => {
+    const left = { monthly: true, estimated: true };
+    assert.deepEqual([specFor({ ...left, amount: "10" }).plan.monthly, specFor({ ...left, amount: "10" }).plan.estimated], [false, false]);
+    const budget = specFor({ ...left, kind: "budget", title: "Groceries", amount: "3000" });
+    const list = specFor({ ...left, kind: "list", title: "Saturday shop" });
+    for (const spec of [budget, list]) {
+      assert.deepEqual([spec.plan.monthly, spec.plan.estimated], [false, false], spec.kind);
+      assert.ok(!spec.lines.includes(ESTIMATE_NOTE) && !spec.lines.includes(MONTHLY_NOTE));
+    }
+    // A pot's date stays optional even with the bill's monthly choice left on.
+    assert.equal(specFor({ ...left, date: "" }).plan.dueOn, null);
+  });
+
+  test("an existing group: one create carrying exactly the choices; a lost reply goes again as it was and is made once", async () => {
+    const { ledger, made, submitter } = setup();
+    ledger.state.script.push({ after: "network" });
+    const r = reviewFor({ ...electricity, monthly: true, estimated: true, date: "2027-01-05" }, { version: 9, currency: "ZAR" });
+    assert.equal((await submitter.submit(r)).kind, "uncertain");
+    const result = await submitter.retry();
+    assert.equal(result.kind, "done");
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual(a.body, { kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true, version: 9, id: made[0] });
+    assert.deepEqual(b.body, a.body);
+    assert.deepEqual(b.headers, a.headers);
+    assert.equal(ledger.state.applied.length, 1);
+    assert.deepEqual([result.detail.plan.monthly, result.detail.plan.estimated], [true, true]);
+  });
+
+  test("a new group: one /groups/with-plan for the group and its monthly estimate, never a second write", async () => {
+    const { ledger, made, submitter } = setup();
+    const r = reviewFor({ ...electricity, group: NEW_GROUP, groupName: "Flat 4", groupKind: "household", monthly: true, estimated: true, date: "2027-01-05" });
+    assert.equal((await submitter.submit(r)).kind, "done");
+    const [groupId, planId] = made;
+    assert.deepEqual(ledger.state.calls.map((c) => c.path), ["/groups/with-plan"]);
+    assert.deepEqual(ledger.state.calls[0].body.plan, {
+      kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true, id: planId, version: 0,
+    });
+    assert.equal(ledger.state.calls[0].body.group.id, groupId);
+    assert.equal(ledger.state.applied.length, 1);
+  });
+
+  test("a monthly bill the ledger refuses (no first due date) makes nothing, not even the new group, and keeps nothing", async () => {
+    for (const to of ["existing", "new"]) {
+      const { ledger, submitter } = setup();
+      const r = reviewFor({ ...electricity, monthly: true, date: "2027-01-05", ...(to === "new" ? { group: NEW_GROUP, groupName: "Flat 4" } : {}) }, { version: 9, currency: "ZAR" });
+      const odd = to === "new"
+        ? { ...r, request: { ...r.request, draft: { ...r.request.draft, plan: { ...r.request.draft.plan, dueOn: null } } } }
+        : { ...r, request: { ...r.request, plan: { ...r.request.plan, dueOn: null } } };
+      assert.deepEqual(await submitter.submit(odd), { kind: "refused", message: "Monthly bills need a first due date." }, to);
+      assert.equal(submitter.pending, null);
+      assert.equal(ledger.state.applied.length, 0);
+      assert.equal(ledger.state.groups.size, 0);
+    }
   });
 });
 

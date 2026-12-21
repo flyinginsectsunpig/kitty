@@ -27,6 +27,17 @@ import {
   type ClaimReview,
 } from "./billClaims";
 import {
+  createFinaliseSubmitter,
+  FINALISE_MESSAGES,
+  FINALISE_NAME,
+  finaliseFor,
+  finaliseReview,
+  finaliseStale,
+  finaliseWithheld,
+  type FinaliseOutcome,
+  type FinaliseReview,
+} from "./billFinalise";
+import {
   ACTION_NAMES,
   actionsFor,
   createActionSubmitter,
@@ -89,7 +100,8 @@ export type PlanDetailProps = {
 
 /**
  * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
- * pledging, spending what the caller holds or paying, and claiming or releasing a bill, where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
+ * pledging, spending what the caller holds or paying, claiming or releasing a bill, and confirming an estimated bill's total,
+ * where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed.
  */
@@ -133,6 +145,14 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   const [claimer] = useState(() =>
     userKey === null ? null : createClaimSubmitter({ client: ledger, groupId, planId, uuid: randomUUID, online: () => reachable.current }),
   );
+  // Confirming an estimated bill's total: the total as typed, its review, and its own one per screen, as with claims.
+  const [total, setTotal] = useState<string | null>(null);
+  const [finalise, setFinalise] = useState<FinaliseReview | null>(null);
+  const [finaliseSending, setFinaliseSending] = useState(false);
+  const [finalisePending, setFinalisePending] = useState(false);
+  const [finaliser] = useState(() =>
+    userKey === null ? null : createFinaliseSubmitter({ client: ledger, groupId, planId, uuid: randomUUID, online: () => reachable.current }),
+  );
 
   useEffect(() => {
     reachable.current = online;
@@ -145,6 +165,8 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
     setDraft(null);
     setAction(null);
     setClaim(null);
+    setTotal(null);
+    setFinalise(null);
   }, []);
 
   /** Shows `detail` unless a newer copy is already up, against `fresh` or the group last read. */
@@ -188,6 +210,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
       alive.current = false;
       submitter?.close();
       claimer?.close();
+      finaliser?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -198,24 +221,29 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
 
   const pull = usePullToRefresh(load);
 
-  // One write at a time on this screen: a money action or a claim change, never both, and nothing new while either waits.
+  // One write at a time on this screen: a money action, a claim change or a bill's total, never two, and nothing new while one waits.
   const claimBusy = () => claimer?.sending === true || claimer?.pending != null;
   const actionBusy = () => submitter?.sending === true || submitter?.pending != null;
+  const finaliseBusy = () => finaliser?.sending === true || finaliser?.pending != null;
 
   const begin = (kind: ActionKind) => {
-    if (claimBusy()) return;
+    if (claimBusy() || finaliseBusy()) return;
     setSaved(null);
     setError(null);
     setAction(null);
     setClaim(null);
+    setTotal(null);
+    setFinalise(null);
     setDraft(newDraft(kind));
   };
 
   const beginClaim = (kind: ClaimKind) => {
-    if (!ctx || actionBusy() || claimBusy()) return;
+    if (!ctx || actionBusy() || claimBusy() || finaliseBusy()) return;
     setSaved(null);
     setAction(null);
     setDraft(null);
+    setTotal(null);
+    setFinalise(null);
     const checked = claimReview(ctx, kind);
     if ("error" in checked) return setError(checked.error);
     setError(null);
@@ -250,7 +278,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   };
 
   const confirmClaim = async () => {
-    if (!ctx || !claim || !claimer || claimSending || claimer.sending || actionBusy()) return;
+    if (!ctx || !claim || !claimer || claimSending || claimer.sending || actionBusy() || finaliseBusy()) return;
     setError(null);
     if (!claimer.pending) {
       // A new claim change: only against the bill as it's on screen, with a connection.
@@ -263,6 +291,82 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
       if (alive.current) settleClaim(result);
     } finally {
       if (alive.current) setClaimSending(false);
+    }
+  };
+
+  const beginFinalise = () => {
+    if (!ctx || actionBusy() || claimBusy() || finaliseBusy()) return;
+    setSaved(null);
+    setError(null);
+    setAction(null);
+    setDraft(null);
+    setClaim(null);
+    setFinalise(null);
+    setTotal("");
+  };
+
+  const changeTotal = (text: string) => {
+    setError(null);
+    setFinalise(null);
+    setTotal(text);
+  };
+
+  const toFinaliseReview = () => {
+    if (!ctx || total === null || actionBusy() || claimBusy() || finaliseBusy()) return;
+    const checked = finaliseReview(ctx, total, money);
+    if ("error" in checked) return setError(checked.error);
+    setError(null);
+    setFinalise(checked);
+  };
+
+  const settleFinalise = (result: FinaliseOutcome) => {
+    setFinalisePending(finaliser?.pending != null);
+    switch (result.kind) {
+      case "done":
+        // Saved by the ledger's word: the bill's details are read again for what it says now, never filled in here.
+        setFinalise(null);
+        setTotal(null);
+        setSaved(`Saved: ${result.review.heading}.`);
+        return void load();
+      case "gone":
+        return goneNow();
+      case "uncertain":
+        // Only the very one sent can go again, shown exactly as it was kept, with no total left to change.
+        setTotal(null);
+        if (finaliser?.pending) setFinalise(finaliser.pending);
+        return setError(result.message);
+      case "offline":
+        return setError(result.message);
+      case "unconfirmed":
+        setTotal(null);
+        setFinalise(null);
+        setError(result.message);
+        return void load();
+      case "stale":
+      case "refused":
+        // Back to the total as typed, against the bill read again.
+        setFinalise(null);
+        setError(result.message);
+        return void load();
+      case "closed":
+        return;
+    }
+  };
+
+  const confirmFinalise = async () => {
+    if (!ctx || !finalise || !finaliser || finaliseSending || finaliser.sending || actionBusy() || claimBusy()) return;
+    setError(null);
+    if (!finaliser.pending) {
+      // A new total: only against the bill as it's on screen, with a connection.
+      if (!online) return setError(FINALISE_MESSAGES.offline);
+      if (finaliseStale(finalise, ctx)) return settleFinalise({ kind: "stale", message: FINALISE_MESSAGES.stale });
+    }
+    setFinaliseSending(true);
+    try {
+      const result = await (finaliser.pending ? finaliser.retry() : finaliser.submit(finalise));
+      if (alive.current) settleFinalise(result);
+    } finally {
+      if (alive.current) setFinaliseSending(false);
     }
   };
 
@@ -280,7 +384,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   };
 
   const toReview = () => {
-    if (!ctx || !draft || submitter?.pending || claimBusy()) return; // with one waiting, only that one goes
+    if (!ctx || !draft || submitter?.pending || claimBusy() || finaliseBusy()) return; // with one waiting, only that one goes
     const checked = review(ctx, draft, money, localDay(new Date()));
     if ("error" in checked) return setError(checked.error);
     setError(null);
@@ -318,7 +422,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   };
 
   const confirm = async () => {
-    if (!ctx || !action || !submitter || sending || submitter.sending || claimBusy()) return;
+    if (!ctx || !action || !submitter || sending || submitter.sending || claimBusy() || finaliseBusy()) return;
     setError(null);
     if (!submitter.pending) {
       // A new action: only against the plan as it's on screen, with a connection.
@@ -367,6 +471,10 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
   const waiting = submitter?.pending ?? null;
   const claimable = claimFor(ctx);
   const claimWaiting = claimer?.pending ?? null;
+  const finalisable = finaliseFor(ctx);
+  const finaliseWaiting = finaliser?.pending ?? null;
+  // Any write out or waiting holds every other one back.
+  const held = waiting !== null || claimWaiting !== null || finaliseWaiting !== null || sending || claimSending || finaliseSending;
   const preview = draft ? sharePreview(ctx, draft, money) : null;
 
   return (
@@ -393,8 +501,9 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
       {view.notes.map((n) => (
         <Text key={n} style={styles.small}>{n}</Text>
       ))}
+      {finaliseWithheld(ctx) && <Text style={styles.small}>{FINALISE_MESSAGES.monthly}</Text>}
 
-      {(can.length > 0 || claimable !== null || waiting !== null || claimWaiting !== null || saved !== null) && (
+      {(can.length > 0 || claimable !== null || finalisable || waiting !== null || claimWaiting !== null || finaliseWaiting !== null || saved !== null) && (
         <Card>
           {saved && <Text style={styles.body} accessibilityLiveRegion="polite">{saved}</Text>}
           {claim ? (
@@ -414,6 +523,29 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
                 <>
                   <Button title="Confirm" accessibilityLabel={`Confirm: ${claim.heading}`} onPress={() => void confirmClaim()} busy={claimSending} />
                   <Button title="Back" variant="secondary" onPress={() => setClaim(null)} disabled={claimSending} />
+                </>
+              )}
+            </>
+          ) : finalise ? (
+            <>
+              <Text accessibilityRole="header" style={styles.heading}>Check before saving</Text>
+              <View accessible accessibilityLabel={finalise.summary} style={styles.field}>
+                <Text style={styles.amount}>{finalise.totalText}</Text>
+                <Text style={styles.small}>{finalise.currency}</Text>
+                <Text style={styles.body}>{finalise.heading}</Text>
+                {finalise.figures.map((f) => <Text key={f} style={styles.body}>{f}</Text>)}
+                {finalise.consequences.map((c, i) => <Text key={i} style={styles.body}>{c}</Text>)}
+              </View>
+              <ErrorBanner message={error} />
+              {finalisePending ? (
+                <>
+                  <Button title="Send it again" accessibilityLabel="Send the same again" onPress={() => void confirmFinalise()} busy={finaliseSending} />
+                  <Button title="Close" variant="secondary" onPress={() => setFinalise(null)} disabled={finaliseSending} />
+                </>
+              ) : (
+                <>
+                  <Button title={`Confirm ${finalise.totalText}`} accessibilityLabel={`Confirm: ${finalise.heading}`} onPress={() => void confirmFinalise()} busy={finaliseSending} />
+                  <Button title="Back" variant="secondary" onPress={() => setFinalise(null)} disabled={finaliseSending} />
                 </>
               )}
             </>
@@ -474,20 +606,30 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
               <Button title="Review" onPress={toReview} />
               <Button title="Cancel" variant="secondary" onPress={() => { setDraft(null); setError(null); }} />
             </>
+          ) : total !== null && finalisable ? (
+            <>
+              <Text accessibilityRole="header" style={styles.heading}>{FINALISE_NAME}</Text>
+              <Text style={styles.small}>
+                {`The estimate was ${money.format(ctx.plan.targetMinor!, ctx.currency)} and ${money.format(ctx.plan.usedMinor, ctx.currency)} is paid so far. Enter the bill's actual total: at least what's paid.`}
+              </Text>
+              <View style={styles.field}>
+                <Text style={styles.small}>{`Final total (${ctx.currency})`}</Text>
+                <AmountInput label="Final total" currency={ctx.currency} value={total} onChange={changeTotal} style={styles.input} />
+              </View>
+              <ErrorBanner message={error} />
+              <Button title="Review" accessibilityLabel="Review the total" onPress={toFinaliseReview} />
+              <Button title="Cancel" variant="secondary" onPress={() => { setTotal(null); setError(null); }} />
+            </>
           ) : (
             <>
               <ErrorBanner message={error} />
               {can.map((k) => (
-                <Button key={k} title={ACTION_NAMES[k]} onPress={() => begin(k)} disabled={!online || waiting !== null || claimWaiting !== null || claimSending} />
+                <Button key={k} title={ACTION_NAMES[k]} onPress={() => begin(k)} disabled={!online || waiting !== null || claimWaiting !== null || claimSending || finaliseWaiting !== null || finaliseSending} />
               ))}
               {claimable !== null && (
-                <Button
-                  title={CLAIM_NAMES[claimable]}
-                  variant="secondary"
-                  onPress={() => beginClaim(claimable)}
-                  disabled={!online || waiting !== null || claimWaiting !== null || sending || claimSending}
-                />
+                <Button title={CLAIM_NAMES[claimable]} variant="secondary" onPress={() => beginClaim(claimable)} disabled={!online || held} />
               )}
+              {finalisable && <Button title={FINALISE_NAME} variant="secondary" onPress={beginFinalise} disabled={!online || held} />}
               {waiting !== null && (
                 <>
                   <Text style={styles.small}>Your last one is waiting for an answer.</Text>
@@ -500,8 +642,15 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
                   <Button title="Check it" accessibilityLabel="Check the claim change waiting for an answer" variant="secondary" onPress={() => setClaim(claimWaiting)} />
                 </>
               )}
+              {finaliseWaiting !== null && (
+                <>
+                  <Text style={styles.small}>Your total is waiting for an answer.</Text>
+                  <Button title="Check it" accessibilityLabel="Check the total waiting for an answer" variant="secondary" onPress={() => setFinalise(finaliseWaiting)} />
+                </>
+              )}
               {!online && (can.length > 0 || waiting !== null) && <Text style={styles.small}>{MESSAGES.offline}</Text>}
               {!online && (claimable !== null || claimWaiting !== null) && <Text style={styles.small}>{CLAIM_MESSAGES.offline}</Text>}
+              {!online && (finalisable || finaliseWaiting !== null) && <Text style={styles.small}>{FINALISE_MESSAGES.offline}</Text>}
             </>
           )}
         </Card>

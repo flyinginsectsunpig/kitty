@@ -7,6 +7,7 @@ import { LedgerProvider } from "../src/ledger";
 import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { PlanDetail } from "../src/plans/PlanDetail";
 import { CLAIM_MESSAGES } from "../src/plans/billClaims";
+import { FINALISE_MESSAGES } from "../src/plans/billFinalise";
 import { MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
@@ -154,7 +155,7 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
         remainingMinor: p.remainingMinor ?? 0, dueOn: p.dueOn, monthly: p.monthly, estimated: p.estimated, claimedBy: p.claimedBy, holderId: null, closed: p.closed }],
     };
   };
-  /** POST /planning for a claim or release, by the ledger's rules for Alice (coordinator in a household). */
+  /** POST /planning for a claim, release or finalise, by the ledger's rules for Alice (coordinator in a household). */
   const planning: Handler = async (req) => {
     await state.holdWrites;
     const refused = reach();
@@ -180,6 +181,17 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
       else if (body.action === "claim" && p.claimedBy !== null) reply = bad("This bill is paid or already claimed.");
       else if (body.action === "release" && p.claimedBy !== ME && !(kind === "household" && p.claimedBy !== null)) {
         reply = bad("Only the owner of this claim or a coordinator can release it.");
+      } else if (body.action === "finalise") {
+        // PlanWriter: an estimate's total, covering what's paid, from its claimant or a manager (Alice, in a household).
+        if (!p.estimated || body.amountMinor <= 0 || body.amountMinor < p.usedMinor || !(p.claimedBy === ME || kind === "household")) {
+          reply = bad("Confirm a bill total that covers payments to date.");
+        } else {
+          Object.assign(p, { targetMinor: body.amountMinor, estimated: false, remainingMinor: body.amountMinor - p.usedMinor });
+          p.closed = p.remainingMinor === 0;
+          state.activity.unshift(event({ id: body.id, itemId: start.id, action: "finalise", amountMinor: 0, date: "2026-12-21" }));
+          state.version += 1;
+          reply = { status: 200, body: board() };
+        }
       } else if (body.action !== "claim" && body.action !== "release") reply = bad("Unknown planning operation.");
       else {
         p.claimedBy = body.action === "claim" ? ME : null;
@@ -1149,6 +1161,269 @@ describe("claiming and releasing a bill", () => {
     await act(() => new Promise<void>((r) => setTimeout(r, 0)));
     expect(screen.queryByText(/^Saved: /)).toBeNull();
     expect(screen.queryByText("Your claim change is waiting for an answer.")).toBeNull();
+    expect(server.posts()).toHaveLength(1);
+  });
+});
+
+describe("confirming an estimated bill's total", () => {
+  const PLANNING = `/groups/${G}/planning`;
+  const TOTAL = "Confirm the total";
+  /** Electricity, estimated at R 1 240,00 with R 400,00 paid, claimed by Alice. */
+  const estimate = (over: Partial<PlanResource> = {}) => bill({ estimated: true, claimedBy: ME, usedMinor: 40000, remainingMinor: 84000, ...over });
+  const finaliseBody = (id: string, amountMinor: number, version = 7) => ({
+    id, version, month: "2026-12", action: "finalise", itemId: BILL, amountMinor, monthly: false, estimated: false, pooled: false,
+  });
+
+  /** Opens the total's form, types `typed` and opens its review. */
+  async function reviewingTotal(typed: string) {
+    await fireEvent.press(screen.getByRole("button", { name: TOTAL }));
+    expect(await screen.findByRole("header", { name: TOTAL })).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Final total"), typed);
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+  }
+  const heading = (minor: number) => `Electricity's total is ${R(minor)}`;
+
+  test("the claimant: old against final, paid and left confirmed first; one finalise keyed by its operation ID; saved only once the ledger shows it, then read again", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    expect(screen.getByLabelText(`Estimated bill: ${R(124000)}`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: TOTAL }));
+    expect(screen.getByText(`The estimate was ${R(124000)} and ${R(40000)} is paid so far. Enter the bill's actual total: at least what's paid.`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    await reviewingTotal("1312,40");
+    for (const line of [heading(131240), `Estimated: ${R(124000)}`, `Final total: ${R(131240)}`, `Paid so far: ${R(40000)}`, `Left to pay: ${R(91240)}`,
+      `${R(91240)} will be left to pay.`, "It stops being an estimate: payments can't go past the total after this.",
+      "Nothing is paid or recorded, and nobody owes anything. Payments already recorded stay."]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(server.posts()).toHaveLength(0); // nothing goes on the review
+
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(131240)}` }));
+    expect(await screen.findByText(`Saved: ${heading(131240)}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    const [call] = server.posts();
+    expect(call!.path).toBe(PLANNING);
+    expect(call!.body).toEqual(finaliseBody(call!.body.id, 131240));
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    // The ledger's own details, read again: an exact bill now, payments as they were, the claim kept.
+    expect(await screen.findByLabelText(`Bill: ${R(131240)}`)).toBeTruthy();
+    await waitFor(() => expect(server.planGets()).toBe(3));
+    for (const fact of [`Paid so far: ${R(40000)}`, `Left to pay: ${R(91240)}`, "Claimed by: You"]) expect(screen.getByLabelText(fact)).toBeTruthy();
+    expect(headline(`Electricity, Unpaid, ${R(91240)} left to pay`)).toBeTruthy();
+    expect(screen.queryByText("This bill is an estimate: payments can go past it until its total is confirmed.")).toBeNull();
+    expect(screen.queryByRole("button", { name: TOTAL })).toBeNull();
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy();
+    expect(queue.has("alice")).toBe(false); // no money moved
+  });
+
+  test("the household's coordinator, on Bob's claim: a total of exactly what's paid marks it paid", async () => {
+    const server = planServer(estimate({ claimedBy: BOB }), { kind: "household" }); // Alice coordinates
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("400");
+    expect(screen.getByText("That's all paid already, so the bill is marked paid.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(40000)}` }));
+    expect(await screen.findByLabelText(`Electricity, Paid, ${R(40000)} paid`)).toBeTruthy();
+    expect(server.posts().map((c) => c.body.action)).toEqual(["finalise"]);
+    expect(server.state.plan.claimedBy).toBe(BOB);
+  });
+
+  test.each([["Bob's claim", BOB], ["nobody's claim", null]])("never inferred: %s isn't offered to a member who doesn't coordinate", async (_, claimedBy) => {
+    await mount(planServer(estimate({ claimedBy })));
+    expect(await screen.findByRole("header", { name: "Electricity" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: TOTAL })).toBeNull();
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy();
+  });
+
+  test("a monthly estimate isn't offered, and says why", async () => {
+    await mount(planServer(estimate({ monthly: true })));
+    expect(await screen.findByText(FINALISE_MESSAGES.monthly)).toBeTruthy();
+    expect(screen.getByLabelText("Repeats: Every month")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: TOTAL })).toBeNull();
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy();
+  });
+
+  test("an exact bill has no total to confirm", async () => {
+    await mount(planServer(bill({ claimedBy: ME })));
+    expect(await screen.findByRole("header", { name: "Electricity" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: TOTAL })).toBeNull();
+    expect(screen.queryByText(FINALISE_MESSAGES.monthly)).toBeNull();
+  });
+
+  test("a total under what's paid, or none, is refused before any review or request", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    await fireEvent.press(screen.getByRole("button", { name: TOTAL }));
+    await fireEvent.changeText(screen.getByLabelText("Final total"), "399,99");
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    expect(await screen.findByText(`${R(40000)} is paid already. Confirm a total of at least that.`)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Final total"), "0");
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    expect(await screen.findByText(FINALISE_MESSAGES.amount)).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+    expect(server.posts()).toHaveLength(0);
+  });
+
+  test("a lost reply: only the very same total goes again with its operation ID, nothing else can start meanwhile, and it's saved once", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    server.state.loseNextReply = true; // it lands; the answer never comes
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(FINALISE_MESSAGES.uncertain)).toBeTruthy();
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    expect(screen.getByText(heading(130000))).toBeTruthy(); // what goes again, as it was
+
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByText("Your total is waiting for an answer.")).toBeTruthy();
+    for (const name of ["Record a payment", "Release the claim", TOTAL]) expect(screen.getByRole("button", { name })).toBeDisabled();
+    expect(screen.queryByLabelText("Final total")).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Check the total waiting for an answer" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same again" }));
+    expect(await screen.findByText(`Saved: ${heading(130000)}.`)).toBeTruthy();
+    const [first, second] = server.posts();
+    expect(server.posts()).toHaveLength(2);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.activity.filter((e) => e.action === "finalise")).toHaveLength(1); // saved once
+    expect(await screen.findByLabelText(`Bill: ${R(130000)}`)).toBeTruthy();
+    expect(screen.queryByText("Your total is waiting for an answer.")).toBeNull();
+  });
+
+  test("a second tap while it's out sends nothing more", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    const confirm = screen.getByRole("button", { name: `Confirm: ${heading(130000)}` });
+    await fireEvent.press(confirm);
+    await fireEvent.press(confirm);
+    await act(async () => release());
+    expect(await screen.findByText(`Saved: ${heading(130000)}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+  });
+
+  test("the bill changed on screen since the review: nothing sent; the total typed comes back to confirm against the new one", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    // Bob's payment, read on refresh.
+    server.state.version = 8;
+    server.state.plan = { ...server.state.plan, usedMinor: 60000, remainingMinor: 64000 };
+    await act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(FINALISE_MESSAGES.stale)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    expect(screen.getByLabelText("Final total").props.value).toBe(R(130000));
+
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    expect(await screen.findByText(`Paid so far: ${R(60000)}`)).toBeTruthy();
+    expect(screen.getByText(`Left to pay: ${R(70000)}`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(`Saved: ${heading(130000)}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.posts()[0]!.body.version).toBe(8);
+  });
+
+  test("the ledger moved on first: not saved, the bill read again, and nothing kept to send again", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    server.state.version = 8; // with no live event about it yet
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(FINALISE_MESSAGES.stale)).toBeTruthy();
+    await waitFor(() => expect(server.planGets()).toBe(3));
+    expect(screen.queryByText("Your total is waiting for an answer.")).toBeNull();
+    expect(server.state.plan.estimated).toBe(true);
+  });
+
+  test("refused by the ledger: its reason, back on the total as typed, nothing kept", async () => {
+    const server = planServer(estimate());
+    server.state.refuseNext = { status: 400, body: { title: "validation_failed", code: "validation_failed", detail: "Confirm a bill total that covers payments to date." } };
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText("Confirm a bill total that covers payments to date.")).toBeTruthy();
+    expect(screen.getByLabelText("Final total").props.value).toBe(R(130000));
+    expect(screen.queryByText("Your total is waiting for an answer.")).toBeNull();
+    expect(server.state.plan.estimated).toBe(true);
+  });
+
+  test("an answer that doesn't show the total confirmed is never called saved; the bill is read again", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    const p = server.state.plan;
+    server.state.refuseNext = { status: 200, body: { version: 8, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, reminders: false,
+      removedIds: [], missingRates: 0, activity: [], items: [{ id: BILL, kind: "bill", title: p.title, category: p.category, amountMinor: 124000, usedMinor: 40000,
+        remainingMinor: 84000, dueOn: p.dueOn, monthly: false, estimated: true, claimedBy: ME, holderId: null, closed: false }] } };
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(FINALISE_MESSAGES.unconfirmed)).toBeTruthy();
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    await waitFor(() => expect(server.planGets()).toBe(3));
+    expect(screen.getByLabelText(`Estimated bill: ${R(124000)}`)).toBeTruthy();
+    expect(screen.queryByText("Your total is waiting for an answer.")).toBeNull();
+  });
+
+  test("offline: nothing is sent or started; back online it can be", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    await connection(false);
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(FINALISE_MESSAGES.offline)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: TOTAL })).toBeDisabled();
+    expect(screen.getAllByText(FINALISE_MESSAGES.offline).length).toBeGreaterThan(0);
+    await connection(true);
+    await waitFor(() => expect(screen.getByRole("button", { name: TOTAL })).not.toBeDisabled());
+    expect(server.posts()).toHaveLength(0);
+  });
+
+  test("removed from the group meanwhile: the bill is gone", async () => {
+    const server = planServer(estimate());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    server.state.member = false;
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(MESSAGES.gone)).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  test("another account signs in while it's out: its answer shows nowhere", async () => {
+    const server = planServer(estimate());
+    const { switchTo } = await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    await waitFor(() => expect(server.posts()).toHaveLength(1));
+
+    await switchTo("bob");
+    expect(await screen.findByRole("button", { name: "Record a payment" })).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+    await act(async () => release());
+    await waitFor(() => expect(server.state.answered).toBeGreaterThan(0));
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    expect(screen.queryByText("Your total is waiting for an answer.")).toBeNull();
     expect(server.posts()).toHaveLength(1);
   });
 });

@@ -3,8 +3,9 @@ import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AccessibilityInfo, BackHandler, StyleSheet, Text } from "react-native";
 import Plans from "../src/app/(app)/(tabs)/plans";
 import { PlansScreen } from "../src/plans/PlansScreen";
-import { ASK_NOTE, MESSAGES } from "../src/plans/startPlanModel";
+import { ASK_NOTE, ESTIMATE_NOTE, MESSAGES, MONTHLY_NOTE } from "../src/plans/startPlanModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
+import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
 
 // Start a plan on the real Plans tab: Kitty's cards, the sheet, the summary and the ledger's answer, over the real typed
@@ -500,6 +501,122 @@ describe("a pot's ask of each person", () => {
     expect(headers.get("Idempotency-Key")).toBe(body.group.id);
     expect(server.state.applied).toHaveLength(1);
     for (const fact of [`Asked of each person: ${EUR(300000)}`, `Your part left: ${EUR(300000)}`, "Kept by: You"]) expect(screen.getByLabelText(plain(fact))).toBeTruthy();
+  }, slow);
+});
+
+describe("a household bill, monthly and estimated", () => {
+  const BILL = "Bill: Share something due";
+  const firstDue = "5 Jan 2027";
+
+  test("once and exact to start; monthly needs its first due date; an estimate is said so; one create carrying exactly those choices", async () => {
+    const server = startServer();
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill(BILL, "Electricity", "17 Acacia Rd", async () => {
+      expect(screen.getByRole("radio", { name: "Just once", selected: true })).toBeTruthy();
+      expect(screen.getByRole("radio", { name: "Exact", selected: true })).toBeTruthy();
+      expect(screen.getByText("Due on (optional)")).toBeTruthy();
+      await fireEvent.changeText(screen.getByLabelText("Amount"), "1240");
+      await fireEvent.press(screen.getByRole("radio", { name: "Every month" }));
+      expect(screen.getByText("First due on")).toBeTruthy();
+      expect(screen.queryByText("Due on (optional)")).toBeNull();
+    });
+    await review();
+    expect(await screen.findByText(MESSAGES.firstDue)).toBeTruthy();
+    expect(server.reads(`/groups/${HOME}/plans`)).toBe(0); // refused before anything is read or sent
+
+    await fireEvent.press(screen.getByRole("radio", { name: "An estimate" }));
+    expect(screen.getByText("Estimated amount · ZAR")).toBeTruthy();
+    expect(screen.getByText(ESTIMATE_NOTE)).toBeTruthy();
+    expect(screen.getByLabelText("Estimated amount").props.value).toBe(R(124000)); // what was typed stays
+    await pickDate("First due on", "2027-01-05");
+    await review();
+    expect(await screen.findByLabelText(plain(
+      `Check before starting: Bill · Electricity. Estimated ${R(124000)}. Every month, first due ${firstDue}. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. In 17 Acacia Rd (ZAR).`,
+    ))).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Electricity in 17 Acacia Rd" }));
+    expect((await screen.findByTestId("plan-dealt")).props.accessibilityLabel).toBe("Bill Electricity dealt to the Fridge, 17 Acacia Rd. Opening it.");
+    expect(await screen.findByRole("header", { name: "Electricity" }, { timeout: 3000 })).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    const [post] = server.posts();
+    expect(post!.path).toBe(`/groups/${HOME}/plans`);
+    expect(post!.body).toEqual({ kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true, version: 9, id: post!.body.id });
+    expect(server.state.applied).toHaveLength(1);
+    for (const fact of [`Estimated bill: ${R(124000)}`, "Repeats: Every month"]) expect(screen.getByLabelText(plain(fact))).toBeTruthy();
+  }, slow);
+
+  test("back to once and exact: the date is optional again and the bill goes as one always did", async () => {
+    const server = startServer();
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill(BILL, "Water", "Flat 4", async () => {
+      await fireEvent.changeText(screen.getByLabelText("Amount"), "300");
+      await fireEvent.press(screen.getByRole("radio", { name: "Every month" }));
+      await fireEvent.press(screen.getByRole("radio", { name: "An estimate" }));
+      await fireEvent.press(screen.getByRole("radio", { name: "Just once" }));
+      await fireEvent.press(screen.getByRole("radio", { name: "Exact" }));
+    });
+    expect(screen.queryByText(ESTIMATE_NOTE)).toBeNull();
+    await review();
+    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Water. Amount ${R(30000)}. No due date. In Flat 4 (ZAR).`))).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Water in Flat 4" }));
+    expect(await screen.findByTestId("plan-dealt")).toBeTruthy();
+    expect(server.posts()[0]!.body).toEqual({ kind: "bill", title: "Water", targetMinor: 30000, dueOn: null, monthly: false, estimated: false, version: 4, id: server.posts()[0]!.body.id });
+  }, slow);
+
+  test("in a new Fridge: one /groups/with-plan; a lost reply goes again exactly as it was, and both are made once", async () => {
+    const server = startServer();
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill(BILL, "Electricity", "New group", async () => {
+      await fireEvent.changeText(screen.getByLabelText("Group name"), "Flat 4");
+      await fireEvent.press(screen.getByRole("radio", { name: "Fridge, Household" }));
+      await fireEvent.press(screen.getByRole("radio", { name: "Every month" }));
+      await fireEvent.press(screen.getByRole("radio", { name: "An estimate" }));
+      await fireEvent.changeText(screen.getByLabelText("Estimated amount"), "1240");
+      await pickDate("First due on", "2027-01-05");
+    });
+    await review();
+    expect(await screen.findByLabelText(plain(
+      `Check before starting: Bill · Electricity. Estimated ${R(124000)}. Every month, first due ${firstDue}. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. In a new group: Flat 4 · Household · Fridge · ZAR.`,
+    ))).toBeTruthy();
+    server.state.drop = "after"; // it lands, and the reply is lost
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Electricity in the new group Flat 4" }));
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(screen.queryByTestId("plan-dealt")).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same plan again" }));
+    expect((await screen.findByTestId("plan-dealt")).props.accessibilityLabel).toBe("Bill Electricity dealt to the Fridge, Flat 4. Opening it.");
+    const [a, b] = server.posts();
+    expect(server.posts().map((c) => c.path)).toEqual(["/groups/with-plan", "/groups/with-plan"]);
+    expect(b!.body).toEqual(a!.body);
+    expect(b!.headers.get("Idempotency-Key")).toBe(a!.headers.get("Idempotency-Key"));
+    expect(a!.body.plan).toEqual({ kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true, id: a!.body.plan.id, version: 0 });
+    expect(a!.body.group).toEqual({ name: "Flat 4", baseCurrency: "ZAR", kind: "household", id: a!.body.group.id });
+    expect(server.state.applied).toHaveLength(1);
+  }, slow);
+
+  test("refused by the ledger: its reason, back on the form with the choices as they were, nothing kept", async () => {
+    const server = startServer();
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill(BILL, "Electricity", "17 Acacia Rd", async () => {
+      await fireEvent.press(screen.getByRole("radio", { name: "Every month" }));
+      await fireEvent.press(screen.getByRole("radio", { name: "An estimate" }));
+      await fireEvent.changeText(screen.getByLabelText("Estimated amount"), "1240");
+      await pickDate("First due on", "2027-01-05");
+    });
+    await review();
+    const reason = "Monthly bills need a first due date.";
+    server.state.answer = { status: 400, body: { status: 400, title: "validation_failed", code: "validation_failed", detail: reason } };
+    await fireEvent.press(await screen.findByRole("button", { name: "Confirm: start Electricity in 17 Acacia Rd" }));
+    expect(await screen.findByText(reason)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Every month", selected: true })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "An estimate", selected: true })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Send the same plan again" })).toBeNull();
+    expect(server.state.applied).toHaveLength(0);
   }, slow);
 });
 

@@ -45,9 +45,10 @@ export type StartContext = { groups: readonly StartGroup[]; today: string; curre
 
 /**
  * The sheet as typed. Only what the kind takes is ever sent: `amount` is a pot's optional target, a budget's limit or a
- * bill's amount; `ask` a pot's optional ask of each person; `date` a pot's optional "needed by" or a bill's optional due
- * date; `period` and `endsOn` a budget's. `group` is an existing group's ID, NEW_GROUP, or null until chosen; the new
- * group's fields count only for NEW_GROUP.
+ * bill's amount (its estimate when `estimated`); `ask` a pot's optional ask of each person; `date` a pot's optional
+ * "needed by" or a bill's due date, optional unless it repeats `monthly`, when it's the first; `period` and `endsOn` a
+ * budget's. `group` is an existing group's ID, NEW_GROUP, or null until chosen; the new group's fields count only for
+ * NEW_GROUP.
  */
 export type StartForm = {
   kind: StartKind;
@@ -57,6 +58,10 @@ export type StartForm = {
   date: string;
   period: "monthly" | "until";
   endsOn: string;
+  /** A bill's: once (false) or every month from its due date. */
+  monthly: boolean;
+  /** A bill's: the amount is exact (false) or an estimate, whose total is confirmed later. */
+  estimated: boolean;
   group: string | null;
   groupName: string;
   groupKind: GroupKind;
@@ -98,6 +103,7 @@ export const MESSAGES = {
   bill: "Enter the bill's amount, above zero.",
   big: "That amount is more than Kitty can keep.",
   date: "Choose a real date.",
+  firstDue: "Choose when a monthly bill is first due.",
   endsOn: "Choose when the budget ends: this month or later.",
   group: "Choose a group, or start a new one.",
   groupGone: "That group isn't in your groups any more. Choose another.",
@@ -112,6 +118,10 @@ export const MESSAGES = {
 
 /** What a pot's ask is, under it on the summary: the ledger keeps it as a request only, met by money actually put in. */
 export const ASK_NOTE = "Only a request: it creates no debt and counts no money until someone puts money in";
+/** What an estimated bill is, on the summary: the ledger takes payments past it until its total is confirmed. */
+export const ESTIMATE_NOTE = "An estimate: payments can go past it until its total is confirmed";
+/** What a monthly bill is, on the summary: the ledger adds each month's bill ahead of it, and adding one pays nothing. */
+export const MONTHLY_NOTE = "Each month's bill is added before it's due: adding one pays nothing and nobody owes anything";
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -148,8 +158,8 @@ export function startGroups(list: unknown): StartGroup[] {
  */
 export function newForm(kind: StartKind, groups: readonly StartGroup[] | null, currency = "ZAR"): StartForm {
   return {
-    kind, title: "", amount: "", ask: "", date: "", period: "monthly", endsOn: "", group: groups !== null && groups.length === 0 ? NEW_GROUP : null,
-    groupName: "", groupKind: "casual", currency,
+    kind, title: "", amount: "", ask: "", date: "", period: "monthly", endsOn: "", monthly: false, estimated: false,
+    group: groups !== null && groups.length === 0 ? NEW_GROUP : null, groupName: "", groupKind: "casual", currency,
   };
 }
 
@@ -159,12 +169,13 @@ export function currencyOf(form: StartForm, groups: readonly StartGroup[]): stri
   return groups.find((g) => g.id === form.group)?.currency ?? null;
 }
 
-/** Which fields the sheet shows for a kind. */
-export function fieldsOf(kind: StartKind): { amount: string | null; ask: string | null; date: string | null; period: boolean } {
+/** Which fields the sheet shows for a kind; a bill's are named for how often it's due and whether its amount is an estimate. */
+export function fieldsOf(kind: StartKind, bill: Pick<StartForm, "monthly" | "estimated"> = { monthly: false, estimated: false }):
+  { amount: string | null; ask: string | null; date: string | null; period: boolean } {
   switch (kind) {
     case "pot": return { amount: "Target (optional)", ask: "Ask each person (optional)", date: "Needed by (optional)", period: false };
     case "budget": return { amount: "Limit", ask: null, date: null, period: true };
-    case "bill": return { amount: "Amount", ask: null, date: "Due on (optional)", period: false };
+    case "bill": return { amount: bill.estimated ? "Estimated amount" : "Amount", ask: null, date: bill.monthly ? "First due on" : "Due on (optional)", period: false };
     case "list": return { amount: null, ask: null, date: null, period: false };
   }
 }
@@ -257,14 +268,21 @@ function planOf(form: StartForm, title: string, currency: string, today: string,
       return { plan, amountText, askText: null, lines: [until ? `Limit ${amountText} until ${dayText(form.endsOn)}` : `Limit ${amountText} a month, from this month`] };
     }
     case "bill": {
+      // An estimate is still a positive amount (PlanWriter.Create); a monthly bill needs its first due date to repeat from.
       const a = amountOf(form.amount, currency, money, MESSAGES.bill);
       if (typeof a !== "number") return a;
+      const monthly = form.monthly === true;
+      const estimated = form.estimated === true;
+      if (monthly && form.date === "") return { error: MESSAGES.firstDue };
       if (!dated(form.date)) return { error: MESSAGES.date };
       const amountText = money.format(a, currency);
-      return {
-        plan: { kind: "bill", title, targetMinor: a, dueOn: form.date || null, monthly: false, estimated: false },
-        amountText, askText: null, lines: [`Amount ${amountText}`, form.date === "" ? "No due date" : `Due ${dayText(form.date)}`],
-      };
+      const lines = [
+        estimated ? `Estimated ${amountText}` : `Amount ${amountText}`,
+        monthly ? `Every month, first due ${dayText(form.date)}` : form.date === "" ? "No due date" : `Due ${dayText(form.date)}`,
+      ];
+      if (estimated) lines.push(ESTIMATE_NOTE);
+      if (monthly) lines.push(MONTHLY_NOTE);
+      return { plan: { kind: "bill", title, targetMinor: a, dueOn: form.date || null, monthly, estimated }, amountText, askText: null, lines };
     }
     case "list":
       return { plan: { kind: "list", title, monthly: false, estimated: false }, amountText: null, askText: null, lines: ["A shared list: no money changes hands"] };

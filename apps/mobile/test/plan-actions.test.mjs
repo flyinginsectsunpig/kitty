@@ -10,6 +10,9 @@ import {
 } from "../src/plans/planActions.ts";
 import { createPlanReactions } from "../src/plans/planFeed.ts";
 import { CLAIM_MESSAGES, CLAIM_NAMES, claimCommand, claimFor, claimReview, claimStale, createClaimSubmitter } from "../src/plans/billClaims.ts";
+import {
+  createFinaliseSubmitter, FINALISE_MESSAGES, finaliseCommand, finaliseFor, finaliseReview, finaliseStale, finaliseWithheld, MAX_TOTAL,
+} from "../src/plans/billFinalise.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real plan details and actions model, over the real typed plan
 // client and the real reactions queue, against a stub ledger.
@@ -1096,7 +1099,8 @@ const PLANNING = "/groups/{groupId}/planning";
 
 /**
  * POST /groups/{groupId}/planning as openapi-fetch hands it back, with the ledger's claim rules: a claim on an open,
- * unclaimed bill still unpaid or an estimate; a release by the claimant or a manager (`managers`). The same key replays its
+ * unclaimed bill still unpaid or an estimate; a release by the claimant or a manager (`managers`); a finalise of an
+ * estimate by either, for a total covering what's paid, which ends the estimate (and closes it when that's all paid). The same key replays its
  * stored answer (422 with another body), a stale version or a used operation ID is 409 plan_changed, and the reply is the
  * month's PlanDto. `script` as fakeLedger's, plus { status, data } to answer a 2xx with any body.
  */
@@ -1135,6 +1139,19 @@ function fakePlanning(plan = bill(), { caller = ME, managers = [] } = {}) {
     else if (body.action === "claim" && (p.kind !== "bill" || p.claimedBy !== null || !(p.estimated || p.remainingMinor > 0))) result = refuse("This bill is paid or already claimed.");
     else if (body.action === "release" && !(p.claimedBy === caller || (managers.includes(caller) && p.claimedBy !== null))) {
       result = refuse("Only the owner of this claim or a coordinator can release it.");
+    } else if (body.action === "finalise") {
+      // PlanWriter: a positive total within the limit, on an estimate, covering payments to date, from a manager or the claimant.
+      if (!(Number.isSafeInteger(body.amountMinor) && body.amountMinor > 0 && body.amountMinor <= 10_000_000_000)) result = refuse("Enter a positive amount within the expense limit.");
+      else if (!(p.estimated && body.amountMinor >= p.usedMinor && (managers.includes(caller) || p.claimedBy === caller))) {
+        result = refuse("Confirm a bill total that covers payments to date.");
+      } else {
+        Object.assign(p, { targetMinor: body.amountMinor, estimated: false, remainingMinor: body.amountMinor - p.usedMinor });
+        p.closed = p.remainingMinor === 0;
+        state.version += 1;
+        state.ids.add(body.id);
+        state.applied.push(body);
+        result = { status: 200, data: dto() };
+      }
     } else if (body.action !== "claim" && body.action !== "release") result = refuse("Unknown planning operation.");
     else {
       p.claimedBy = body.action === "claim" ? caller : null;
@@ -1495,5 +1512,369 @@ describe("claims: definite answers", () => {
     assert.equal(ledger.state.applied.length, 1);
     assert.deepEqual(await claimer.submit(claimOf(ctx, "claim")), { kind: "closed" });
     assert.equal(ledger.state.calls.length, 1);
+  });
+});
+
+// Confirming an estimated bill's total ----------------------------------------------------------------------------------
+
+/** Electricity, estimated at R 1240,00, R 400,00 paid so far, claimed by Alice (the caller). */
+const estimate = (over = {}) => bill({ estimated: true, claimedBy: ME, usedMinor: 40000, remainingMinor: 84000, ...over });
+
+/** One details screen's finalise submitter over `ledger`, against the bill as `ctx` shows it. */
+function finals({ plan = estimate(), ledger = fakePlanning(plan), ctx = context(plan) } = {}) {
+  const made = [];
+  const uuid = () => {
+    made.push(id(operations++));
+    return made[made.length - 1];
+  };
+  const net = { online: true };
+  const finaliser = createFinaliseSubmitter({ client: ledger.client, groupId: G, planId: plan.id, uuid, online: () => net.online });
+  return { ledger, made, net, finaliser, ctx };
+}
+const finalOf = (ctx, typed) => {
+  const r = finaliseReview(ctx, typed, money);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+const finaliseBody = (made, amountMinor, over = {}) => ({
+  id: made, version: V, month: "2026-12", action: "finalise", itemId: BILL, amountMinor, monthly: false, estimated: false, pooled: false, ...over,
+});
+
+describe("finalise: the module", () => {
+  test("imports only types, so Node and the app load it as is", () => {
+    const code = source("../src/plans/billFinalise.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
+  });
+
+  test("a finalise submitter needs the ledger client, its plan, operation IDs and to know it's online", () => {
+    const deps = { client: fakePlanning().client, groupId: G, planId: BILL, uuid: () => id(1), online: () => true };
+    assert.throws(() => createFinaliseSubmitter(undefined), TypeError);
+    assert.throws(() => createFinaliseSubmitter({ ...deps, client: {} }), TypeError);
+    assert.throws(() => createFinaliseSubmitter({ ...deps, uuid: undefined }), TypeError);
+    assert.throws(() => createFinaliseSubmitter({ ...deps, online: undefined }), TypeError);
+    for (const key of ["groupId", "planId"]) assert.throws(() => createFinaliseSubmitter({ ...deps, [key]: " " }), TypeError, key);
+    assert.ok(createFinaliseSubmitter(deps));
+  });
+});
+
+describe("finalise: who may", () => {
+  test("the claimant of an open estimated bill, in any group", () => {
+    assert.equal(finaliseFor(context(estimate())), true);
+    assert.equal(finaliseFor(context(estimate({ usedMinor: 0, remainingMinor: 124000 }))), true, "nothing paid yet");
+    assert.equal(finaliseFor(context(estimate({ usedMinor: 130000, remainingMinor: -6000 }))), true, "paid past the estimate");
+  });
+
+  test("the household's coordinator as the group read names them, whoever claimed it, or nobody", () => {
+    for (const claimedBy of [BOB, null, GONE]) assert.equal(finaliseFor(context(estimate({ claimedBy }), { group: home() })), true, String(claimedBy));
+    assert.equal(finaliseFor(context(estimate({ claimedBy: BOB }), { group: home({ coordinatorMemberId: BOB }) })), false, "another member coordinates");
+    assert.equal(finaliseFor(context(estimate({ claimedBy: BOB }), { group: home({ coordinatorMemberId: null }) })), false);
+    assert.equal(finaliseFor(context(estimate({ claimedBy: BOB }), { group: group({ coordinatorMemberId: ME }) })), false, "never assumed outside a household");
+  });
+
+  test("never inferred: someone else's claim, or nobody's, isn't the caller's to confirm, even if they made it (the details carry no creator)", () => {
+    assert.equal(finaliseFor(context(estimate({ claimedBy: BOB }))), false);
+    assert.equal(finaliseFor(context(estimate({ claimedBy: null }))), false);
+    // History naming the caller is never taken for authority.
+    const history = [event({ itemId: BILL, action: "bill", actorId: ME }), event({ itemId: BILL, action: "pay", actorId: ME })];
+    assert.equal(finaliseFor(context(estimate({ claimedBy: null }), { detail: detail(estimate({ claimedBy: null }), { activity: history }) })), false);
+  });
+
+  test("nothing on an exact, closed or monthly bill, a pot or budget, or figures that aren't whole minor units", () => {
+    assert.equal(finaliseFor(context(bill({ claimedBy: ME }))), false, "already exact");
+    assert.equal(finaliseFor(context(estimate({ closed: true }))), false);
+    assert.equal(finaliseFor(context(resource({ estimated: true, claimedBy: ME }))), false);
+    assert.equal(finaliseFor(context(budget({ estimated: true, claimedBy: ME }))), false);
+    for (const over of [{ targetMinor: null }, { targetMinor: 1.5 }, { targetMinor: 0 }, { usedMinor: 2.5 }, { usedMinor: -1 }]) {
+      assert.equal(finaliseFor(context(estimate(over))), false, JSON.stringify(over));
+    }
+  });
+
+  test("a monthly estimate is withheld, and said so, as its total could become the months still to come", () => {
+    const monthly = estimate({ monthly: true });
+    assert.equal(finaliseFor(context(monthly)), false);
+    assert.equal(finaliseWithheld(context(monthly)), true);
+    assert.equal(finaliseWithheld(context(estimate({ monthly: true }), { group: home() })), true);
+    assert.equal(finaliseWithheld(context(estimate({ monthly: true, claimedBy: BOB }))), false, "nothing to say to someone who couldn't anyway");
+    assert.equal(finaliseWithheld(context(estimate())), false);
+    assert.deepEqual(finaliseReview(context(monthly), "1300", money), { error: FINALISE_MESSAGES.monthly });
+  });
+});
+
+describe("finalise: the review", () => {
+  test("old against final, paid and left; what it does and doesn't do; read out as one; against the bill on screen", () => {
+    const r = finalOf(context(estimate()), "1312,40");
+    assert.deepEqual([r.planId, r.version, r.month, r.by, r.claimedBy, r.currency], [BILL, V, "2026-12", ME, ME, "ZAR"]);
+    assert.deepEqual([r.estimateMinor, r.totalMinor, r.paidMinor, r.leftMinor], [124000, 131240, 40000, 91240]);
+    assert.equal(r.heading, "Electricity's total is R 1312,40");
+    assert.deepEqual(r.figures, ["Estimated: R 1240,00", "Final total: R 1312,40", "Paid so far: R 400,00", "Left to pay: R 912,40"]);
+    assert.deepEqual(r.consequences, [
+      "R 912,40 will be left to pay.",
+      "It stops being an estimate: payments can't go past the total after this.",
+      "Nothing is paid or recorded, and nobody owes anything. Payments already recorded stay.",
+    ]);
+    assert.equal(r.summary, `Check before saving: ${r.heading}. ${r.figures.map((f) => `${f}.`).join(" ")} ${r.consequences.join(" ")}`);
+  });
+
+  test("a total exactly what's paid marks it paid; a minor unit under is refused", () => {
+    const paid = finalOf(context(estimate()), "400");
+    assert.equal(paid.leftMinor, 0);
+    assert.equal(paid.consequences[0], "That's all paid already, so the bill is marked paid.");
+    assert.deepEqual(finaliseReview(context(estimate()), "399,99", money), { error: "R 400,00 is paid already. Confirm a total of at least that." });
+    // Paid past the estimate: the total covers what's paid, not the estimate.
+    const over = context(estimate({ usedMinor: 130000, remainingMinor: -6000 }));
+    assert.deepEqual(finaliseReview(over, "1240", money), { error: "R 1300,00 is paid already. Confirm a total of at least that." });
+    assert.equal(finalOf(over, "1300").leftMinor, 0);
+  });
+
+  test("a positive whole number of minor units within the ledger's limit, in the group's own currency", () => {
+    for (const typed of ["", "0", "0,00", "abc", "-5", "1,234"]) assert.deepEqual(finaliseReview(context(estimate({ usedMinor: 0 })), typed, money), { error: FINALISE_MESSAGES.amount }, typed);
+    for (const parsed of [184.5, 2 ** 53, Infinity, -1]) {
+      assert.deepEqual(finaliseReview(context(estimate()), "1", { ...money, parse: () => parsed }), { error: FINALISE_MESSAGES.amount }, String(parsed));
+    }
+    assert.deepEqual(finaliseReview(context(estimate()), "1", { ...money, parse: () => MAX_TOTAL + 1 }), { error: FINALISE_MESSAGES.big });
+    assert.equal(finaliseReview(context(estimate()), "1", { ...money, parse: () => MAX_TOTAL }).totalMinor, MAX_TOTAL);
+    const yen = context(estimate({ targetMinor: 12400, usedMinor: 4000, remainingMinor: 8400 }), {
+      detail: detail(estimate({ targetMinor: 12400, usedMinor: 4000, remainingMinor: 8400 }), { currency: "JPY" }), group: group({ baseCurrency: "JPY" }),
+    });
+    assert.deepEqual(finaliseReview(yen, "13000,5", money), { error: FINALISE_MESSAGES.amount }, "no cents in yen");
+    assert.deepEqual(finalOf(yen, "13000").figures, ["Estimated: JPY 12400", "Final total: JPY 13000", "Paid so far: JPY 4000", "Left to pay: JPY 9000"]);
+  });
+
+  test("only where it may: closed, exact or someone else's says so, with nothing to confirm", () => {
+    assert.deepEqual(finaliseReview(context(estimate({ closed: true })), "1300", money), { error: FINALISE_MESSAGES.closed });
+    assert.deepEqual(finaliseReview(context(estimate({ claimedBy: BOB })), "1300", money), { error: FINALISE_MESSAGES.unavailable });
+    assert.deepEqual(finaliseReview(context(bill({ claimedBy: ME })), "1300", money), { error: FINALISE_MESSAGES.unavailable });
+  });
+
+  test("the command: this bill's total, the version and month on screen, its operation ID, and nothing else", () => {
+    assert.deepEqual(finaliseCommand(finalOf(context(estimate()), "1312,40"), id(9)), finaliseBody(id(9), 131240));
+    const later = context(estimate(), { detail: detail(estimate(), { version: V + 3, month: "2027-01" }) });
+    assert.deepEqual(finaliseCommand(finalOf(later, "1300"), id(8)), finaliseBody(id(8), 130000, { version: V + 3, month: "2027-01" }));
+  });
+
+  test("stale once the bill on screen moved on, was paid, changed hands, or the caller may no longer confirm it", () => {
+    const r = finalOf(context(estimate()), "1300");
+    assert.equal(finaliseStale(r, context(estimate())), false);
+    assert.equal(finaliseStale(r, context(estimate(), { detail: detail(estimate(), { version: V + 1 }) })), true, "a newer version");
+    assert.equal(finaliseStale(r, context(estimate(), { detail: detail(estimate(), { month: "2027-01" }) })), true, "another month");
+    assert.equal(finaliseStale(r, context(estimate({ usedMinor: 50000, remainingMinor: 74000 }))), true, "paid meanwhile, same version");
+    assert.equal(finaliseStale(r, context(estimate({ targetMinor: 125000 }))), true, "another estimate");
+    assert.equal(finaliseStale(r, context(estimate({ claimedBy: BOB }))), true, "claimed by someone else");
+    assert.equal(finaliseStale(r, context(estimate({ estimated: false }))), true, "already confirmed");
+    const coordinator = finalOf(context(estimate({ claimedBy: BOB }), { group: home() }), "1300");
+    assert.equal(finaliseStale(coordinator, context(estimate({ claimedBy: BOB }), { group: home() })), false);
+    assert.equal(finaliseStale(coordinator, context(estimate({ claimedBy: BOB }), { group: home({ coordinatorMemberId: BOB }) })), true, "no longer coordinator");
+    assert.equal(finaliseStale(coordinator, context(estimate({ claimedBy: CAT }), { group: home() })), true, "claimed by someone else meanwhile");
+  });
+});
+
+describe("finalise: sending", () => {
+  test("one POST to the planning route, keyed by its operation ID, with exactly the total confirmed; done at the ledger's new version, nothing paid", async () => {
+    const { ledger, made, finaliser, ctx } = finals();
+    const r = finalOf(ctx, "1312,40");
+    assert.equal(ledger.state.calls.length, 0, "reviewing sends nothing");
+    const result = await finaliser.submit(r);
+    assert.deepEqual(result, { kind: "done", review: r, operationId: made[0], version: V + 1 });
+    assert.ok(Object.isFrozen(result.review) && Object.isFrozen(result.review.figures) && Object.isFrozen(result.review.consequences), "kept as it was sent");
+    const [call] = ledger.state.calls;
+    assert.equal(ledger.state.calls.length, 1);
+    assert.equal(call.path, PLANNING);
+    assert.deepEqual(call.params, { path: { groupId: G } });
+    assert.deepEqual(call.headers, { "Idempotency-Key": made[0] });
+    assert.deepEqual(call.body, finaliseBody(made[0], 131240));
+    assert.deepEqual([ledger.state.plan.targetMinor, ledger.state.plan.estimated, ledger.state.plan.usedMinor], [131240, false, 40000]);
+    assert.equal(ledger.state.plan.claimedBy, ME, "the claim stays");
+    assert.equal(finaliser.pending, null);
+    assert.equal(finaliser.sending, false);
+  });
+
+  test("as the household's coordinator, on someone else's claim; and a total that pays it closes it", async () => {
+    const plan = estimate({ claimedBy: BOB });
+    const coordinator = finals({ plan, ledger: fakePlanning(plan, { managers: [ME] }), ctx: context(plan, { group: home() }) });
+    assert.equal((await coordinator.finaliser.submit(finalOf(coordinator.ctx, "400"))).kind, "done");
+    assert.deepEqual(coordinator.ledger.state.calls[0].body, finaliseBody(coordinator.made[0], 40000));
+    assert.deepEqual([coordinator.ledger.state.plan.estimated, coordinator.ledger.state.plan.closed, coordinator.ledger.state.plan.claimedBy], [false, true, BOB]);
+  });
+
+  test("a second tap while it's out shares the first: one request", async () => {
+    const { ledger, finaliser, ctx } = finals();
+    let release;
+    ledger.state.script.push({ hold: new Promise((r) => (release = r)) });
+    const r = finalOf(ctx, "1300");
+    const first = finaliser.submit(r);
+    assert.equal(finaliser.submit(r), first);
+    assert.equal(finaliser.retry(), first, "a retry tap too");
+    assert.equal(finaliser.sending, true);
+    release();
+    assert.equal((await first).kind, "done");
+    assert.equal(ledger.state.calls.length, 1);
+  });
+
+  test("offline: nothing is sent, nothing kept, no operation ID spent", async () => {
+    const { ledger, net, finaliser, made, ctx } = finals();
+    net.online = false;
+    assert.deepEqual(await finaliser.submit(finalOf(ctx, "1300")), { kind: "offline", message: FINALISE_MESSAGES.offline });
+    assert.equal(ledger.state.calls.length, 0);
+    assert.equal(made.length, 0);
+    assert.equal(finaliser.pending, null);
+  });
+
+  test("a total for another plan is a mistake", () => {
+    const { finaliser } = finals();
+    assert.throws(() => finaliser.submit(finalOf(context(estimate({ id: POT })), "1300")), /another plan/);
+  });
+});
+
+describe("finalise: no answer", () => {
+  test("the reply lost after it landed: kept, nothing else starts, and the retry is the very same request with the same operation ID, applied once", async () => {
+    const { ledger, made, finaliser, ctx } = finals();
+    const r = finalOf(ctx, "1300");
+    ledger.state.script.push({ after: "network" });
+    assert.deepEqual(await finaliser.submit(r), { kind: "uncertain", message: FINALISE_MESSAGES.uncertain });
+    assert.equal(ledger.state.applied.length, 1, "it landed");
+    assert.deepEqual(finaliser.pending, r);
+    assert.throws(() => finaliser.submit(r), /still waiting/);
+
+    const again = await finaliser.retry();
+    assert.deepEqual(again, { kind: "done", review: r, operationId: made[0], version: V + 1 });
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual(b.body, a.body);
+    assert.deepEqual(b.headers, a.headers);
+    assert.equal(made.length, 1, "no new operation ID");
+    assert.equal(ledger.state.applied.length, 1, "never twice");
+    assert.equal(finaliser.pending, null);
+  });
+
+  test("still running, the server failing, an empty reply or not looked at: kept for the same retry", async () => {
+    const replies = [
+      { status: 409, error: problem(409, "request_in_progress") }, { status: 503, error: "busy" }, { status: 500 }, { status: 200 },
+      { status: 401 }, { status: 408 }, { status: 429, error: problem(429, "too_many_requests") }, { before: "network" },
+    ];
+    for (const reply of replies) {
+      const { ledger, finaliser, ctx } = finals();
+      const r = finalOf(ctx, "1300");
+      ledger.state.script.push(reply);
+      const result = await finaliser.submit(r);
+      assert.equal(result.kind, "uncertain", JSON.stringify(reply));
+      assert.equal(result.message, reply.error?.code === "request_in_progress" ? FINALISE_MESSAGES.busy : FINALISE_MESSAGES.uncertain);
+      assert.deepEqual(finaliser.pending, r);
+      assert.equal((await finaliser.retry()).kind, "done");
+      assert.equal(new Set(ledger.state.calls.map((c) => c.headers["Idempotency-Key"])).size, 1);
+      assert.equal(ledger.state.applied.length, 1);
+    }
+  });
+
+  test("changing the review afterwards can't change what the retry sends", async () => {
+    const { ledger, made, finaliser, ctx } = finals();
+    const r = finalOf(ctx, "1300");
+    ledger.state.script.push({ before: "network" });
+    await finaliser.submit(r);
+    r.totalMinor = 1;
+    r.version = V + 5;
+    r.figures.push("Final total: R 0,01");
+    const pending = finaliser.pending;
+    assert.notEqual(pending, r);
+    assert.deepEqual([pending.totalMinor, pending.version, pending.figures.length], [130000, V, 4]);
+    assert.throws(() => { pending.totalMinor = 2; }, TypeError);
+    assert.throws(() => { pending.figures.push("x"); }, TypeError);
+    assert.equal((await finaliser.retry()).kind, "done");
+    assert.deepEqual(ledger.state.calls[1].body, finaliseBody(made[0], 130000));
+  });
+
+  test("offline while one is pending: the retry waits, still kept", async () => {
+    const { ledger, net, finaliser, ctx } = finals();
+    ledger.state.script.push({ before: "network" });
+    const r = finalOf(ctx, "1300");
+    await finaliser.submit(r);
+    net.online = false;
+    assert.equal((await finaliser.retry()).kind, "offline");
+    assert.equal(ledger.state.calls.length, 1);
+    assert.deepEqual(finaliser.pending, r);
+  });
+
+  test("nothing pending: a retry is a mistake", () => {
+    assert.throws(() => finals().finaliser.retry(), /no total waiting/);
+  });
+});
+
+describe("finalise: definite answers", () => {
+  test("the bill changed first: not saved, nothing kept; the next one is a new operation at the new version", async () => {
+    const { ledger, made, finaliser, ctx } = finals();
+    ledger.state.version += 1;
+    assert.deepEqual(await finaliser.submit(finalOf(ctx, "1300")), { kind: "stale", message: FINALISE_MESSAGES.stale });
+    assert.equal(finaliser.pending, null);
+    assert.equal(ledger.state.applied.length, 0);
+    const fresh = finalOf(context(estimate(), { detail: detail(estimate(), { version: V + 1 }) }), "1300");
+    assert.equal((await finaliser.submit(fresh)).kind, "done");
+    assert.equal(made.length, 2);
+    assert.notEqual(ledger.state.calls[1].body.id, ledger.state.calls[0].body.id);
+    assert.equal(ledger.state.calls[1].body.version, V + 1);
+  });
+
+  test("removed from the group or the bill gone: gone, nothing kept", async () => {
+    for (const status of [403, 404]) {
+      const { ledger, finaliser, ctx } = finals();
+      ledger.state.script.push({ status, error: problem(status, status === 403 ? "forbidden" : "not_found") });
+      assert.deepEqual(await finaliser.submit(finalOf(ctx, "1300")), { kind: "gone" });
+      assert.equal(finaliser.pending, null);
+    }
+  });
+
+  test("refused: the ledger's reason, nothing kept and nothing changed", async () => {
+    // Claimant on screen, but the ledger has it released at the same version.
+    const plan = estimate();
+    const ledger = fakePlanning({ ...plan, claimedBy: null });
+    const { finaliser } = finals({ plan, ledger });
+    assert.deepEqual(await finaliser.submit(finalOf(context(plan), "1300")), { kind: "refused", message: "Confirm a bill total that covers payments to date." });
+    assert.equal(finaliser.pending, null);
+    assert.deepEqual([ledger.state.plan.estimated, ledger.state.plan.targetMinor], [true, 124000]);
+    ledger.state.script.push({ status: 422, error: problem(422, "idempotency_key_reused") });
+    assert.deepEqual(await finaliser.submit(finalOf(context(plan), "1300")), { kind: "refused", message: "Kitty couldn't save that." });
+  });
+
+  test("an answer that doesn't show exactly that total confirmed is never called saved, and isn't kept to send again", async () => {
+    const confirmed = (dto) => ({ ...dto, version: V + 1, items: dto.items.map((i) => ({ ...i, amountMinor: 130000, estimated: false })) });
+    const shapes = [
+      (dto) => ({ ...dto, items: dto.items.map((i) => ({ ...i, estimated: true })) }),
+      (dto) => ({ ...dto, items: dto.items.map((i) => ({ ...i, amountMinor: 129999 })) }),
+      (dto) => ({ ...dto, items: dto.items.map((i) => ({ ...i, usedMinor: 50000 })) }),
+      (dto) => ({ ...dto, items: dto.items.map((i) => ({ ...i, kind: "budget" })) }),
+      (dto) => ({ ...dto, items: [] }),
+      (dto) => ({ ...dto, version: V }),
+      () => ({ nothing: true }),
+    ];
+    for (const shape of shapes) {
+      const { ledger, finaliser, ctx } = finals();
+      ledger.state.script.push({ status: 200, data: shape(confirmed(ledger.dto())) });
+      assert.deepEqual(await finaliser.submit(finalOf(ctx, "1300")), { kind: "unconfirmed", message: FINALISE_MESSAGES.unconfirmed }, shape.toString());
+      assert.equal(finaliser.pending, null);
+    }
+    // The same answer as the ledger would give it is saved.
+    const { ledger, finaliser, ctx } = finals();
+    ledger.state.script.push({ status: 200, data: confirmed(ledger.dto()) });
+    assert.equal((await finaliser.submit(finalOf(ctx, "1300"))).kind, "done");
+  });
+
+  test("closed while it's out (the screen gone, or another account): it lands, but nothing shows, and nothing more is sent", async () => {
+    const { ledger, finaliser, ctx } = finals();
+    let release;
+    ledger.state.script.push({ hold: new Promise((r) => (release = r)) });
+    const out = finaliser.submit(finalOf(ctx, "1300"));
+    finaliser.close();
+    release();
+    assert.deepEqual(await out, { kind: "closed" });
+    assert.equal(ledger.state.applied.length, 1);
+    assert.deepEqual(await finaliser.submit(finalOf(ctx, "1300")), { kind: "closed" });
+    assert.equal(ledger.state.calls.length, 1);
+  });
+
+  test("afterwards the claim stays, and payments are held to the confirmed total", async () => {
+    const { ledger, finaliser, ctx } = finals();
+    await finaliser.submit(finalOf(ctx, "1300"));
+    assert.deepEqual(ledger.state.applied.map((b) => b.action), ["finalise"]);
+    assert.equal(claimFor(context(ledger.state.plan)), "release", "the claimant keeps the claim");
+    assert.deepEqual(actionsFor(context(ledger.state.plan)), ["pay"], "R 900,00 still to pay, now against the total");
+    assert.deepEqual(errorOf(context(ledger.state.plan), { kind: "pay", amount: "900,01" }), { error: "Only R 900,00 is left to pay." });
   });
 });

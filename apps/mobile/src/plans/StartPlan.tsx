@@ -24,6 +24,7 @@ import {
   CARDS,
   check,
   confirmLabel,
+  ESTIMATE_NOTE,
   createStartSubmitter,
   currencyOf,
   fieldsOf,
@@ -325,7 +326,8 @@ type Loaded = ReturnType<typeof useGroupBalances>["groups"];
 /** The sheet's fields: the name, the group, then what the kind takes, in the chosen group's currency. */
 function PlanFields({ form, groups, loaded, onChange }: { form: StartForm; groups: ReturnType<typeof startGroups>; loaded: Loaded; onChange: (next: Partial<StartForm>) => void }) {
   const styles = useStyles();
-  const fields = fieldsOf(form.kind);
+  const fields = fieldsOf(form.kind, form);
+  const bill = form.kind === "bill";
   const currency = currencyOf(form, groups);
   const name = (id: string) => (id === NEW_GROUP ? "New group" : (groups.find((g) => g.id === id)?.name ?? "A group"));
   return (
@@ -352,9 +354,30 @@ function PlanFields({ form, groups, loaded, onChange }: { form: StartForm; group
         </View>
       )}
 
-      {fields.amount !== null && <MoneyField label={fields.amount} currency={currency} value={form.amount} onChange={(amount) => onChange({ amount })} />}
+      {bill && (
+        <>
+          <Chips
+            label="How often?"
+            options={["once", "monthly"] as const}
+            value={form.monthly ? "monthly" : "once"}
+            onChange={(o) => onChange({ monthly: o === "monthly" })}
+            render={(o) => (o === "monthly" ? "Every month" : "Just once")}
+          />
+          <Chips
+            label="The amount is"
+            options={["exact", "estimated"] as const}
+            value={form.estimated ? "estimated" : "exact"}
+            onChange={(o) => onChange({ estimated: o === "estimated" })}
+            render={(o) => (o === "estimated" ? "An estimate" : "Exact")}
+          />
+        </>
+      )}
+      {fields.amount !== null && (
+        <MoneyField label={fields.amount} currency={currency} value={form.amount} onChange={(amount) => onChange({ amount })} note={bill && form.estimated ? ESTIMATE_NOTE : undefined} />
+      )}
       {fields.ask !== null && <MoneyField label={fields.ask} currency={currency} value={form.ask} onChange={(ask) => onChange({ ask })} note={ASK_NOTE} />}
-      {fields.date !== null && <DateField label={fields.date} value={form.date} onChange={(date) => onChange({ date })} optional />}
+      {/* A monthly bill repeats from its first due date, so it can't be left empty. */}
+      {fields.date !== null && <DateField label={fields.date} value={form.date} onChange={(date) => onChange({ date })} optional={!(bill && form.monthly)} />}
       {fields.period && (
         <>
           <Chips
