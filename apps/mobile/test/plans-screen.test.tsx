@@ -105,7 +105,6 @@ const routes = {
   "(app)/callbacks": () => <PlansScreen onOpenPlan={opened} onStartPlan={started} />,
   "(app)/board": () => <PlansScreen />,
   "(app)/groups/[id]/planning": () => <Text>Planning board</Text>,
-  "(app)/groups/new": () => <Text>New group page</Text>,
 };
 
 let announced: string[];
@@ -289,29 +288,42 @@ describe("opening plans", () => {
     expect(opened).toHaveBeenCalledWith({ groupId: TRIP, planId: CAPE, kind: "pot" });
     await fireEvent.press(screen.getByRole("button", { name: "Start a plan" }));
     expect(started).toHaveBeenCalledTimes(1);
-    expect(screen.queryByText("Start a plan with")).toBeNull();
+    expect(screen.queryByRole("header", { name: "What are we planning?" })).toBeNull(); // no cards here
     // A list still opens right here.
     await fireEvent.press(screen.getByRole("button", { name: LABELS.shop }));
     expect(await screen.findByRole("checkbox", { name: "Milk" })).toBeTruthy();
     expect(opened).toHaveBeenCalledTimes(1);
   });
 
-  test("Start a plan, for now: one of my groups' planning boards", async () => {
+  test("Start a plan deals Kitty's cards right here, over the feed; Android's back puts them away and stays on Plans", async () => {
     const { app } = await renderApp(routes, plansServer().client, "/plans");
     await fireEvent.press(await screen.findByRole("button", { name: "Start a plan" }));
-    await fireEvent.press(await screen.findByLabelText("Plan with 17 Acacia Rd"));
-    expect(await screen.findByText("Planning board")).toBeTruthy();
-    expect(app.getPathname()).toBe(`/groups/${FLAT}/planning`);
+    expect(await screen.findByRole("header", { name: "What are we planning?" })).toBeTruthy();
+    for (const card of ["Pot: Save up together", "Budget: Keep spending in check", "Bill: Share something due", "List: Shop together"]) {
+      expect(screen.getByRole("button", { name: card })).toBeTruthy();
+    }
+    expect(planRows()).toEqual([LABELS.cape, LABELS.shop, LABELS.power, LABELS.food]); // the feed stays underneath
+    await fireEvent.press(screen.getByRole("button", { name: "Pot: Save up together" }));
+    expect(await screen.findByRole("radio", { name: "17 Acacia Rd" })).toBeTruthy(); // my groups, from the ledger
+    await fireEvent(screen.getByTestId("sheet"), "requestClose");
+    await pressBack();
+    expect(screen.queryByRole("header", { name: "What are we planning?" })).toBeNull();
+    expect(screen.getByTestId("header-kitty")).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+    // A row still opens as before.
+    await fireEvent.press(screen.getByRole("button", { name: LABELS.shop }));
+    expect(await screen.findByRole("checkbox", { name: "Milk" })).toBeTruthy();
   });
 
-  test("Start a plan with no groups yet: start a group", async () => {
+  test("Start a plan with no groups yet: a new group is already chosen", async () => {
     const server = plansServer([]);
     server.state.groups = [];
     await renderApp(routes, server.client, "/plans");
     await fireEvent.press(await screen.findByRole("button", { name: "Start a plan" }));
-    expect(await screen.findByText(/^No groups to plan with yet/)).toBeTruthy();
-    await fireEvent.press(screen.getByLabelText("New group"));
-    expect(await screen.findByText("New group page")).toBeTruthy();
+    await fireEvent.press(await screen.findByRole("button", { name: "List: Shop together" }));
+    expect(await screen.findByRole("radio", { name: "New group", selected: true })).toBeTruthy();
+    expect(screen.getByLabelText("Group name")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Table, Casual", checked: true })).toBeTruthy();
   });
 });
 

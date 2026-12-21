@@ -1,0 +1,582 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { describe, test } from "node:test";
+
+import { planResources } from "../../../packages/core/src/plan-resources.ts";
+import { startGroup } from "../../../packages/core/src/start-plan.ts";
+import {
+  CARDS, check, confirmLabel, createStartSubmitter, currencyOf, dayText, fieldsOf, isDay, MAX_MINOR, MESSAGES, NEW_GROUP, newForm, review,
+  START_KINDS, startGroups, summary,
+} from "../src/plans/startPlanModel.ts";
+
+// Plain `node --test` (Node 24 strips the types): the real Start a plan model, over the real typed plan client and
+// startGroup, against a stub ledger that keeps Idempotency-Keys and board versions as Kitty.Ledger does.
+
+const source = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
+const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const [FLAT, HOME, TOKYO, GONE] = [0xa1, 0xa2, 0xa3, 0xa4].map(id);
+const ME = id(0xd1);
+const TODAY = "2026-12-21";
+const CURRENCIES = ["EUR", "JPY", "USD", "ZAR"];
+
+const problem = (status, code, detail) => ({ status, title: code, code, ...(detail ? { detail } : {}) });
+
+/** Precision as @kitty/money has it: two decimals for rand, none for yen. Every currency asked for is noted. */
+const EXPONENT = { ZAR: 2, JPY: 0, EUR: 2, USD: 2 };
+const asked = [];
+const money = {
+  parse(text, currency) {
+    asked.push(currency);
+    const m = /^(\d{1,12})(?:[.,](\d+))?$/.exec(text.trim());
+    const fraction = m?.[2] ?? "";
+    return m && fraction.length <= EXPONENT[currency] ? Number(m[1] + fraction.padEnd(EXPONENT[currency], "0")) : null;
+  },
+  format: (minor, currency) => `${currency} ${minor}`,
+};
+
+const summaries = () => [
+  { id: FLAT, name: "Flat 4", baseCurrency: "ZAR", memberCount: 3, myNet: [], kind: "casual" },
+  { id: HOME, name: "17 Acacia Rd", baseCurrency: "ZAR ", memberCount: 2, myNet: [], kind: "household" },
+  { id: TOKYO, name: "Tokyo", baseCurrency: "JPY", memberCount: 4, myNet: [] },
+];
+const ctx = (over = {}) => ({ groups: startGroups(summaries()), today: TODAY, currencies: CURRENCIES, ...over });
+const form = (over = {}) => ({ ...newForm("pot", ctx().groups), title: "Cape Town trip", group: FLAT, ...over });
+const specFor = (over = {}, c = ctx()) => {
+  const spec = check(form(over), c, money);
+  assert.ok(!("error" in spec), `no spec: ${spec.error}`);
+  return spec;
+};
+const reviewFor = (over = {}, board = { version: 4, currency: "ZAR" }) => {
+  const spec = specFor(over);
+  const r = review(spec, spec.to === "new" ? null : board);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+
+const resource = (body) => ({
+  id: body.id, kind: body.kind, title: body.title.trim(), category: body.category ?? "other", targetMinor: body.targetMinor ?? null, usedMinor: 0,
+  remainingMinor: body.targetMinor ?? null, dueOn: body.dueOn ?? null, monthly: body.monthly, estimated: body.estimated, claimedBy: null,
+  holderId: body.kind === "pot" ? ME : null, closed: false, custody: body.kind === "pot" ? "holder" : null, pledgedMinor: 0, askPerMemberMinor: null,
+  askLeftMinor: null, budgetPeriod: body.budgetPeriod ?? null, budgetEndsOn: body.budgetEndsOn ?? null, itemCount: null, itemsLeft: null,
+});
+
+/**
+ * POST /groups/{groupId}/plans, POST /groups/with-plan and GET /groups/{groupId}/plans/{planId} as openapi-fetch hands them
+ * back. An Idempotency-Key replays its stored answer (422 with another body); a plan at another version is 409
+ * plan_changed; a group or plan ID already used is 409 already_exists; someone not in the group gets 404. `forget()` drops
+ * the stored answers, as the ledger does after a day. `script` queues one-off behaviour for the next POSTs: { before:
+ * "network" } fails before the ledger sees it, { after: "network" } commits and loses the reply, { hold } waits for that
+ * promise, { status, error } answers so; { get: "network" } fails the next read.
+ */
+function fakeLedger() {
+  const state = {
+    boards: new Map([[FLAT, { version: 4, currency: "ZAR", plans: new Map() }], [HOME, { version: 9, currency: "ZAR", plans: new Map() }]]),
+    groups: new Map(), applied: [], calls: [], script: [], reads: [], replies: new Map(),
+  };
+  const reply = (status, data, error) => {
+    const response = new Response(null, { status });
+    return response.ok ? { data, response } : { error, response };
+  };
+  const detail = (board, plan) => ({ version: board.version, currency: board.currency, month: "2026-12", meId: ME, missingRates: 0, activity: [], plan, items: null });
+  const used = (planId) => [...state.boards.values()].some((b) => b.plans.has(planId));
+
+  function apply(path, init) {
+    if (path === "/groups/with-plan") {
+      const { group, plan } = init.body;
+      if (state.boards.has(group.id) || used(plan.id)) return { status: 409, error: problem(409, "already_exists") };
+      if (!CURRENCIES.includes(group.baseCurrency)) return { status: 400, error: problem(400, "currency_unsupported", `'${group.baseCurrency}' is not a supported currency.`) };
+      const board = { version: 1, currency: group.baseCurrency, plans: new Map([[plan.id, resource(plan)]]) };
+      state.boards.set(group.id, board);
+      state.groups.set(group.id, { id: group.id, name: group.name.trim(), baseCurrency: group.baseCurrency, colour: null, kind: group.kind ?? "casual",
+        coordinatorMemberId: group.kind === "household" ? ME : null, members: [] });
+      state.applied.push(init.body);
+      return { status: 201, data: { group: state.groups.get(group.id), plan: detail(board, board.plans.get(plan.id)) } };
+    }
+    const board = state.boards.get(init.params.path.groupId);
+    if (!board) return { status: 404, error: problem(404, "not_found") };
+    if (init.body.version !== board.version || used(init.body.id)) return { status: 409, error: problem(409, "plan_changed") };
+    board.version += 1;
+    board.plans.set(init.body.id, resource(init.body));
+    state.applied.push(init.body);
+    return { status: 201, data: detail(board, board.plans.get(init.body.id)) };
+  }
+
+  async function POST(path, init) {
+    state.calls.push({ path, params: init.params, headers: init.headers, body: init.body });
+    const next = state.script.shift() ?? {};
+    if (next.hold) await next.hold;
+    if (next.before === "network") throw new TypeError("fetch failed");
+    if (next.status) return reply(next.status, undefined, next.error);
+    const key = init.headers["Idempotency-Key"];
+    const request = JSON.stringify(init.body);
+    const seen = state.replies.get(key);
+    if (seen) return seen.request === request ? reply(seen.status, seen.data, seen.error) : reply(422, undefined, problem(422, "idempotency_key_reused"));
+    const result = apply(path, init);
+    state.replies.set(key, { request, ...result });
+    if (next.after === "network") throw new TypeError("fetch failed");
+    return reply(result.status, result.data, result.error);
+  }
+
+  async function GET(path, init) {
+    state.reads.push({ path, params: init.params });
+    if (state.script[0]?.get === "network") {
+      state.script.shift();
+      throw new TypeError("fetch failed");
+    }
+    const { groupId, planId } = init.params.path;
+    const board = state.boards.get(groupId);
+    const plan = board?.plans.get(planId);
+    return plan ? reply(200, detail(board, plan)) : reply(404, undefined, problem(404, "not_found"));
+  }
+
+  return { state, client: { POST, GET }, forget: () => state.replies.clear() };
+}
+
+let operations = 0x1000; // every ID in the file is new, across screens as on a phone
+
+/** One Plans screen's submitter, over `ledger`: a second call on the same ledger is another screen or account on the phone. */
+function setup(ledger = fakeLedger()) {
+  const made = [];
+  const uuid = () => {
+    made.push(id(operations++));
+    return made[made.length - 1];
+  };
+  const net = { online: true };
+  const submitter = createStartSubmitter({
+    create: (groupId, plan) => planResources(ledger.client, groupId, uuid).create(plan),
+    start: (draft) => startGroup(ledger.client, uuid, draft),
+    find: async (groupId, planId) => {
+      try {
+        return await planResources(ledger.client, groupId, uuid).get(planId);
+      } catch (e) {
+        if (e.kind === "not-found" || e.kind === "forbidden") return null;
+        throw e;
+      }
+    },
+    online: () => net.online,
+  });
+  return { ledger, made, net, submitter };
+}
+
+describe("the module", () => {
+  test("imports only types, so Node and the app load it as is", () => {
+    const code = source("../src/plans/startPlanModel.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
+  });
+
+  test("a submitter needs a way to send, to read back and to know it's online", () => {
+    assert.throws(() => createStartSubmitter(undefined), TypeError);
+    assert.throws(() => createStartSubmitter({ create: () => null, start: () => null, online: () => true }), TypeError);
+  });
+
+  test("four cards, in the dealt order, each with its name and what it's for", () => {
+    assert.deepEqual(START_KINDS, ["pot", "budget", "bill", "list"]);
+    assert.deepEqual(START_KINDS.map((k) => CARDS[k].name), ["Pot", "Budget", "Bill", "List"]);
+  });
+});
+
+describe("my groups and the form", () => {
+  test("well-formed groups only, the currency trimmed, and a kind the app doesn't know is casual", () => {
+    const list = [...summaries(), null, { id: "", name: "x", baseCurrency: "ZAR" }, { id: GONE, name: "No money" }, { id: GONE, name: " ", baseCurrency: "EUR", kind: "weird" }];
+    assert.deepEqual(startGroups(list), [
+      { id: FLAT, name: "Flat 4", currency: "ZAR", kind: "casual" },
+      { id: HOME, name: "17 Acacia Rd", currency: "ZAR", kind: "household" },
+      { id: TOKYO, name: "Tokyo", currency: "JPY", kind: "casual" },
+      { id: GONE, name: "Untitled group", currency: "EUR", kind: "casual" },
+    ]);
+    assert.deepEqual(startGroups(null), []);
+  });
+
+  test("no group is chosen for the person; with none at all it's a new group, but not before the groups are known", () => {
+    assert.equal(newForm("bill", ctx().groups).group, null);
+    assert.equal(newForm("bill", []).group, NEW_GROUP);
+    assert.equal(newForm("bill", null).group, null);
+    assert.deepEqual(newForm("list", []), {
+      kind: "list", title: "", amount: "", date: "", period: "monthly", endsOn: "", group: NEW_GROUP, groupName: "", groupKind: "casual", currency: "ZAR",
+    });
+  });
+
+  test("the amount is in the chosen group's currency, or the new group's", () => {
+    const { groups } = ctx();
+    assert.equal(currencyOf(form({ group: TOKYO }), groups), "JPY");
+    assert.equal(currencyOf(form({ group: NEW_GROUP, currency: "EUR" }), groups), "EUR");
+    assert.equal(currencyOf(form({ group: null }), groups), null);
+    assert.equal(currencyOf(form({ group: GONE }), groups), null);
+  });
+
+  test("each kind's fields: a pot's target and date are optional, a budget runs monthly or until, a list has none", () => {
+    assert.deepEqual(fieldsOf("pot"), { amount: "Target (optional)", date: "Needed by (optional)", period: false });
+    assert.deepEqual(fieldsOf("budget"), { amount: "Limit", date: null, period: true });
+    assert.deepEqual(fieldsOf("bill"), { amount: "Amount", date: "Due on (optional)", period: false });
+    assert.deepEqual(fieldsOf("list"), { amount: null, date: null, period: false });
+  });
+
+  test("dates are real calendar days the ledger takes", () => {
+    assert.deepEqual(["2026-12-21", "2028-02-29", "1900-01-01", "9998-12-31"].map(isDay), [true, true, true, true]);
+    assert.deepEqual(["2026-02-30", "2027-02-29", "1899-12-31", "9999-01-01", "2026-1-01", "", "tomorrow"].map(isDay), [false, false, false, false, false, false, false]);
+    assert.equal(dayText("2027-01-05"), "5 Jan 2027");
+  });
+});
+
+describe("checked as the ledger checks it", () => {
+  test("a pot without a target or date: just a title, to an existing group at the board's version", () => {
+    const spec = specFor();
+    assert.equal(spec.to, "existing");
+    assert.equal(spec.groupId, FLAT);
+    assert.deepEqual(spec.plan, { kind: "pot", title: "Cape Town trip", targetMinor: null, dueOn: null, monthly: false, estimated: false });
+    assert.deepEqual(spec.lines, ["Pot · Cape Town trip", "No target: put in what you like", "In Flat 4 (ZAR)"]);
+    assert.equal(spec.amountText, null);
+    assert.ok(!("holderId" in spec.plan), "the ledger makes the caller its holder");
+  });
+
+  test("a pot's target and needed-by date, in the group's currency", () => {
+    const spec = specFor({ amount: "12000", date: "2027-03-01", title: "  Cape Town trip " });
+    assert.deepEqual(spec.plan, { kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: "2027-03-01", monthly: false, estimated: false });
+    assert.deepEqual(spec.lines, ["Pot · Cape Town trip", "Target ZAR 1200000", "Needed by 1 Mar 2027", "In Flat 4 (ZAR)"]);
+  });
+
+  test("a pot's target, when given, is above zero and within the ledger's limit", () => {
+    for (const amount of ["0", "0,00", "abc", "-5", "1,234"]) assert.deepEqual(check(form({ amount }), ctx(), money), { error: MESSAGES.target }, amount);
+    assert.deepEqual(check(form({ amount: String(MAX_MINOR / 100 + 1) }), ctx(), money), { error: MESSAGES.big });
+    assert.equal(specFor({ amount: String(MAX_MINOR / 100) }).plan.targetMinor, MAX_MINOR);
+    // A parser handing back a fraction of a minor unit, or more than a number holds exactly, is never sent.
+    for (const parsed of [184.5, 2 ** 53, Infinity]) assert.deepEqual(check(form({ amount: "1" }), ctx(), { ...money, parse: () => parsed }), { error: MESSAGES.target });
+  });
+
+  test("a monthly budget: its limit, placed in the phone's month, with no due date or end", () => {
+    const spec = specFor({ kind: "budget", title: "Groceries", amount: "3000" });
+    assert.deepEqual(spec.plan, { kind: "budget", title: "Groceries", targetMinor: 300000, monthly: false, estimated: false, budgetPeriod: "monthly", budgetEndsOn: null, month: "2026-12" });
+    assert.ok(!("dueOn" in spec.plan), "a budget takes a month, not a due date");
+    assert.deepEqual(spec.lines, ["Budget · Groceries", "Limit ZAR 300000 a month, from this month", "In Flat 4 (ZAR)"]);
+    assert.deepEqual(check(form({ kind: "budget", amount: "" }), ctx(), money), { error: MESSAGES.limit });
+  });
+
+  test("a budget until a date: an end this month or later", () => {
+    const until = (endsOn) => check(form({ kind: "budget", title: "Trip", amount: "500", period: "until", endsOn }), ctx(), money);
+    assert.deepEqual(until("2026-11-30"), { error: MESSAGES.endsOn });
+    assert.deepEqual(until(""), { error: MESSAGES.endsOn });
+    assert.deepEqual(until("2026-02-30"), { error: MESSAGES.endsOn });
+    assert.equal(until("2026-12-01").plan.budgetEndsOn, "2026-12-01", "the first of this month is the earliest the ledger takes");
+    const spec = until("2027-01-10");
+    assert.deepEqual([spec.plan.budgetPeriod, spec.plan.budgetEndsOn, spec.plan.month], ["until", "2027-01-10", "2026-12"]);
+    assert.deepEqual(spec.lines.slice(1, 2), ["Limit ZAR 50000 until 10 Jan 2027"]);
+  });
+
+  test("a bill: an amount it needs, and an optional due date", () => {
+    const spec = specFor({ kind: "bill", title: "Electricity", amount: "1240", date: "2027-01-01" });
+    assert.deepEqual(spec.plan, { kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-01", monthly: false, estimated: false });
+    assert.deepEqual(spec.lines, ["Bill · Electricity", "Amount ZAR 124000", "Due 1 Jan 2027", "In Flat 4 (ZAR)"]);
+    assert.deepEqual(specFor({ kind: "bill", amount: "10" }).lines[2], "No due date");
+    assert.deepEqual(check(form({ kind: "bill", amount: "" }), ctx(), money), { error: MESSAGES.bill });
+    assert.deepEqual(check(form({ kind: "bill", amount: "10", date: "2026-13-01" }), ctx(), money), { error: MESSAGES.date });
+  });
+
+  test("a list: a title only, whatever else the form still holds from another card", () => {
+    const spec = specFor({ kind: "list", title: "Saturday shop", amount: "500", date: "2027-01-01", period: "until", endsOn: "2027-02-01" });
+    assert.deepEqual(spec.plan, { kind: "list", title: "Saturday shop", monthly: false, estimated: false });
+    assert.equal(spec.amountText, null);
+    assert.deepEqual(spec.lines, ["List · Saturday shop", "A shared list: no money changes hands", "In Flat 4 (ZAR)"]);
+  });
+
+  test("a title from 1 to 120 characters, trimmed", () => {
+    for (const title of ["", "   ", "x".repeat(121)]) assert.deepEqual(check(form({ title }), ctx(), money), { error: MESSAGES.title }, JSON.stringify(title));
+    assert.equal(specFor({ title: ` ${"x".repeat(120)} ` }).title.length, 120);
+  });
+
+  test("a group must be chosen, and still be one of mine", () => {
+    assert.deepEqual(check(form({ group: null }), ctx(), money), { error: MESSAGES.group });
+    assert.deepEqual(check(form({ group: GONE }), ctx(), money), { error: MESSAGES.groupGone });
+    assert.deepEqual(check(form(), ctx({ groups: ctx().groups.filter((g) => g.id !== FLAT) }), money), { error: MESSAGES.groupGone });
+  });
+
+  test("amounts are read in the group's own currency: no cents in yen, and never rescaled", () => {
+    asked.length = 0;
+    assert.deepEqual(check(form({ group: TOKYO, amount: "1500,5" }), ctx(), money), { error: MESSAGES.target });
+    const spec = specFor({ group: TOKYO, amount: "1500" });
+    assert.equal(spec.plan.targetMinor, 1500);
+    assert.equal(spec.currency, "JPY");
+    assert.deepEqual([...new Set(asked)], ["JPY"]);
+  });
+
+  test("a new group with it: a name, Table or Fridge, and a currency Kitty supports, in one draft", () => {
+    const fresh = { group: NEW_GROUP, groupName: " Flat 4 ", groupKind: "household", currency: "EUR", kind: "bill", title: "Rent", amount: "950" };
+    const spec = specFor(fresh);
+    assert.equal(spec.to, "new");
+    assert.deepEqual(spec.draft, {
+      group: { name: "Flat 4", baseCurrency: "EUR", kind: "household" },
+      plan: { kind: "bill", title: "Rent", targetMinor: 95000, dueOn: null, monthly: false, estimated: false },
+    });
+    assert.deepEqual([spec.newGroup, spec.groupKind, spec.currency], [true, "household", "EUR"]);
+    assert.equal(spec.lines.at(-1), "In a new group: Flat 4 · Household · Fridge · EUR");
+    assert.equal(specFor({ ...fresh, groupKind: "casual" }).lines.at(-1), "In a new group: Flat 4 · Casual · Table · EUR");
+    for (const groupName of ["", "  ", "x".repeat(61)]) assert.deepEqual(check(form({ ...fresh, groupName }), ctx(), money), { error: MESSAGES.groupName });
+    assert.deepEqual(check(form({ ...fresh, currency: "XXX" }), ctx(), money), { error: MESSAGES.currency });
+  });
+});
+
+describe("the summary", () => {
+  test("an existing group's plan goes at the board's version just read", () => {
+    const r = reviewFor({ amount: "100" }, { version: 11, currency: "ZAR" });
+    assert.deepEqual(r.request, { to: "existing", groupId: FLAT, version: 11, plan: { kind: "pot", title: "Cape Town trip", targetMinor: 10000, dueOn: null, monthly: false, estimated: false } });
+    assert.throws(() => review(specFor(), null), TypeError, "never without a version");
+    assert.throws(() => review(specFor(), { version: -1, currency: "ZAR" }), TypeError);
+  });
+
+  test("the group's currency changed since the amount was read: refused, to check it again", () => {
+    assert.deepEqual(review(specFor({ amount: "100" }), { version: 4, currency: "EUR" }), { error: MESSAGES.currencyChanged });
+    assert.ok(!("error" in review(specFor(), { version: 4, currency: " ZAR " })));
+  });
+
+  test("a new group's needs no board", () => {
+    const r = reviewFor({ group: NEW_GROUP, groupName: "Trip", kind: "list", title: "Bring list" });
+    assert.deepEqual(r.request, { to: "new", draft: { group: { name: "Trip", baseCurrency: "ZAR", kind: "casual" }, plan: { kind: "list", title: "Bring list", monthly: false, estimated: false } } });
+  });
+
+  test("frozen all the way down, and its own copy: nothing changes what's confirmed", () => {
+    const spec = specFor({ amount: "100" });
+    const r = review(spec, { version: 4, currency: "ZAR" });
+    spec.plan.targetMinor = 1;
+    spec.lines.push("changed");
+    assert.equal(r.request.plan.targetMinor, 10000);
+    assert.equal(r.lines.length, 3);
+    assert.throws(() => { r.request.plan.title = "Other"; }, TypeError);
+    assert.throws(() => { r.request.version = 5; }, TypeError);
+    assert.throws(() => { r.lines.push("x"); }, TypeError);
+  });
+
+  test("read out as one, and confirmed by name", () => {
+    const r = reviewFor({ kind: "bill", title: "Electricity", amount: "1240" });
+    assert.equal(summary(r), "Check before starting: Bill · Electricity. Amount ZAR 124000. No due date. In Flat 4 (ZAR).");
+    assert.equal(confirmLabel(r), "Confirm: start Electricity in Flat 4");
+    assert.equal(confirmLabel(reviewFor({ group: NEW_GROUP, groupName: "Trip" })), "Confirm: start Cape Town trip in the new group Trip");
+  });
+});
+
+describe("sending", () => {
+  test("an existing group: one create, at the board's version, keyed by the plan's own ID", async () => {
+    const { ledger, made, submitter } = setup();
+    const r = reviewFor({ kind: "bill", title: "Electricity", amount: "1240" });
+    const result = await submitter.submit(r);
+    assert.equal(result.kind, "done");
+    assert.deepEqual(result.plan, { groupId: FLAT, planId: made[0], kind: "bill", title: "Electricity", groupName: "Flat 4", groupKind: "casual" });
+    assert.equal(result.review, r);
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, "/groups/{groupId}/plans");
+    assert.deepEqual(call.params, { path: { groupId: FLAT } });
+    assert.deepEqual(call.body, { ...r.request.plan, version: 4, id: made[0] });
+    assert.deepEqual(call.headers, { "Idempotency-Key": made[0] });
+    assert.equal(ledger.state.calls.length, 1);
+    assert.equal(submitter.pending, null);
+    assert.equal(ledger.state.boards.get(FLAT).version, 5);
+  });
+
+  test("a new group: one start, the group and its plan together, never a second write", async () => {
+    const { ledger, made, submitter } = setup();
+    const r = reviewFor({ group: NEW_GROUP, groupName: "Flat 4", groupKind: "household", kind: "budget", title: "Groceries", amount: "3000" });
+    const result = await submitter.submit(r);
+    assert.equal(result.kind, "done");
+    const [groupId, planId] = made;
+    assert.deepEqual(result.plan, { groupId, planId, kind: "budget", title: "Groceries", groupName: "Flat 4", groupKind: "household" });
+    assert.deepEqual(ledger.state.calls.map((c) => c.path), ["/groups/with-plan"]);
+    const [call] = ledger.state.calls;
+    assert.deepEqual(call.headers, { "Idempotency-Key": groupId });
+    assert.deepEqual(call.body, {
+      group: { name: "Flat 4", baseCurrency: "ZAR", kind: "household", id: groupId },
+      plan: { ...r.request.draft.plan, id: planId, version: 0 },
+    });
+    assert.ok(!("holderId" in call.body.plan));
+    assert.equal(ledger.state.applied.length, 1);
+  });
+
+  test("a second tap while it's out shares the first: one request", async () => {
+    const { ledger, submitter } = setup();
+    let release;
+    ledger.state.script.push({ hold: new Promise((r) => (release = r)) });
+    const r = reviewFor();
+    const first = submitter.submit(r);
+    assert.equal(submitter.submit(r), first);
+    assert.equal(submitter.retry(), first, "a retry tap too");
+    assert.equal(submitter.sending, true);
+    release();
+    await first;
+    assert.equal(ledger.state.calls.length, 1);
+    assert.equal(submitter.sending, false);
+  });
+
+  test("offline: nothing is sent and nothing is kept", async () => {
+    const { ledger, net, submitter } = setup();
+    net.online = false;
+    assert.deepEqual(await submitter.submit(reviewFor()), { kind: "offline", message: MESSAGES.offline });
+    assert.equal(ledger.state.calls.length, 0);
+    assert.equal(submitter.pending, null);
+  });
+});
+
+describe("no answer", () => {
+  for (const to of ["existing", "new"]) {
+    const make = () => reviewFor(to === "new" ? { group: NEW_GROUP, groupName: "Trip" } : {});
+
+    test(`${to} group, no reply: kept as it was, a new plan refused, and the retry is the very same request`, async () => {
+      const { ledger, made, submitter } = setup();
+      const r = make();
+      ledger.state.script.push({ before: "network" });
+      assert.deepEqual(await submitter.submit(r), { kind: "uncertain", message: MESSAGES.uncertain });
+      assert.equal(submitter.pending, r);
+      assert.throws(() => submitter.submit(make()), /still waiting/);
+      const ids = made.length;
+
+      assert.equal((await submitter.retry()).kind, "done");
+      const [a, b] = ledger.state.calls;
+      assert.deepEqual(b.body, a.body);
+      assert.deepEqual(b.headers, a.headers);
+      assert.equal(made.length, ids, "no new IDs");
+      assert.equal(ledger.state.applied.length, 1);
+      assert.equal(submitter.pending, null);
+    });
+
+    test(`${to} group, the reply lost after it landed: the retry gets the ledger's stored answer, made once`, async () => {
+      const { ledger, submitter } = setup();
+      ledger.state.script.push({ after: "network" });
+      assert.equal((await submitter.submit(make())).kind, "uncertain");
+      assert.equal(ledger.state.applied.length, 1, "it landed");
+      const again = await submitter.retry();
+      assert.equal(again.kind, "done");
+      assert.equal(ledger.state.applied.length, 1);
+    });
+
+    test(`${to} group, landed and its stored answer gone: the conflict is read back as this very plan, never made twice`, async () => {
+      const { ledger, made, submitter } = setup();
+      ledger.state.script.push({ after: "network" });
+      await submitter.submit(make());
+      ledger.forget();
+      const again = await submitter.retry();
+      assert.equal(again.kind, "done");
+      assert.equal(again.plan.planId, to === "new" ? made[1] : made[0]);
+      assert.equal(ledger.state.applied.length, 1);
+      assert.equal(ledger.state.reads.length, 1, "read back once");
+    });
+  }
+
+  test("never landed and the board moved meanwhile: read back, not there, so it's stale and let go", async () => {
+    const { ledger, made, submitter } = setup();
+    ledger.state.script.push({ before: "network" });
+    await submitter.submit(reviewFor());
+    ledger.state.boards.get(FLAT).version += 1; // someone else's change
+    assert.deepEqual(await submitter.retry(), { kind: "stale", message: MESSAGES.stale });
+    assert.equal(submitter.pending, null);
+    assert.equal(ledger.state.applied.length, 0);
+
+    // Confirmed again at the board as it is now: a new plan, with its own ID.
+    assert.equal((await submitter.submit(reviewFor({}, { version: 5, currency: "ZAR" }))).kind, "done");
+    assert.equal(made.length, 2);
+    assert.notEqual(ledger.state.calls[2].body.id, ledger.state.calls[0].body.id);
+  });
+
+  test("reading it back fails too: still kept, for the same retry", async () => {
+    const { ledger, submitter } = setup();
+    ledger.state.script.push({ before: "network" });
+    const r = reviewFor();
+    await submitter.submit(r);
+    ledger.state.boards.get(FLAT).version += 1;
+    ledger.state.script.push({}, { get: "network" });
+    assert.deepEqual(await submitter.retry(), { kind: "uncertain", message: MESSAGES.uncertain });
+    assert.equal(submitter.pending, r);
+  });
+
+  test("still running, the server failing, an empty reply or not looked at: kept for the same retry", async () => {
+    const replies = [
+      { status: 409, error: problem(409, "request_in_progress") }, { status: 503, error: "busy" }, { status: 500 }, { status: 201 },
+      { status: 401 }, { status: 408 }, { status: 429, error: problem(429, "too_many_requests") },
+    ];
+    for (const to of ["existing", "new"]) {
+      for (const answer of replies) {
+        const { ledger, submitter } = setup();
+        const r = reviewFor(to === "new" ? { group: NEW_GROUP, groupName: "Trip" } : {});
+        ledger.state.script.push(answer);
+        const result = await submitter.submit(r);
+        assert.equal(result.kind, "uncertain", `${to} ${JSON.stringify(answer)}`);
+        if (answer.error?.code === "request_in_progress") assert.equal(result.message, MESSAGES.busy);
+        assert.equal(submitter.pending, r);
+        assert.equal((await submitter.retry()).kind, "done");
+        assert.equal(new Set(ledger.state.calls.map((c) => c.headers["Idempotency-Key"])).size, 1);
+        assert.equal(ledger.state.applied.length, 1);
+      }
+    }
+  });
+
+  test("offline while one is pending: the retry waits, still kept", async () => {
+    const { ledger, net, submitter } = setup();
+    ledger.state.script.push({ before: "network" });
+    const r = reviewFor();
+    await submitter.submit(r);
+    net.online = false;
+    assert.equal((await submitter.retry()).kind, "offline");
+    assert.equal(ledger.state.calls.length, 1);
+    assert.equal(submitter.pending, r);
+  });
+
+  test("nothing pending: a retry is a mistake", () => {
+    assert.throws(() => setup().submitter.retry(), /no plan waiting/);
+  });
+});
+
+describe("definite answers", () => {
+  test("the board changed first: stale, not saved, nothing kept, and not read back", async () => {
+    const { ledger, submitter } = setup();
+    ledger.state.boards.get(FLAT).version += 1;
+    assert.deepEqual(await submitter.submit(reviewFor()), { kind: "stale", message: MESSAGES.stale });
+    assert.equal(submitter.pending, null);
+    assert.equal(ledger.state.applied.length, 0);
+    assert.equal(ledger.state.reads.length, 0);
+  });
+
+  test("no longer in the group: gone, nothing kept", async () => {
+    for (const status of [403, 404]) {
+      const { ledger, submitter } = setup();
+      ledger.state.script.push({ status, error: problem(status, status === 403 ? "forbidden" : "not_found") });
+      assert.deepEqual(await submitter.submit(reviewFor()), { kind: "gone", message: MESSAGES.gone });
+      assert.equal(submitter.pending, null);
+    }
+    const { ledger, submitter } = setup();
+    ledger.state.boards.delete(FLAT); // removed from it before sending
+    assert.equal((await submitter.submit(reviewFor())).kind, "gone");
+    assert.equal(ledger.state.applied.length, 0);
+  });
+
+  test("refused: the ledger's reason, nothing kept", async () => {
+    const reason = "A budget for this category already exists this month.";
+    const { ledger, submitter } = setup();
+    ledger.state.script.push({ status: 400, error: problem(400, "validation_failed", reason) });
+    assert.deepEqual(await submitter.submit(reviewFor({ kind: "budget", title: "Food", amount: "10" })), { kind: "refused", message: reason });
+    assert.equal(submitter.pending, null);
+
+    const fresh = setup();
+    const r = reviewFor({ group: NEW_GROUP, groupName: "Trip" });
+    const odd = { ...r, request: { ...r.request, draft: { ...r.request.draft, group: { ...r.request.draft.group, baseCurrency: "XXX" } } } };
+    assert.deepEqual(await fresh.submitter.submit(odd), { kind: "refused", message: "'XXX' is not a supported currency." });
+    assert.equal(fresh.submitter.pending, null);
+    assert.equal(fresh.ledger.state.applied.length, 0);
+  });
+});
+
+describe("across screens and accounts", () => {
+  test("a landed plan whose reply was lost stays its screen's own; another screen or account can't resend it", async () => {
+    const alice = setup();
+    alice.ledger.state.script.push({ after: "network" });
+    const r = reviewFor();
+    assert.equal((await alice.submitter.submit(r)).kind, "uncertain");
+
+    const bob = setup(alice.ledger);
+    assert.equal(bob.submitter.pending, null);
+    assert.throws(() => bob.submitter.retry(), /no plan waiting/);
+    // Even the very same summary, under a new ID, is checked against the board it saw, so it's never made twice.
+    assert.deepEqual(await bob.submitter.submit(r), { kind: "stale", message: MESSAGES.stale });
+    assert.equal(alice.ledger.state.applied.length, 1);
+
+    const again = await alice.submitter.retry();
+    assert.equal(again.kind, "done");
+    assert.equal(again.plan.planId, alice.made[0]);
+    assert.equal(alice.ledger.state.applied.length, 1);
+  });
+});

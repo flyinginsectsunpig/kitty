@@ -1,6 +1,6 @@
 import { myPlans, type MyPlan, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
-import { Link, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
+import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -9,8 +9,7 @@ import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Icon } from "../components/Icon";
 import { OfflineNote } from "../components/OfflineNote";
-import { Card, LoadState, Screen } from "../components/Screen";
-import { useGroupBalances } from "../home/useGroupBalances";
+import { Card, Screen } from "../components/Screen";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useReloadOnReturn } from "../hooks/useReloadOnReturn";
@@ -25,6 +24,8 @@ import {
   type PlanTarget,
 } from "./planFeed";
 import { PaidCheck, PlannerKitty, PotBar, Scribble, usePlanReaction, type Playing } from "./PlannerKitty";
+import { StartPlan, useStartSubmitter } from "./StartPlan";
+import type { StartedPlan } from "./startPlanModel";
 
 export const feedMoney = { format: formatMoney };
 
@@ -112,7 +113,7 @@ export type PlansScreenProps = {
    * when `onOpenPlan` is given, they open as before: `onOpenPlan`, else the group's planning board.
    */
   inlineDetails?: boolean;
-  /** Starts a plan. Until that flow exists, the person picks one of their groups' planning boards (or starts a group). */
+  /** Starts a plan somewhere else. Without it, Kitty deals the cards right here (StartPlan) and the new plan opens as a row would. */
   onStartPlan?: () => void;
   /** The target was opened, or found missing: it isn't opened again. */
   onTargetHandled?: () => void;
@@ -138,7 +139,8 @@ export default function PlansRoute() {
  * Every plan I'm in across my groups (phase 5): Needs you, then On track, as the ledger orders them. A list opens right
  * here, with a way back (Android's back too), and so do other plans' details with `inlineDetails` (the Plans tab);
  * `onOpenPlan` takes them instead when given. Coming back reads the feed again. After a save the ledger confirmed, there
- * or in a list, Kitty reacts on its row, once, back on the feed.
+ * or in a list, Kitty reacts on its row, once, back on the feed. Start a plan deals Kitty's cards right here (StartPlan),
+ * unless `onStartPlan` takes it; a plan started there opens as its row would once the ledger has confirmed it.
  */
 export function PlansScreen(props: PlansScreenProps) {
   const { userKey } = useOffline();
@@ -158,8 +160,9 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
   const { reload, confirmed } = feed;
   const reduceMotion = useReduceMotion();
   const [open, setOpen] = useState<Open | null>(null);
-  const [choosing, setChoosing] = useState(false);
+  const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const starter = useStartSubmitter(); // this account's, so a plan sent without an answer outlives the cards
   const today = localDay(new Date());
   const model = useMemo(() => (feed.plans === null ? null : planFeed(feed.plans, { money: feedMoney, today })), [feed.plans, today]);
   const pull = usePullToRefresh(() => syncNow().finally(reload));
@@ -177,15 +180,24 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
   });
 
   const openRow = useCallback(
-    ({ groupId: group, planId: plan, kind, groupName }: FeedRow) => {
+    ({ groupId: group, planId: plan, kind, groupName }: Open) => {
       setNotice(null);
-      setChoosing(false);
+      setStarting(false);
       if (kind === "list") setOpen({ groupId: group, planId: plan, kind, groupName });
       else if (onOpenPlan) onOpenPlan({ groupId: group, planId: plan, kind });
       else if (inlineDetails) setOpen({ groupId: group, planId: plan, kind, groupName });
       else router.push(`/groups/${group}/planning`);
     },
     [onOpenPlan, inlineDetails, router],
+  );
+
+  // A plan the ledger confirmed: the feed is read again for it, and it opens as its row would.
+  const started = useCallback(
+    ({ groupId: group, planId: plan, kind, groupName }: StartedPlan) => {
+      void reload();
+      openRow({ groupId: group, planId: plan, kind, groupName });
+    },
+    [reload, openRow],
   );
 
   const close = useCallback(() => {
@@ -238,9 +250,10 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
   }
 
   const reaction = playing?.reaction ?? null;
-  const away = playing !== null && playing.timing.animate && reaction?.kind !== "check"; // Kitty's down on a row
+  // Kitty's down on a row, or dealing the cards.
+  const away = starting || (playing !== null && playing.timing.animate && reaction?.kind !== "check");
   const cheering = reaction?.kind === "pencil" && reaction.celebrate && !playing!.timing.animate;
-  const start = () => (onStartPlan ? onStartPlan() : setChoosing((was) => !was));
+  const start = () => (onStartPlan ? onStartPlan() : setStarting((was) => !was));
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
@@ -253,7 +266,7 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Start a plan"
-            accessibilityState={onStartPlan ? undefined : { expanded: choosing }}
+            accessibilityState={onStartPlan ? undefined : { expanded: starting }}
             onPress={start}
             hitSlop={6}
             style={({ pressed }) => [styles.start, pressed && styles.startPressed]}
@@ -263,7 +276,7 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
         </View>
       </View>
 
-      {choosing && <StartChooser online={online} />}
+      {starting && <StartPlan submitter={starter} online={online} reduceMotion={reduceMotion} onClose={() => setStarting(false)} onStarted={started} />}
       {feed.savedAt !== null && feed.error === null && <OfflineNote since={feed.savedAt} />}
       {notice && (
         <View style={styles.notice} accessibilityRole="alert">
@@ -372,47 +385,6 @@ function PlanRow({ row, last, playing, onPress }: { row: FeedRow; last: boolean;
   );
 }
 
-/** Start a plan, until its own flow comes: one of my groups' planning boards, or a new group when I have none. */
-function StartChooser({ online }: { online: boolean }) {
-  const styles = useStyles();
-  const { groups } = useGroupBalances();
-  return (
-    <Card>
-      <Text style={styles.title}>Start a plan with</Text>
-      {!online && <Text style={styles.sub}>Planning needs a connection</Text>}
-      <LoadState state={groups}>
-        {(list) =>
-          list.length === 0 ? (
-            <>
-              <Text style={styles.sub}>No groups to plan with yet. Start one for your flat, a trip or a dinner.</Text>
-              <Link href="/groups/new" asChild disabled={!online}>
-                <Pressable accessibilityRole="button" accessibilityLabel="New group" accessibilityState={{ disabled: !online }} disabled={!online} hitSlop={12}>
-                  <Text style={[styles.link, !online && styles.off]}>New group</Text>
-                </Pressable>
-              </Link>
-            </>
-          ) : (
-            list.map((g) => (
-              <Link key={g.id} href={`/groups/${g.id}/planning`} asChild disabled={!online}>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={`Plan with ${g.name}`}
-                  accessibilityState={{ disabled: !online }}
-                  disabled={!online}
-                  hitSlop={6}
-                  style={({ pressed }) => [styles.choice, pressed && styles.pressed]}
-                >
-                  <Text style={[styles.link, !online && styles.off]}>{g.name}</Text>
-                </Pressable>
-              </Link>
-            ))
-          )
-        }
-      </LoadState>
-    </Card>
-  );
-}
-
 const useStyles = makeStyles((c) => ({
   page: { flex: 1, backgroundColor: c.bg },
   backBar: { paddingHorizontal: space.lg, paddingBottom: space.xs, backgroundColor: c.bg },
@@ -441,7 +413,4 @@ const useStyles = makeStyles((c) => ({
   title: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text },
   amount: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text, textAlign: "right" },
   sub: { fontSize: font.sm, color: c.muted },
-  choice: { minHeight: 44, justifyContent: "center", borderRadius: radius.field },
-  link: { color: c.brand600, fontSize: font.base, fontWeight: "600" },
-  off: { color: c.faint },
 }));
