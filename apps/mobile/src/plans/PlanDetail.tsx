@@ -32,6 +32,7 @@ import {
   FINALISE_NAME,
   finaliseFor,
   finaliseReview,
+  finaliseScope,
   finaliseStale,
   finaliseWithheld,
   type FinaliseOutcome,
@@ -609,6 +610,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions }:
           ) : total !== null && finalisable ? (
             <>
               <Text accessibilityRole="header" style={styles.heading}>{FINALISE_NAME}</Text>
+              {finaliseScope(ctx) && <Text style={styles.body}>{finaliseScope(ctx)}</Text>}
               <Text style={styles.small}>
                 {`The estimate was ${money.format(ctx.plan.targetMinor!, ctx.currency)} and ${money.format(ctx.plan.usedMinor, ctx.currency)} is paid so far. Enter the bill's actual total: at least what's paid.`}
               </Text>

@@ -75,11 +75,12 @@ const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
-/** "24 Dec 2026", or null when it isn't a YYYY-MM-DD date. */
+/** "24 Dec 2026", or null when it isn't a real YYYY-MM-DD date. */
 export function dayText(date: string | null | undefined): string | null {
   const m = typeof date === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) : null;
   const month = m ? MONTHS[Number(m[2]) - 1] : undefined;
-  return m && month ? `${Number(m[3])} ${month} ${m[1]}` : null;
+  const real = m !== null && Number(m[3]) >= 1 && Number(m[3]) <= new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+  return m && month && real ? `${Number(m[3])} ${month} ${m[1]}` : null;
 }
 
 /** "December 2026" for 2026-12, or null. */
@@ -235,6 +236,8 @@ export function detailView(ctx: DetailContext, money: ActionMoney, today: string
     facts.push({ label: "Claimed by", value: p.claimedBy === null ? "Nobody yet" : who(ctx, p.claimedBy) });
     if (p.monthly) facts.push({ label: "Repeats", value: "Every month" });
     const notes = p.estimated ? ["This bill is an estimate: payments can go past it until its total is confirmed."] : [];
+    // Each month of a repeating bill is its own, under the same name: its due date, with the year, says which this is.
+    if (p.monthly && due !== null) notes.push(`Each month of this bill is its own. This is the one due ${due}.`);
     return view(
       "bill",
       paid ? "Paid" : p.closed ? "Closed" : overdue ? "Overdue" : "Unpaid",

@@ -11,7 +11,7 @@ import {
 import { createPlanReactions } from "../src/plans/planFeed.ts";
 import { CLAIM_MESSAGES, CLAIM_NAMES, claimCommand, claimFor, claimReview, claimStale, createClaimSubmitter } from "../src/plans/billClaims.ts";
 import {
-  createFinaliseSubmitter, FINALISE_MESSAGES, finaliseCommand, finaliseFor, finaliseReview, finaliseStale, finaliseWithheld, MAX_TOTAL,
+  createFinaliseSubmitter, dueText, FINALISE_MESSAGES, finaliseCommand, finaliseFor, finaliseReview, finaliseScope, finaliseStale, finaliseWithheld, MAX_TOTAL,
 } from "../src/plans/billFinalise.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real plan details and actions model, over the real typed plan
@@ -260,6 +260,18 @@ describe("what it shows", () => {
     assert.deepEqual(facts(view)[0], ["Estimated bill", "R 1240,00"]);
     assert.deepEqual(facts(view).at(-1), ["Repeats", "Every month"]);
     assert.match(view.notes[0], /estimate/);
+  });
+
+  test("a monthly bill says which month's it is by its own due date, with the year, whatever month is on screen", () => {
+    const later = bill({ monthly: true, dueOn: "2028-01-15" });
+    const view = detailView(context(later, { detail: detail(later, { month: "2026-12" }) }), money, TODAY);
+    assert.deepEqual(facts(view).find(([label]) => label === "Due"), ["Due", "15 Jan 2028"]);
+    assert.deepEqual(view.notes, ["Each month of this bill is its own. This is the one due 15 Jan 2028."]);
+    assert.deepEqual(detailView(context(bill({ monthly: true, dueOn: null })), money, TODAY).notes, [], "no date, nothing claimed about it");
+    const impossible = detailView(context(bill({ monthly: true, dueOn: "2028-02-30" })), money, TODAY);
+    assert.deepEqual([impossible.notes, facts(impossible).some(([label]) => label === "Due")], [[], false], "nor a date that isn't one");
+    assert.deepEqual([dayText("2028-02-29"), dayText("2027-02-29"), dayText("2028-04-31"), dayText("2028-01-00")], ["29 Feb 2028", null, null, null]);
+    assert.deepEqual(detailView(context(bill({ dueOn: "2028-01-15" })), money, TODAY).notes, [], "a one-off says nothing about months");
   });
 
   test("a budget: what the ledger counted against it this month, what's left of the limit, and what counts", () => {
@@ -1102,9 +1114,10 @@ const PLANNING = "/groups/{groupId}/planning";
  * unclaimed bill still unpaid or an estimate; a release by the claimant or a manager (`managers`); a finalise of an
  * estimate by either, for a total covering what's paid, which ends the estimate (and closes it when that's all paid). The same key replays its
  * stored answer (422 with another body), a stale version or a used operation ID is 409 plan_changed, and the reply is the
- * month's PlanDto. `script` as fakeLedger's, plus { status, data } to answer a 2xx with any body.
+ * month's PlanDto, listing `others` (PlanItemDtos the writes never touch, such as a monthly bill's other months) first.
+ * `script` as fakeLedger's, plus { status, data } to answer a 2xx with any body.
  */
-function fakePlanning(plan = bill(), { caller = ME, managers = [] } = {}) {
+function fakePlanning(plan = bill(), { caller = ME, managers = [], others = [] } = {}) {
   const state = { version: V, plan: { ...plan }, applied: [], calls: [], script: [], replies: new Map(), ids: new Set() };
   const reply = (status, data, error) => {
     const response = new Response(null, { status });
@@ -1114,7 +1127,7 @@ function fakePlanning(plan = bill(), { caller = ME, managers = [] } = {}) {
     const p = state.plan;
     return {
       version: state.version, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: caller, reminders: false,
-      items: [{ id: p.id, kind: p.kind, title: p.title, category: p.category, amountMinor: p.targetMinor ?? 0, usedMinor: p.usedMinor,
+      items: [...others.map((o) => ({ ...o })), { id: p.id, kind: p.kind, title: p.title, category: p.category, amountMinor: p.targetMinor ?? 0, usedMinor: p.usedMinor,
         remainingMinor: p.remainingMinor ?? 0, dueOn: p.dueOn, monthly: p.monthly, estimated: p.estimated, claimedBy: p.claimedBy, holderId: null, closed: p.closed }],
       activity: [], removedIds: [], missingRates: 0,
     };
@@ -1590,14 +1603,15 @@ describe("finalise: who may", () => {
     }
   });
 
-  test("a monthly estimate is withheld, and said so, as its total could become the months still to come", () => {
-    const monthly = estimate({ monthly: true });
-    assert.equal(finaliseFor(context(monthly)), false);
-    assert.equal(finaliseWithheld(context(monthly)), true);
-    assert.equal(finaliseWithheld(context(estimate({ monthly: true }), { group: home() })), true);
-    assert.equal(finaliseWithheld(context(estimate({ monthly: true, claimedBy: BOB }))), false, "nothing to say to someone who couldn't anyway");
+  test("a monthly estimate with no clear month is withheld, and said so; to someone who couldn't anyway, nothing is said", () => {
+    const unclear = estimate({ monthly: true, dueOn: null });
+    assert.equal(finaliseFor(context(unclear)), false);
+    assert.equal(finaliseWithheld(context(unclear)), true);
+    assert.equal(finaliseWithheld(context(estimate({ monthly: true, dueOn: null, claimedBy: BOB }), { group: home() })), true);
+    assert.equal(finaliseWithheld(context(estimate({ monthly: true, dueOn: null, claimedBy: BOB }))), false, "nothing to say to someone who couldn't anyway");
+    assert.equal(finaliseWithheld(context(estimate({ monthly: true }))), false, "a clear month is offered, not withheld");
     assert.equal(finaliseWithheld(context(estimate())), false);
-    assert.deepEqual(finaliseReview(context(monthly), "1300", money), { error: FINALISE_MESSAGES.monthly });
+    assert.deepEqual(finaliseReview(context(unclear), "1300", money), { error: FINALISE_MESSAGES.monthly });
   });
 });
 
@@ -1876,5 +1890,191 @@ describe("finalise: definite answers", () => {
     assert.equal(claimFor(context(ledger.state.plan)), "release", "the claimant keeps the claim");
     assert.deepEqual(actionsFor(context(ledger.state.plan)), ["pay"], "R 900,00 still to pay, now against the total");
     assert.deepEqual(errorOf(context(ledger.state.plan), { kind: "pay", amount: "900,01" }), { error: "Only R 900,00 is left to pay." });
+  });
+});
+
+// Confirming one month of a monthly estimated bill ------------------------------------------------------------------------
+
+/** January 2028's Electricity, estimated at R 1240,00 with R 400,00 paid and claimed by Alice, read on December 2026's plan. */
+const monthlyBill = (over = {}) => estimate({ monthly: true, dueOn: "2028-01-15", ...over });
+/** Another month's Electricity in the same series, as the PlanDto lists it: never touched, never taken for this one. */
+const otherMonth = (n, dueOn, over = {}) => ({
+  id: id(n), kind: "bill", title: "Electricity", category: "utilities", amountMinor: 124000, usedMinor: 0, remainingMinor: 124000, dueOn,
+  monthly: true, estimated: true, claimedBy: null, holderId: null, closed: false, ...over,
+});
+const MONTHS_AROUND = [otherMonth(0xc1, "2027-12-15"), otherMonth(0xc2, "2028-02-15")];
+const monthlyHeading = (total) => `The total of Electricity due 15 Jan 2028 is ${total}`;
+
+describe("finalise: a monthly bill, one month at a time", () => {
+  test("offered to its claimant and the household's coordinator, on whatever month's plan it's read", () => {
+    assert.equal(finaliseFor(context(monthlyBill())), true);
+    for (const month of ["2026-12", "2028-01", "2031-06"]) {
+      assert.equal(finaliseFor(context(monthlyBill(), { detail: detail(monthlyBill(), { month }) })), true, month);
+    }
+    assert.equal(finaliseFor(context(monthlyBill({ claimedBy: BOB }), { group: home() })), true, "the coordinator");
+    assert.equal(finaliseWithheld(context(monthlyBill())), false);
+  });
+
+  test("never to anyone else: someone else's claim, or nobody's, outside a household or not its coordinator, and nothing said", () => {
+    for (const [plan, over] of [
+      [monthlyBill({ claimedBy: BOB }), {}],
+      [monthlyBill({ claimedBy: null }), {}],
+      [monthlyBill({ claimedBy: BOB }), { group: group({ coordinatorMemberId: ME }) }],
+      [monthlyBill({ claimedBy: BOB }), { group: home({ coordinatorMemberId: BOB }) }],
+    ]) {
+      const ctx = context(plan, over);
+      assert.equal(finaliseFor(ctx), false);
+      assert.equal(finaliseWithheld(ctx), false);
+      assert.equal(finaliseScope(ctx), null);
+      assert.deepEqual(finaliseReview(ctx, "1300", money), { error: FINALISE_MESSAGES.unavailable });
+    }
+  });
+
+  test("refused when it isn't clear which month's bill it is: a missing or impossible due date, a flag that isn't one, or no real month on screen", () => {
+    const unclear = [
+      ...[null, undefined, "", "2028-1-15", "2028-01-15T00:00:00Z", "15/01/2028", 20280115, "2028-02-30", "2027-02-29", "2028-13-01", "2028-00-10",
+        "2028-01-00", "1899-12-31", "9999-01-01"].map((dueOn) => [monthlyBill({ dueOn }), {}, `due ${JSON.stringify(dueOn)}`]),
+      ...[undefined, null, "true", 1].map((monthly) => [monthlyBill({ monthly }), {}, `monthly ${JSON.stringify(monthly)}`]),
+      ...["2026-13", "2026-00", "2026-12-01", "", "1899-12", "26-12"].map((month) => [monthlyBill(), { detail: detail(monthlyBill(), { month }) }, `month ${month}`]),
+    ];
+    for (const [plan, over, label] of unclear) {
+      const ctx = context(plan, over);
+      assert.equal(finaliseFor(ctx), false, label);
+      assert.equal(finaliseWithheld(ctx), true, label);
+      assert.equal(finaliseScope(ctx), null, label);
+      assert.deepEqual(finaliseReview(ctx, "1300", money), { error: FINALISE_MESSAGES.monthly }, label);
+    }
+    // A leap day is a real date.
+    assert.equal(finaliseFor(context(monthlyBill({ dueOn: "2028-02-29" }))), true);
+    assert.equal(dueText("2028-02-29"), "29 Feb 2028");
+    assert.equal(dueText("2027-02-29"), null);
+  });
+
+  test("a one-off's rules stay as they were, whatever its date says", () => {
+    for (const dueOn of [null, "2028-02-30", "2028-01-15"]) assert.equal(finaliseFor(context(estimate({ dueOn }))), true, String(dueOn));
+    const r = finalOf(context(estimate({ dueOn: "2028-01-15" })), "1300");
+    assert.equal(r.heading, "Electricity's total is R 1300,00");
+    assert.deepEqual([r.monthly, r.dueOn, r.dueText, r.figures.length, r.consequences.length], [false, "2028-01-15", null, 4, 3]);
+    assert.equal(finaliseScope(context(estimate())), null);
+  });
+
+  test("part paid: the month's due date with its year, old against final, paid and left, and that later months stay as they are", () => {
+    const ctx = context(monthlyBill());
+    const r = finalOf(ctx, "1300");
+    assert.deepEqual([r.planId, r.version, r.month, r.by, r.claimedBy, r.monthly, r.dueOn, r.dueText], [BILL, V, "2026-12", ME, ME, true, "2028-01-15", "15 Jan 2028"]);
+    assert.deepEqual([r.estimateMinor, r.totalMinor, r.paidMinor, r.leftMinor], [124000, 130000, 40000, 90000]);
+    assert.equal(r.heading, monthlyHeading("R 1300,00"));
+    assert.deepEqual(r.figures, ["Due: 15 Jan 2028", "Estimated: R 1240,00", "Final total: R 1300,00", "Paid so far: R 400,00", "Left to pay: R 900,00"]);
+    assert.deepEqual(r.consequences, [
+      "R 900,00 will be left to pay.",
+      "Only the bill due 15 Jan 2028 changes: the other months of Electricity keep their own figures.",
+      "Later months stay as they are, estimates included: this total isn't carried into them.",
+      "It stops being an estimate: payments can't go past the total after this.",
+      "Nothing is paid or recorded, and nobody owes anything. Payments already recorded stay.",
+    ]);
+    assert.equal(r.summary, `Check before saving: ${r.heading}. ${r.figures.map((f) => `${f}.`).join(" ")} ${r.consequences.join(" ")}`);
+    assert.equal(finaliseScope(ctx), "This is the bill due 15 Jan 2028. Only its total is confirmed: the other months stay as they are.");
+  });
+
+  test("exactly what's paid marks that month paid; a minor unit under what's paid is refused", () => {
+    const paid = finalOf(context(monthlyBill()), "400");
+    assert.equal(paid.leftMinor, 0);
+    assert.equal(paid.consequences[0], "That's all paid already, so the bill is marked paid.");
+    assert.deepEqual(finaliseReview(context(monthlyBill()), "399,99", money), { error: "R 400,00 is paid already. Confirm a total of at least that." });
+    const over = context(monthlyBill({ usedMinor: 130000, remainingMinor: -6000 }));
+    assert.deepEqual(finaliseReview(over, "1240", money), { error: "R 1300,00 is paid already. Confirm a total of at least that." });
+  });
+
+  test("the command names that month's bill by its own ID, against the month on screen: nothing about the series, no due date, no money", () => {
+    assert.deepEqual(finaliseCommand(finalOf(context(monthlyBill()), "1300"), id(9)), finaliseBody(id(9), 130000));
+  });
+
+  test("stale once it's another month's bill, stops repeating, moves on, or another account is reading it", () => {
+    const r = finalOf(context(monthlyBill()), "1300");
+    assert.equal(finaliseStale(r, context(monthlyBill())), false);
+    assert.equal(finaliseStale(r, context(monthlyBill({ dueOn: "2028-02-15" }))), true, "another month's bill, same version");
+    assert.equal(finaliseStale(r, context(monthlyBill({ monthly: false }))), true, "the series stopped");
+    assert.equal(finaliseStale(r, context(monthlyBill({ dueOn: null }))), true, "no clear month any more");
+    assert.equal(finaliseStale(r, context(monthlyBill(), { detail: detail(monthlyBill(), { month: "2027-01" }) })), true, "another month on screen");
+    assert.equal(finaliseStale(r, context(monthlyBill(), { detail: detail(monthlyBill(), { version: V + 1 }) })), true, "a newer version");
+    assert.equal(finaliseStale(r, context(monthlyBill({ usedMinor: 50000, remainingMinor: 74000 }))), true, "paid meanwhile");
+    assert.equal(finaliseStale(r, context(monthlyBill({ claimedBy: BOB }), { detail: detail(monthlyBill({ claimedBy: BOB }), { meId: BOB }) })), true, "another account");
+    // A one-off's review is stale against a bill that repeats, and back.
+    assert.equal(finaliseStale(finalOf(context(estimate()), "1300"), context(monthlyBill({ dueOn: "2026-12-24" }))), true);
+  });
+
+  test("sent once for that month alone: saved only when the ledger shows that month's bill confirmed; the months around it untouched", async () => {
+    const plan = monthlyBill();
+    const ledger = fakePlanning(plan, { others: MONTHS_AROUND });
+    const { made, finaliser, ctx } = finals({ plan, ledger });
+    const r = finalOf(ctx, "1300");
+    assert.deepEqual(await finaliser.submit(r), { kind: "done", review: r, operationId: made[0], version: V + 1 });
+    assert.deepEqual(ledger.state.calls.map((c) => c.body), [finaliseBody(made[0], 130000)]);
+    assert.deepEqual([ledger.state.plan.targetMinor, ledger.state.plan.estimated, ledger.state.plan.usedMinor, ledger.state.plan.dueOn], [130000, false, 40000, "2028-01-15"]);
+    assert.deepEqual(ledger.dto().items.slice(0, 2), MONTHS_AROUND, "other months keep their estimates");
+    assert.equal(finaliser.pending, null);
+  });
+
+  test("an answer showing another month's bill confirmed, or this one as another month's, is never called saved", async () => {
+    const confirmed = (dto, over = {}) => ({ ...dto, version: V + 1, items: dto.items.map((i) => (i.id === BILL ? { ...i, amountMinor: 130000, estimated: false, ...over } : i)) });
+    const shapes = [
+      // Same name, another month, confirmed instead: this one still an estimate.
+      (dto) => ({ ...dto, version: V + 1, items: dto.items.map((i) => (i.id === id(0xc2) ? { ...i, amountMinor: 130000, usedMinor: 40000, estimated: false } : i)) }),
+      (dto) => confirmed(dto, { dueOn: "2028-02-15" }),
+      (dto) => confirmed(dto, { dueOn: null }),
+      (dto) => confirmed(dto, { monthly: false }),
+      (dto) => ({ ...confirmed(dto), month: "2027-01" }),
+    ];
+    for (const shape of shapes) {
+      const plan = monthlyBill();
+      const ledger = fakePlanning(plan, { others: MONTHS_AROUND });
+      const { finaliser, ctx } = finals({ plan, ledger });
+      ledger.state.script.push({ status: 200, data: shape(ledger.dto()) });
+      assert.deepEqual(await finaliser.submit(finalOf(ctx, "1300")), { kind: "unconfirmed", message: FINALISE_MESSAGES.unconfirmed }, shape.toString());
+      assert.equal(finaliser.pending, null);
+    }
+    const plan = monthlyBill();
+    const ledger = fakePlanning(plan, { others: MONTHS_AROUND });
+    const { finaliser, ctx } = finals({ plan, ledger });
+    ledger.state.script.push({ status: 200, data: confirmed(ledger.dto()) });
+    assert.equal((await finaliser.submit(finalOf(ctx, "1300"))).kind, "done");
+  });
+
+  test("a lost reply: only the very same month's total goes again with its operation ID, applied once", async () => {
+    const plan = monthlyBill();
+    const ledger = fakePlanning(plan, { others: MONTHS_AROUND });
+    const { made, finaliser, ctx } = finals({ plan, ledger });
+    const r = finalOf(ctx, "1300");
+    ledger.state.script.push({ after: "network" });
+    assert.deepEqual(await finaliser.submit(r), { kind: "uncertain", message: FINALISE_MESSAGES.uncertain });
+    assert.deepEqual(finaliser.pending, r);
+    assert.equal(finaliser.pending.heading, monthlyHeading("R 1300,00"), "kept naming its month");
+    assert.throws(() => finaliser.submit(finalOf(context(monthlyBill({ dueOn: "2028-02-15" })), "1300")), /still waiting/);
+    assert.deepEqual(await finaliser.retry(), { kind: "done", review: r, operationId: made[0], version: V + 1 });
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual([b.body, b.headers], [a.body, a.headers]);
+    assert.equal(ledger.state.applied.length, 1);
+    assert.equal(made.length, 1);
+  });
+
+  test("the ledger moved on, refused it, or the caller lost their place: not saved, nothing kept, that month still an estimate", async () => {
+    const plan = monthlyBill();
+    const moved = finals({ plan, ledger: fakePlanning(plan) });
+    moved.ledger.state.version += 1;
+    assert.deepEqual(await moved.finaliser.submit(finalOf(moved.ctx, "1300")), { kind: "stale", message: FINALISE_MESSAGES.stale });
+
+    // Claimant on screen, released at the ledger at the same version: not the caller's to confirm.
+    const released = finals({ plan, ledger: fakePlanning({ ...plan, claimedBy: null }) });
+    assert.deepEqual(await released.finaliser.submit(finalOf(released.ctx, "1300")), { kind: "refused", message: "Confirm a bill total that covers payments to date." });
+
+    const removed = finals({ plan, ledger: fakePlanning(plan) });
+    removed.ledger.state.script.push({ status: 403, error: problem(403, "forbidden") });
+    assert.deepEqual(await removed.finaliser.submit(finalOf(removed.ctx, "1300")), { kind: "gone" });
+
+    for (const { ledger, finaliser } of [moved, released, removed]) {
+      assert.equal(finaliser.pending, null);
+      assert.equal(ledger.state.applied.length, 0);
+      assert.deepEqual([ledger.state.plan.estimated, ledger.state.plan.targetMinor], [true, 124000]);
+    }
   });
 });

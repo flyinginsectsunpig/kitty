@@ -12,8 +12,10 @@ import type { DetailContext } from "./planActions";
  * read names them are offered it; nothing else is ever taken for authority. Confirming moves no money: nothing is paid or
  * recorded, and nobody owes anything. The bill stops being an estimate, so payments can't go past its total after.
  *
- * Not offered on a bill that repeats monthly: the ledger copies the first bill of a series into the months still to come,
- * and the details can't tell whether this is that one, so its total could quietly become theirs.
+ * On a bill that repeats monthly it confirms that one month's bill alone: each month is its own record, and the ledger keeps
+ * the estimate a series' first bill replaces, so later months start from what they did before. Every bill shows in every
+ * month's plan, so which month's bill it is comes from its own due date, never the month on screen; one whose details don't
+ * say that clearly, on a real date, isn't offered.
  *
  * Each is confirmed first and sent once with its operation ID as the Idempotency-Key; one whose answer never came stays
  * frozen and only ever goes again as it was. It's called saved only once the ledger's own plan shows the total confirmed.
@@ -36,7 +38,7 @@ export const FINALISE_MESSAGES = {
   unavailable: "That can't be done on this bill.",
   amount: "Enter the bill's total, more than zero.",
   big: "That amount is more than Kitty can keep.",
-  monthly: "This bill repeats every month: confirming its total isn't offered here, as it could change the months still to come.",
+  monthly: "This bill repeats every month, but its details don't say clearly which month's bill it is, so its total can't be confirmed here. Refresh to check.",
   stale: "The bill changed. Check it and confirm again.",
   uncertain: "Kitty didn't confirm it. It may already be saved: send the very same one again (never saved twice), or refresh to check.",
   busy: "Still saving that. Try again in a moment.",
@@ -45,28 +47,67 @@ export const FINALISE_MESSAGES = {
 
 const minor = (v: unknown): v is number => Number.isSafeInteger(v);
 
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+/** The years the ledger takes a date or month in. */
+const year = (y: number) => y >= 1900 && y <= 9998;
+
+/** "15 Jan 2028" for a real calendar date YYYY-MM-DD the ledger could hold, or null: never a guess at one that isn't. */
+export function dueText(date: unknown): string | null {
+  const m = typeof date === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) : null;
+  if (!m) return null;
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (!year(y) || mo < 1 || mo > 12 || d < 1 || d > new Date(Date.UTC(y, mo, 0)).getUTCDate()) return null;
+  return `${d} ${MONTHS[mo - 1]} ${y}`;
+}
+
+/** A YYYY-MM month the ledger takes. */
+function monthOk(month: unknown): boolean {
+  const m = typeof month === "string" ? /^(\d{4})-(\d{2})$/.exec(month) : null;
+  return m !== null && year(Number(m[1])) && Number(m[2]) >= 1 && Number(m[2]) <= 12;
+}
+
+/**
+ * Whether it's clear which bill this is: a one-off is itself; one that repeats is the month's bill its own due date names,
+ * a real date, read against a real month on screen (which can be any month: every bill shows in every month's plan).
+ */
+function identified(ctx: DetailContext): boolean {
+  const p = ctx.plan;
+  if (p.monthly === false) return true;
+  return p.monthly === true && dueText(p.dueOn) !== null && monthOk(ctx.month);
+}
+
 /** Whether the caller is the household's coordinator, by the group as last read: never assumed. */
 function coordinates(ctx: DetailContext): boolean {
   return ctx.household && typeof ctx.coordinatorId === "string" && ctx.coordinatorId === ctx.meId;
 }
 
-/** An open estimated bill, once, with whole figures: everything but who's asking. */
+/** The ledger's own: the bill's claimant, or the coordinator. */
+function entitled(ctx: DetailContext): boolean {
+  return (typeof ctx.plan.claimedBy === "string" && ctx.plan.claimedBy === ctx.meId) || coordinates(ctx);
+}
+
+/** An open estimated bill, clearly itself, with whole figures: everything but who's asking. */
 function estimate(ctx: DetailContext): boolean {
   const p = ctx.plan;
-  return p.kind === "bill" && !p.closed && p.estimated === true && p.monthly !== true && minor(p.targetMinor) && p.targetMinor > 0 &&
+  return p.kind === "bill" && !p.closed && p.estimated === true && identified(ctx) && minor(p.targetMinor) && p.targetMinor > 0 &&
     minor(p.usedMinor) && p.usedMinor >= 0;
 }
 
 /** Whether the caller may confirm this bill's total, by the ledger's rules and only what's proven: its claimant or the coordinator. */
 export function finaliseFor(ctx: DetailContext): boolean {
-  return estimate(ctx) && ((typeof ctx.plan.claimedBy === "string" && ctx.plan.claimedBy === ctx.meId) || coordinates(ctx));
+  return estimate(ctx) && entitled(ctx);
 }
 
-/** A monthly estimate the caller would otherwise be offered: said why not, rather than left out unexplained. */
+/** A repeating estimate the caller would otherwise be offered, but whose month isn't clear: said why not, rather than left out unexplained. */
 export function finaliseWithheld(ctx: DetailContext): boolean {
   const p = ctx.plan;
-  return p.kind === "bill" && !p.closed && p.estimated === true && p.monthly === true &&
-    ((typeof p.claimedBy === "string" && p.claimedBy === ctx.meId) || coordinates(ctx));
+  return p.kind === "bill" && !p.closed && p.estimated === true && !identified(ctx) && entitled(ctx);
+}
+
+/** On the total's form for a monthly bill: which month's bill it is, and that the others stay as they are. Null for a one-off. */
+export function finaliseScope(ctx: DetailContext): string | null {
+  if (!finaliseFor(ctx) || ctx.plan.monthly !== true) return null;
+  return `This is the bill due ${dueText(ctx.plan.dueOn)}. Only its total is confirmed: the other months stay as they are.`;
 }
 
 /** Everything the person confirms before anything is sent. */
@@ -79,15 +120,19 @@ export type FinaliseReview = {
   by: string;
   claimedBy: string | null;
   currency: string;
+  /** Which bill: whether it repeats, its own due date as on screen, and that date shown with its year (monthly only, else null). */
+  monthly: boolean;
+  dueOn: string | null;
+  dueText: string | null;
   /** The estimate it replaces, the total confirmed, what's paid so far and what will be left. */
   estimateMinor: number;
   totalMinor: number;
   paidMinor: number;
   leftMinor: number;
   totalText: string;
-  /** "Electricity's total is R 1 312,40". */
+  /** "Electricity's total is R 1 312,40"; for a monthly bill "The total of Electricity due 15 Jan 2028 is R 1 312,40". */
   heading: string;
-  /** Estimate, total, paid and left, as shown. */
+  /** Estimate, total, paid and left, as shown; a monthly bill's due date first. */
   figures: string[];
   consequences: string[];
   /** All of it, read out as one. */
@@ -110,30 +155,44 @@ export function finaliseReview(ctx: DetailContext, typed: string, money: Finalis
   const left = total - paid;
   const title = p.title.trim() || "this bill";
   const totalText = show(total);
-  const heading = `${title}'s total is ${totalText}`;
-  const figures = [`Estimated: ${show(estimateMinor)}`, `Final total: ${totalText}`, `Paid so far: ${show(paid)}`, `Left to pay: ${show(left)}`];
+  // Offered on a monthly bill only with a real due date: that's the one month it names.
+  const due = p.monthly ? dueText(p.dueOn) : null;
+  const heading = due === null ? `${title}'s total is ${totalText}` : `The total of ${title} due ${due} is ${totalText}`;
+  const figures = [
+    ...(due === null ? [] : [`Due: ${due}`]),
+    `Estimated: ${show(estimateMinor)}`, `Final total: ${totalText}`, `Paid so far: ${show(paid)}`, `Left to pay: ${show(left)}`,
+  ];
   const consequences = [
     left === 0 ? "That's all paid already, so the bill is marked paid." : `${show(left)} will be left to pay.`,
+    ...(due === null ? [] : [
+      `Only the bill due ${due} changes: the other months of ${title} keep their own figures.`,
+      "Later months stay as they are, estimates included: this total isn't carried into them.",
+    ]),
     "It stops being an estimate: payments can't go past the total after this.",
     "Nothing is paid or recorded, and nobody owes anything. Payments already recorded stay.",
   ];
   return {
     planId: p.id, version: ctx.version, month: ctx.month, by: ctx.meId, claimedBy: p.claimedBy ?? null, currency: ctx.currency,
+    monthly: p.monthly, dueOn: p.dueOn ?? null, dueText: due,
     estimateMinor, totalMinor: total, paidMinor: paid, leftMinor: left, totalText, heading, figures, consequences,
     summary: [`Check before saving: ${heading}.`, ...figures.map((f) => `${f}.`), ...consequences].join(" "),
   };
 }
 
-/** A confirmed total goes only against the bill as it's on screen: otherwise the person confirms again. */
+/** A confirmed total goes only against the bill as it's on screen, the same month's bill included: otherwise the person confirms again. */
 export function finaliseStale(review: FinaliseReview, ctx: DetailContext): boolean {
   const p = ctx.plan;
   return review.planId !== p.id || review.version !== ctx.version || review.month !== ctx.month || review.by !== ctx.meId || !finaliseFor(ctx) ||
-    review.claimedBy !== (p.claimedBy ?? null) || review.estimateMinor !== p.targetMinor || review.paidMinor !== p.usedMinor || review.currency !== ctx.currency;
+    review.claimedBy !== (p.claimedBy ?? null) || review.estimateMinor !== p.targetMinor || review.paidMinor !== p.usedMinor || review.currency !== ctx.currency ||
+    review.monthly !== p.monthly || review.dueOn !== (p.dueOn ?? null);
 }
 
 export type FinaliseCommand = Schemas["PlanCommand"];
 
-/** The PlanCommand as it's sent: this bill's total, against the version and month confirmed, and nothing else. */
+/**
+ * The PlanCommand as it's sent: this bill's total, against the version and month confirmed, and nothing else. A monthly
+ * bill's month is its own ID; monthly, estimated and pooled are the command's defaults, which a finalise doesn't read.
+ */
 export function finaliseCommand(review: FinaliseReview, operationId: string): FinaliseCommand {
   return {
     id: operationId, version: review.version, month: review.month, action: "finalise", itemId: review.planId,
@@ -167,10 +226,11 @@ function answer(reply: Reply, review: FinaliseReview, operationId: string): Fina
   const { data, error, response } = reply;
   const status = response.status;
   if (response.ok && data) {
-    // The ledger's own plan after the write: this bill, no longer an estimate, at exactly the total and payments confirmed.
+    // The ledger's own plan after the write, for the month sent: this bill (the same month's, when it repeats), no longer an
+    // estimate, at exactly the total and payments confirmed. Another month's bill of the same name is never taken for it.
     const bill = Array.isArray(data.items) ? data.items.find((i) => i.id === review.planId) : undefined;
     const confirmed = bill !== undefined && bill.kind === "bill" && bill.estimated === false && bill.amountMinor === review.totalMinor &&
-      bill.usedMinor === review.paidMinor;
+      bill.usedMinor === review.paidMinor && bill.monthly === review.monthly && (bill.dueOn ?? null) === review.dueOn && data.month === review.month;
     if (confirmed && minor(data.version) && data.version > review.version) return { kind: "done", review, operationId, version: data.version };
     return { kind: "unconfirmed", message: FINALISE_MESSAGES.unconfirmed };
   }

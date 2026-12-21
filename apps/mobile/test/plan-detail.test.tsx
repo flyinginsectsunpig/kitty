@@ -1237,8 +1237,8 @@ describe("confirming an estimated bill's total", () => {
     expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy();
   });
 
-  test("a monthly estimate isn't offered, and says why", async () => {
-    await mount(planServer(estimate({ monthly: true })));
+  test.each([["no due date", null], ["an impossible due date", "2099-02-30"]])("a monthly estimate with %s isn't offered, and says why", async (_, dueOn) => {
+    await mount(planServer(estimate({ monthly: true, dueOn })));
     expect(await screen.findByText(FINALISE_MESSAGES.monthly)).toBeTruthy();
     expect(screen.getByLabelText("Repeats: Every month")).toBeTruthy();
     expect(screen.queryByRole("button", { name: TOTAL })).toBeNull();
@@ -1424,6 +1424,181 @@ describe("confirming an estimated bill's total", () => {
     await act(() => new Promise<void>((r) => setTimeout(r, 0)));
     expect(screen.queryByText(/^Saved: /)).toBeNull();
     expect(screen.queryByText("Your total is waiting for an answer.")).toBeNull();
+    expect(server.posts()).toHaveLength(1);
+  });
+});
+
+describe("confirming one month of a monthly estimated bill", () => {
+  const TOTAL = "Confirm the total";
+  /** January 2099's Electricity, estimated at R 1 240,00 with R 400,00 paid, claimed by Alice, read on December 2026's plan. */
+  const january = (over: Partial<PlanResource> = {}) =>
+    bill({ monthly: true, estimated: true, claimedBy: ME, usedMinor: 40000, remainingMinor: 84000, dueOn: "2099-01-15", ...over });
+  const heading = (minor: number, due = "15 Jan 2099") => `The total of Electricity due ${due} is ${R(minor)}`;
+  const LATER = [
+    "Only the bill due 15 Jan 2099 changes: the other months of Electricity keep their own figures.",
+    "Later months stay as they are, estimates included: this total isn't carried into them.",
+  ];
+
+  async function reviewingTotal(typed: string) {
+    await fireEvent.press(screen.getByRole("button", { name: TOTAL }));
+    expect(await screen.findByRole("header", { name: TOTAL })).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Final total"), typed);
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+  }
+
+  test("part paid, by its claimant: its own due date with the year, then that month alone confirmed and saved once the ledger shows it", async () => {
+    const server = planServer(january());
+    await mount(server);
+    await opened(server, "Electricity");
+    // The plan read is December 2026's; the bill says which month's it is by its own due date.
+    for (const label of ["Due: 15 Jan 2099", "Repeats: Every month", `Estimated bill: ${R(124000)}`]) expect(screen.getByLabelText(label)).toBeTruthy();
+    expect(screen.getByText("Each month of this bill is its own. This is the one due 15 Jan 2099.")).toBeTruthy();
+    expect(screen.queryByText(FINALISE_MESSAGES.monthly)).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: TOTAL }));
+    expect(screen.getByText("This is the bill due 15 Jan 2099. Only its total is confirmed: the other months stay as they are.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    await reviewingTotal("1300");
+    for (const line of [heading(130000), "Due: 15 Jan 2099", `Estimated: ${R(124000)}`, `Final total: ${R(130000)}`, `Paid so far: ${R(40000)}`,
+      `Left to pay: ${R(90000)}`, `${R(90000)} will be left to pay.`, ...LATER, "Nothing is paid or recorded, and nobody owes anything. Payments already recorded stay."]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(`Saved: ${heading(130000)}.`)).toBeTruthy();
+    const [call] = server.posts();
+    expect(server.posts()).toHaveLength(1);
+    // That month's bill by its own ID, against the month on screen: nothing about the series, no due date, no money.
+    expect(call!.body).toEqual({ id: call!.body.id, version: 7, month: "2026-12", action: "finalise", itemId: BILL, amountMinor: 130000,
+      monthly: false, estimated: false, pooled: false });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    expect(await screen.findByLabelText(`Bill: ${R(130000)}`)).toBeTruthy();
+    for (const fact of [`Paid so far: ${R(40000)}`, `Left to pay: ${R(90000)}`, "Due: 15 Jan 2099", "Repeats: Every month", "Claimed by: You"]) {
+      expect(screen.getByLabelText(fact)).toBeTruthy();
+    }
+    expect(screen.queryByRole("button", { name: TOTAL })).toBeNull();
+    expect(queue.has("alice")).toBe(false); // no money moved
+  });
+
+  test("the household's coordinator, on Bob's claim: exactly what's paid marks that month paid", async () => {
+    const server = planServer(january({ claimedBy: BOB }), { kind: "household" });
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("400");
+    expect(screen.getByText("That's all paid already, so the bill is marked paid.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(40000)}` }));
+    expect(await screen.findByLabelText(`Electricity, Paid, ${R(40000)} paid`)).toBeTruthy();
+    expect(server.posts().map((c) => c.body.action)).toEqual(["finalise"]);
+    expect(server.state.plan.claimedBy).toBe(BOB);
+  });
+
+  test("under what's paid is refused before any review or request", async () => {
+    const server = planServer(january());
+    await mount(server);
+    await opened(server, "Electricity");
+    await fireEvent.press(screen.getByRole("button", { name: TOTAL }));
+    await fireEvent.changeText(screen.getByLabelText("Final total"), "399,99");
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    expect(await screen.findByText(`${R(40000)} is paid already. Confirm a total of at least that.`)).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+    expect(server.posts()).toHaveLength(0);
+  });
+
+  test.each([["Bob's claim", BOB], ["nobody's claim", null]])("never offered on %s to a member who doesn't coordinate, and nothing said", async (_, claimedBy) => {
+    await mount(planServer(january({ claimedBy })));
+    expect(await screen.findByRole("header", { name: "Electricity" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: TOTAL })).toBeNull();
+    expect(screen.queryByText(FINALISE_MESSAGES.monthly)).toBeNull();
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy();
+  });
+
+  test("a lost reply: only the very same month's total goes again with its operation ID, and it's saved once", async () => {
+    const server = planServer(january());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    server.state.loseNextReply = true;
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(FINALISE_MESSAGES.uncertain)).toBeTruthy();
+    expect(screen.getByText(heading(130000))).toBeTruthy(); // naming its month, as it was
+    expect(screen.getByText("Due: 15 Jan 2099")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same again" }));
+    expect(await screen.findByText(`Saved: ${heading(130000)}.`)).toBeTruthy();
+    const [first, second] = server.posts();
+    expect(server.posts()).toHaveLength(2);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.activity.filter((e) => e.action === "finalise")).toHaveLength(1);
+  });
+
+  test("another month's bill on screen since the review: nothing sent; confirmed again, naming the month it is now", async () => {
+    const server = planServer(january());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    server.state.version = 8;
+    server.state.plan = { ...server.state.plan, dueOn: "2099-02-15" };
+    await act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(FINALISE_MESSAGES.stale)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    expect(await screen.findByText(heading(130000, "15 Feb 2099"))).toBeTruthy();
+    expect(screen.getByText("Due: 15 Feb 2099")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000, "15 Feb 2099")}` }));
+    expect(await screen.findByText(`Saved: ${heading(130000, "15 Feb 2099")}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.posts()[0]!.body.version).toBe(8);
+  });
+
+  test("an answer showing this bill as another month's is never called saved; the bill is read again", async () => {
+    const server = planServer(january());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    const p = server.state.plan;
+    server.state.refuseNext = { status: 200, body: { version: 8, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, reminders: false,
+      removedIds: [], missingRates: 0, activity: [], items: [{ id: BILL, kind: "bill", title: p.title, category: p.category, amountMinor: 130000, usedMinor: 40000,
+        remainingMinor: 90000, dueOn: "2099-02-15", monthly: true, estimated: false, claimedBy: ME, holderId: null, closed: false }] } };
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText(FINALISE_MESSAGES.unconfirmed)).toBeTruthy();
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    await waitFor(() => expect(server.planGets()).toBe(3));
+    expect(screen.getByLabelText(`Estimated bill: ${R(124000)}`)).toBeTruthy();
+    expect(screen.queryByText("Your total is waiting for an answer.")).toBeNull();
+  });
+
+  test("refused by the ledger (no longer the caller's to confirm): its reason, nothing kept, that month still an estimate", async () => {
+    const server = planServer(january());
+    server.state.refuseNext = { status: 400, body: { title: "validation_failed", code: "validation_failed", detail: "Confirm a bill total that covers payments to date." } };
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    expect(await screen.findByText("Confirm a bill total that covers payments to date.")).toBeTruthy();
+    expect(screen.queryByText("Your total is waiting for an answer.")).toBeNull();
+    expect(server.state.plan.estimated).toBe(true);
+  });
+
+  test("another account signs in while it's out: its answer shows nowhere", async () => {
+    const server = planServer(january());
+    const { switchTo } = await mount(server);
+    await opened(server, "Electricity");
+    await reviewingTotal("1300");
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: ${heading(130000)}` }));
+    await waitFor(() => expect(server.posts()).toHaveLength(1));
+    await switchTo("bob");
+    expect(await screen.findByRole("button", { name: "Record a payment" })).toBeTruthy();
+    await act(async () => release());
+    await waitFor(() => expect(server.state.answered).toBeGreaterThan(0));
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(screen.queryByText(/^Saved: /)).toBeNull();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
     expect(server.posts()).toHaveLength(1);
   });
 });
