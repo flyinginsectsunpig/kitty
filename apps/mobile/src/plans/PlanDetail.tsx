@@ -1,0 +1,394 @@
+import type { GroupDto, LedgerClient } from "@kitty/api-client";
+import { PlanRequestError, planResources, type PlanResourceDetail } from "@kitty/core";
+import { formatMoney, parseMoney, previewSplit } from "@kitty/money";
+import { randomUUID } from "expo-crypto";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ActivityIndicator, Text, View } from "react-native";
+import { AmountInput } from "../components/AmountInput";
+import { Button } from "../components/Button";
+import { Chips } from "../components/Chips";
+import { ErrorBanner } from "../components/ErrorBanner";
+import { Card, Screen } from "../components/Screen";
+import { useLivePlan } from "../hooks/useLivePlan";
+import { usePullToRefresh } from "../hooks/usePullToRefresh";
+import { useLedger } from "../ledger";
+import { useOffline } from "../offline/OfflineProvider";
+import { font, makeStyles, radius, space } from "../theme";
+import {
+  ACTION_NAMES,
+  actionsFor,
+  createActionSubmitter,
+  detailContext,
+  detailView,
+  MESSAGES,
+  newDraft,
+  PAID_AS_NAMES,
+  paidAsOptions,
+  review,
+  shareLine,
+  stale,
+  type ActionDraft,
+  type ActionKind,
+  type ActionMoney,
+  type ActionOutcome,
+  type ActionReview,
+  type DetailContext,
+} from "./planActions";
+import { localDay, type PlanReactions } from "./planFeed";
+import { planReactions, PotBar } from "./PlannerKitty";
+
+const money: ActionMoney = {
+  parse: parseMoney,
+  format: (minor, currency) => formatMoney(minor, currency),
+  split: (totalMinor, participants) => previewSplit(totalMinor, "shares", participants),
+};
+
+const kindOf = (e: unknown) => (e instanceof PlanRequestError ? e.kind : "network");
+const messageOf = (e: unknown) => (e instanceof PlanRequestError ? e.message : new PlanRequestError("network", 0, undefined, undefined).message);
+
+/** The group, its members, kind and currency, failing as the plan client does. */
+async function readGroup(ledger: LedgerClient, groupId: string): Promise<GroupDto> {
+  let reply;
+  try {
+    reply = await ledger.GET("/groups/{groupId}", { params: { path: { groupId } } });
+  } catch (cause) {
+    throw new PlanRequestError("network", 0, undefined, undefined, cause);
+  }
+  if (reply.data) return reply.data;
+  const status = reply.response.status;
+  throw new PlanRequestError(status === 403 ? "forbidden" : status === 404 ? "not-found" : "http", status, undefined, undefined);
+}
+
+const KIND_NAMES = { pot: "Pot", bill: "Bill", budget: "Budget" } as const;
+const AMOUNT_LABELS: Record<ActionKind, string> = { contribute: "Amount to add", pledge: "Amount to pledge", pay: "Amount paid" };
+
+export type PlanDetailProps = {
+  groupId: string;
+  planId: string;
+  /** Said under the title; the feed already knows it. */
+  groupName?: string;
+  /** Where confirmed saves go; the app's one queue by default. */
+  reactions?: PlanReactions;
+};
+
+/**
+ * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
+ * pledging or paying where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
+ * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
+ * once, for Kitty to react to on the feed.
+ */
+export function PlanDetail(props: PlanDetailProps) {
+  const { userKey } = useOffline();
+  // A new account or plan is a new screen: no form, review, pending write or error carries over, and replies to the last
+  // one's requests land on a screen that's gone.
+  return <DetailScreen key={`${userKey}:${props.groupId}:${props.planId}`} {...props} />;
+}
+
+function DetailScreen({ groupId, planId, groupName, reactions = planReactions }: PlanDetailProps) {
+  const styles = useStyles();
+  const ledger = useLedger();
+  const { userKey, online } = useOffline();
+  const plans = useMemo(() => planResources(ledger, groupId, randomUUID), [ledger, groupId]);
+
+  const [ctx, setCtx] = useState<DetailContext | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [gone, setGone] = useState(false);
+  const [draft, setDraft] = useState<ActionDraft | null>(null);
+  const [action, setAction] = useState<ActionReview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
+  const shown = useRef(-1); // the version on screen: older answers never replace it
+  const group = useRef<GroupDto | null>(null);
+  const latest = useRef(0);
+  const alive = useRef(true);
+  const reachable = useRef(online);
+  // One per screen, so an action sent without an answer stays the one to send again, however often the review closes.
+  const [submitter] = useState(() =>
+    userKey === null
+      ? null
+      : createActionSubmitter({ plans, groupId, planId, user: userKey, online: () => reachable.current, confirm: (signal) => reactions.confirm(signal) }),
+  );
+
+  useEffect(() => {
+    reachable.current = online;
+  }, [online]);
+
+  const goneNow = useCallback(() => {
+    shown.current = Number.MAX_SAFE_INTEGER; // nothing more of this plan shows
+    setCtx(null);
+    setGone(true);
+    setDraft(null);
+    setAction(null);
+  }, []);
+
+  /** Shows `detail` unless a newer copy is already up, against `fresh` or the group last read. */
+  const show = useCallback((detail: PlanResourceDetail, fresh?: GroupDto) => {
+    if (!alive.current || detail.version < shown.current) return;
+    const g = fresh ?? group.current;
+    if (!g) return;
+    const next = detailContext(groupId, detail, g);
+    if ("problem" in next) {
+      if (next.problem === "gone") return goneNow();
+      setCtx(null);
+      setLoadError(MESSAGES.currency);
+      return;
+    }
+    group.current = g;
+    shown.current = detail.version;
+    setCtx(next);
+    setLoadError(null);
+  }, [groupId, goneNow]);
+
+  const load = useCallback(async () => {
+    const request = ++latest.current;
+    const current = () => alive.current && request === latest.current;
+    try {
+      const [detail, g] = await Promise.all([plans.get(planId), readGroup(ledger, groupId)]);
+      if (!current()) return;
+      show(detail, g);
+    } catch (e) {
+      if (!current()) return;
+      const kind = kindOf(e);
+      if (kind === "forbidden" || kind === "not-found") return goneNow();
+      setLoadError(messageOf(e));
+    }
+  }, [plans, planId, ledger, groupId, show, goneNow]);
+
+  // Keyed by account, group and plan (PlanDetail), so this runs once per screen: it starts from nothing.
+  useEffect(() => {
+    alive.current = true;
+    void load();
+    return () => {
+      alive.current = false;
+      submitter?.close();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useLivePlan(groupId, (version) => {
+    if (version === null || version > shown.current) void load();
+  }, !gone);
+
+  const pull = usePullToRefresh(load);
+
+  const begin = (kind: ActionKind) => {
+    setSaved(null);
+    setError(null);
+    setAction(null);
+    setDraft(newDraft(kind));
+  };
+
+  const change = (next: Partial<ActionDraft>) => {
+    setError(null);
+    setDraft((d) => (d ? { ...d, ...next } : d));
+  };
+
+  const toReview = () => {
+    if (!ctx || !draft) return;
+    const checked = review(ctx, draft, money, localDay(new Date()));
+    if ("error" in checked) return setError(checked.error);
+    setError(null);
+    setAction(checked);
+  };
+
+  const settle = (result: ActionOutcome) => {
+    setPending(submitter?.pending != null);
+    switch (result.kind) {
+      case "done":
+        show(result.detail); // the ledger's figures straight away
+        setAction(null);
+        setDraft(null);
+        setSaved(`Saved: ${result.review.heading}.`);
+        return;
+      case "gone":
+        return goneNow();
+      case "uncertain":
+      case "offline":
+        return setError(result.message);
+      case "stale":
+        setAction(null);
+        setError(result.message);
+        return void load();
+      case "refused":
+        setAction(null);
+        return setError(result.message);
+      case "closed":
+        return;
+    }
+  };
+
+  const confirm = async () => {
+    if (!ctx || !action || !submitter || sending || submitter.sending) return;
+    setError(null);
+    if (!submitter.pending) {
+      // A new action: only against the plan as it's on screen, with a connection.
+      if (!online) return setError(MESSAGES.offline);
+      if (stale(action, ctx.version)) return settle({ kind: "stale", message: MESSAGES.stale });
+    }
+    setSending(true);
+    try {
+      const result = await (submitter.pending ? submitter.retry() : submitter.submit(action));
+      if (alive.current) settle(result);
+    } finally {
+      if (alive.current) setSending(false);
+    }
+  };
+
+  if (gone) {
+    return (
+      <Screen>
+        <View style={styles.center} accessibilityRole="alert">
+          <Text style={styles.muted}>{MESSAGES.gone}</Text>
+        </View>
+      </Screen>
+    );
+  }
+
+  if (!ctx) {
+    return (
+      <Screen>
+        {loadError ? (
+          <View style={styles.center}>
+            <ErrorBanner message={loadError} />
+            <Button title="Try again" variant="secondary" onPress={() => void load()} />
+          </View>
+        ) : (
+          <View style={styles.center}>
+            <ActivityIndicator accessibilityLabel="Loading the plan" />
+          </View>
+        )}
+      </Screen>
+    );
+  }
+
+  const view = detailView(ctx, money, localDay(new Date()));
+  const can = actionsFor(ctx);
+  const waiting = submitter?.pending ?? null;
+
+  return (
+    <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
+      <Text accessibilityRole="header" style={styles.title}>{view.title}</Text>
+      <Text style={styles.small}>{[KIND_NAMES[view.kind], groupName].filter(Boolean).join(" · ")}</Text>
+      {loadError && <ErrorBanner message={loadError} />}
+
+      <View style={styles.card} accessible accessibilityLabel={view.label}>
+        <Text style={styles.small}>{view.status}</Text>
+        <Text style={styles.amount}>{view.headline.amount}</Text>
+        <Text style={styles.body}>{view.headline.note}</Text>
+        {view.progress && <PotBar fraction={view.progress.fraction} pencil={null} timing={null} />}
+      </View>
+
+      <View style={styles.card}>
+        {view.facts.map((f, i) => (
+          <View key={f.label} style={[styles.fact, i > 0 && styles.line]} accessible accessibilityLabel={`${f.label}: ${f.value}`}>
+            <Text style={styles.small}>{f.label}</Text>
+            <Text style={styles.body}>{f.value}</Text>
+          </View>
+        ))}
+      </View>
+      {view.notes.map((n) => (
+        <Text key={n} style={styles.small}>{n}</Text>
+      ))}
+
+      {(can.length > 0 || waiting !== null || saved !== null) && (
+        <Card>
+          {saved && <Text style={styles.body} accessibilityLiveRegion="polite">{saved}</Text>}
+          {action ? (
+            <>
+              <Text accessibilityRole="header" style={styles.heading}>Check before saving</Text>
+              <View accessible accessibilityLabel={action.summary} style={styles.field}>
+                <Text style={styles.amount}>{action.amountText}</Text>
+                <Text style={styles.small}>{action.currency}</Text>
+                <Text style={styles.body}>{action.heading}</Text>
+                {action.consequences.map((c, i) => <Text key={i} style={styles.body}>{c}</Text>)}
+                {action.shares?.map((l) => <Text key={l.id} style={styles.small}>{shareLine(l)}</Text>)}
+              </View>
+              <ErrorBanner message={error} />
+              {pending ? (
+                <>
+                  <Button title="Send it again" accessibilityLabel="Send the same again" onPress={() => void confirm()} busy={sending} />
+                  <Button title="Close" variant="secondary" onPress={() => setAction(null)} disabled={sending} />
+                </>
+              ) : (
+                <>
+                  <Button title={`Confirm ${action.amountText}`} accessibilityLabel={`Confirm: ${action.heading}`} onPress={() => void confirm()} busy={sending} />
+                  <Button title="Back" variant="secondary" onPress={() => setAction(null)} disabled={sending} />
+                </>
+              )}
+            </>
+          ) : draft ? (
+            <>
+              <Text accessibilityRole="header" style={styles.heading}>{ACTION_NAMES[draft.kind]}</Text>
+              <View style={styles.field}>
+                <Text style={styles.small}>{`${AMOUNT_LABELS[draft.kind]} (${ctx.currency})`}</Text>
+                <AmountInput label={AMOUNT_LABELS[draft.kind]} currency={ctx.currency} value={draft.amount} onChange={(amount) => change({ amount })} style={styles.input} />
+              </View>
+              {draft.kind === "pay" && (
+                <Chips label="Who is it for?" options={paidAsOptions(ctx)} value={draft.paidAs} onChange={(paidAs) => change({ paidAs })} render={(o) => PAID_AS_NAMES[o]} />
+              )}
+              <ErrorBanner message={error} />
+              <Button title="Review" onPress={toReview} />
+              <Button title="Cancel" variant="secondary" onPress={() => { setDraft(null); setError(null); }} />
+            </>
+          ) : (
+            <>
+              <ErrorBanner message={error} />
+              {can.map((k) => (
+                <Button key={k} title={ACTION_NAMES[k]} onPress={() => begin(k)} disabled={!online || waiting !== null} />
+              ))}
+              {waiting !== null && (
+                <>
+                  <Text style={styles.small}>Your last one is waiting for an answer.</Text>
+                  <Button title="Check it" accessibilityLabel="Check the one waiting for an answer" variant="secondary" onPress={() => setAction(waiting)} />
+                </>
+              )}
+              {!online && <Text style={styles.small}>{MESSAGES.offline}</Text>}
+            </>
+          )}
+        </Card>
+      )}
+
+      <Card>
+        <Text accessibilityRole="header" style={styles.heading}>History</Text>
+        {view.history.length === 0 ? (
+          <Text style={styles.small}>Nothing recorded yet.</Text>
+        ) : (
+          view.history.map((h) => (
+            <View key={h.id} style={styles.entry} accessible accessibilityLabel={h.label}>
+              <Text style={[styles.body, h.reversed && styles.reversed]}>{h.text}</Text>
+              <Text style={styles.small}>{[h.date, h.reversed ? "Reversed" : null].filter(Boolean).join(" · ")}</Text>
+            </View>
+          ))
+        )}
+      </Card>
+    </Screen>
+  );
+}
+
+const useStyles = makeStyles((c) => ({
+  center: { gap: space.md, paddingVertical: space.xxl, alignItems: "stretch", justifyContent: "center" },
+  title: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  heading: { fontSize: font.lg, fontWeight: "700", color: c.text },
+  amount: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  muted: { color: c.muted, fontSize: font.base, textAlign: "center" },
+  body: { fontSize: font.base, color: c.text },
+  small: { fontSize: font.sm, color: c.muted },
+  card: { backgroundColor: c.card, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, padding: space.lg, gap: space.xs },
+  fact: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.md, minHeight: 40, flexWrap: "wrap" },
+  line: { borderTopWidth: 1, borderColor: c.border },
+  field: { gap: space.xs },
+  entry: { gap: 2, paddingVertical: space.xs },
+  reversed: { textDecorationLine: "line-through", color: c.muted },
+  input: {
+    minHeight: 48,
+    borderWidth: 1,
+    borderColor: c.fieldBorder,
+    borderRadius: radius.field,
+    paddingHorizontal: space.md,
+    fontSize: font.base,
+    color: c.text,
+    backgroundColor: c.card,
+  },
+}));

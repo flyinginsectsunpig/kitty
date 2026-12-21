@@ -19,6 +19,7 @@ import { readCache, writeCache } from "../offline/cache";
 import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, radius, space, useColors } from "../theme";
 import { ListScreen } from "./ListScreen";
+import { PlanDetail } from "./PlanDetail";
 import {
   createFeedLoader, FEED_MESSAGES, findRow, keyOf, localDay, planFeed, PLANS_CACHE, withConfirmed, type FeedRow, type PlanReactions,
   type PlanTarget,
@@ -104,8 +105,13 @@ export type PlansScreenProps = {
   /** A plan to open once the feed has it (Home's Next up): both, or neither. */
   groupId?: string;
   planId?: string;
-  /** Opens a plan that isn't a list. Until its details screen exists, the group's planning board opens. */
+  /** Opens a plan that isn't a list. Without it, `inlineDetails` decides. */
   onOpenPlan?: (target: PlanTarget) => void;
+  /**
+   * A pot, bill or budget opens right here in its details (PlanDetail), as a list does, with a way back. Without it, or
+   * when `onOpenPlan` is given, they open as before: `onOpenPlan`, else the group's planning board.
+   */
+  inlineDetails?: boolean;
   /** Starts a plan. Until that flow exists, the person picks one of their groups' planning boards (or starts a group). */
   onStartPlan?: () => void;
   /** The target was opened, or found missing: it isn't opened again. */
@@ -129,8 +135,8 @@ export default function PlansRoute() {
 
 /**
  * Every plan I'm in across my groups (phase 5): Needs you, then On track, as the ledger orders them. A list opens right
- * here, with a way back (Android's back too); other plans open through `onOpenPlan`. After a save the ledger confirmed,
- * Kitty reacts on its row, once.
+ * here, with a way back (Android's back too), and so do other plans' details with `inlineDetails`; otherwise they open
+ * through `onOpenPlan`. After a save the ledger confirmed, Kitty reacts on its row, once, back on the feed.
  */
 export function PlansScreen(props: PlansScreenProps) {
   const { userKey } = useOffline();
@@ -138,7 +144,9 @@ export function PlansScreen(props: PlansScreenProps) {
   return <PlansView key={userKey ?? ""} {...props} />;
 }
 
-function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, reactions }: PlansScreenProps) {
+type Open = PlanTarget & { groupName: string };
+
+function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStartPlan, onTargetHandled, reactions }: PlansScreenProps) {
   const styles = useStyles();
   const c = useColors();
   const insets = useSafeAreaInsets();
@@ -147,7 +155,7 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   const feed = usePlanFeed();
   const { reload, confirmed } = feed;
   const reduceMotion = useReduceMotion();
-  const [open, setOpen] = useState<{ groupId: string; planId: string } | null>(null);
+  const [open, setOpen] = useState<Open | null>(null);
   const [choosing, setChoosing] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const today = localDay(new Date());
@@ -157,7 +165,7 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
 
   const playing = usePlanReaction({
     user: userKey,
-    paused: open !== null, // a list added to while open reacts once the feed is back
+    paused: open !== null, // a list or plan saved to while open reacts once the feed is back
     reduceMotion,
     reactions,
     onStart: (r) => {
@@ -167,19 +175,20 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   });
 
   const openRow = useCallback(
-    ({ groupId: group, planId: plan, kind }: PlanTarget) => {
+    ({ groupId: group, planId: plan, kind, groupName }: FeedRow) => {
       setNotice(null);
       setChoosing(false);
-      if (kind === "list") setOpen({ groupId: group, planId: plan });
+      if (kind === "list") setOpen({ groupId: group, planId: plan, kind, groupName });
       else if (onOpenPlan) onOpenPlan({ groupId: group, planId: plan, kind });
+      else if (inlineDetails) setOpen({ groupId: group, planId: plan, kind, groupName });
       else router.push(`/groups/${group}/planning`);
     },
-    [onOpenPlan, router],
+    [onOpenPlan, inlineDetails, router],
   );
 
   const close = useCallback(() => {
     setOpen(null);
-    void reload(); // what was ticked or added there
+    void reload(); // what was ticked, added, paid or pledged there
   }, [reload]);
 
   useEffect(() => {
@@ -217,7 +226,11 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
             <Text style={styles.backText}>Plans</Text>
           </Pressable>
         </View>
-        <ListScreen groupId={open.groupId} planId={open.planId} />
+        {open.kind === "list" ? (
+          <ListScreen groupId={open.groupId} planId={open.planId} reactions={reactions} />
+        ) : (
+          <PlanDetail groupId={open.groupId} planId={open.planId} groupName={open.groupName} reactions={reactions} />
+        )}
       </View>
     );
   }

@@ -17,6 +17,9 @@ import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, radius, space } from "../theme";
 import { ListCheckout } from "./ListCheckout";
 import { blocked, createCheckoutSubmitter, type CheckoutReview } from "./listCheckoutModel";
+import { listAddSignal } from "./planActions";
+import type { PlanReactions } from "./planFeed";
+import { planReactions } from "./PlannerKitty";
 
 /** What the screen keeps of a list, on screen and on the phone: no prices, no activity, nothing about money. */
 type ListItemCopy = { id: string; text: string; quantity: number | null; position: number; ticked: boolean };
@@ -40,16 +43,16 @@ const label = (item: ListItemCopy) => (item.quantity !== null && item.quantity >
  * One shared list (phase 4), for embedding in a route. Ticks work offline: they're saved on the phone for this account
  * and sync on reconnect, foreground or pull to refresh, shown as waiting until then. Adding, reordering and finishing
  * the shop need a connection. It stays live through the plan hub, re-reading on each change, and never shows an older
- * copy over a newer one.
+ * copy over a newer one. An item the ledger confirmed adding goes to `reactions` (the app's one queue by default), once.
  */
-export function ListScreen({ groupId, planId }: { groupId: string; planId: string }) {
+export function ListScreen({ groupId, planId, reactions }: { groupId: string; planId: string; reactions?: PlanReactions }) {
   const { userKey } = useOffline();
   // A new account, group or list is a new screen: no draft, busy state, copy or error carries over, and replies to the
   // last one's requests land on a screen that's gone.
-  return <ListView key={`${userKey}:${listKey(groupId, planId)}`} groupId={groupId} planId={planId} />;
+  return <ListView key={`${userKey}:${listKey(groupId, planId)}`} groupId={groupId} planId={planId} reactions={reactions} />;
 }
 
-function ListView({ groupId, planId }: { groupId: string; planId: string }) {
+function ListView({ groupId, planId, reactions = planReactions }: { groupId: string; planId: string; reactions?: PlanReactions }) {
   const styles = useStyles();
   const ledger = useLedger();
   const { userKey, online, ticks, tickItem, listCopies, listNotes, dismissListNote, forgetList, syncNow } = useOffline();
@@ -193,6 +196,8 @@ function ListView({ groupId, planId }: { groupId: string; planId: string }) {
       adding.current = null;
       setDraft("");
       accept(copyOf(detail), null);
+      // Confirmed by the ledger, so Kitty scribbles on the feed; a retry's stored answer carries the same operation ID.
+      if (userKey) reactions.confirm(listAddSignal(userKey, groupId, write.id, detail));
     } catch (e) {
       if (!alive.current) return;
       const err = e instanceof PlanRequestError ? e : null;
