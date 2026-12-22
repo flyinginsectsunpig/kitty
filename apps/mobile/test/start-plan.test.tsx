@@ -17,6 +17,9 @@ import { renderApp } from "./support/render-app";
 // plan client and startGroup against a fake ledger that keeps Idempotency-Keys and board versions as Kitty.Ledger does.
 
 jest.mock("@microsoft/signalr", () => require("./support/fake-signalr"));
+// The moment's one light haptic (modules/kitty-moment): its native edge, recorded.
+jest.mock("../modules/kitty-moment", () => ({ lightTap: jest.fn() }));
+const tap = (jest.requireMock("../modules/kitty-moment") as { lightTap: jest.Mock }).lightTap;
 
 const network = jest.requireMock("expo-network");
 let networkListeners: ((s: { isConnected: boolean; isInternetReachable: boolean }) => void)[] = [];
@@ -183,6 +186,7 @@ beforeEach(() => {
   backs = [];
   started.mockReset();
   networkListeners = [];
+  tap.mockReset();
   network.addNetworkStateListener.mockImplementation((cb: (typeof networkListeners)[number]) => {
     networkListeners.push(cb);
     return { remove: () => void (networkListeners = networkListeners.filter((l) => l !== cb)) };
@@ -311,12 +315,18 @@ describe("an existing group", () => {
     expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. ${counted("pot")} In Flat 4 (ZAR).`))).toBeTruthy();
     expect(server.reads(`/groups/${FLAT}/plans`)).toBe(1); // the board's version, read just now
     expect(server.posts()).toHaveLength(0); // nothing sent before it's confirmed
+    expect(screen.queryByTestId(/^dealt-/, hidden)).toBeNull(); // nor dealt
+    expect(tap).not.toHaveBeenCalled();
     const feedReads = server.reads("/me/plans");
 
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Weekend away in Flat 4" }));
     const dealt = await screen.findByTestId("plan-dealt");
     expect(dealt.props.accessibilityLabel).toBe("Pot Weekend away dealt to the Table, Flat 4. Opening it.");
     expect(announced).toEqual(["Pot started: Weekend away, in Flat 4."]);
+    // Only now, once the ledger confirmed it: the chosen card's own shape is dealt, with one light haptic.
+    expect(screen.getByTestId("dealt-pot", hidden)).toBeTruthy();
+    expect(screen.queryByTestId(/^dealt-(budget|bill|list)$/, hidden)).toBeNull();
+    expect(tap).toHaveBeenCalledTimes(1);
 
     expect(await screen.findByRole("header", { name: "Weekend away" }, { timeout: 3000 })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Back to Plans" })).toBeTruthy();
@@ -738,6 +748,8 @@ describe("when it goes wrong", () => {
     expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Send the same plan again" })).toBeTruthy();
     expect(screen.queryByTestId("plan-dealt")).toBeNull();
+    expect(screen.queryByTestId("dealt-bill", hidden)).toBeNull(); // no answer: nothing dealt, no haptic
+    expect(tap).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByRole("button", { name: "Not now: keep it to send again" }));
     expect(screen.queryByRole("button", { name: "Send the same plan again" })).toBeNull();
@@ -747,6 +759,8 @@ describe("when it goes wrong", () => {
 
     await fireEvent.press(screen.getByRole("button", { name: "Send the same plan again" }));
     expect(await screen.findByTestId("plan-dealt")).toBeTruthy();
+    expect(screen.getByTestId("dealt-bill", hidden)).toBeTruthy();
+    expect(tap).toHaveBeenCalledTimes(1); // the retry's answer, once
     expect(await screen.findByRole("header", { name: "Electricity" }, { timeout: 3000 })).toBeTruthy();
     const [a, b] = server.posts();
     expect(server.posts()).toHaveLength(2);
@@ -769,6 +783,8 @@ describe("when it goes wrong", () => {
     expect(await screen.findByRole("button", { name: "Confirm: start Saturday shop in Flat 4" })).toBeTruthy();
     expect(server.posts()).toHaveLength(1);
     expect(server.state.applied).toHaveLength(0);
+    expect(screen.queryByTestId("dealt-list", hidden)).toBeNull(); // stale: nothing dealt
+    expect(tap).not.toHaveBeenCalled();
 
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Saturday shop in Flat 4" }));
     expect(await screen.findByTestId("plan-dealt")).toBeTruthy();

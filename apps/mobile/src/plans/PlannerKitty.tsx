@@ -1,20 +1,21 @@
 import { formatMoney } from "@kitty/money";
 import { useEffect, useRef, useState } from "react";
-import { AccessibilityInfo, Animated, Easing, StyleSheet, View } from "react-native";
+import { AccessibilityInfo, Animated, Easing, View } from "react-native";
 import Svg, { Circle, Ellipse, G, Path } from "react-native-svg";
 import { makeStyles, space, useColors } from "../theme";
 import { createPlanReactions, reactionTiming, type PlanReactions, type Reaction } from "./planFeed";
 
 /**
  * Phase 5's planner: orange Kitty with no collar, round glasses and a pencil, as drawn in
- * docs/design/plan-together/plans-pencil.html, and what it does after a save the ledger confirmed.
+ * docs/design/plan-together/plans-pencil.html, and what it does after a save the ledger confirmed. Phase 6's other moments
+ * (the coin and bowl, the bell, the stamp, the paw, the slip) are PlanMoments'.
  */
 
 /** The app's one queue of confirmed saves. A screen that saved a plan reports it here once the ledger's reply is in. */
 export const planReactions: PlanReactions = createPlanReactions({ money: { format: formatMoney } });
 
-const FUR = "#ff771b";
-const LINE = "#b6430c";
+export const FUR = "#ff771b";
+export const LINE = "#b6430c";
 
 /** The planner, `size` points wide. `glasses` "off" is the goal celebration: held down by its paw, eyes smiling. */
 export function KittyArt({ size, glasses = "on" }: { size: number; glasses?: "on" | "off" }) {
@@ -156,26 +157,6 @@ export function PotBar({ fraction, pencil, timing }: { fraction: number; pencil:
   );
 }
 
-/** A paid bill's check, popping in where its icon was (or just there, with animations removed). */
-export function PaidCheck({ animate }: { animate: boolean }) {
-  const styles = useStyles();
-  const c = useColors();
-  const pop = useRef(new Animated.Value(animate ? 0 : 1)).current;
-  useEffect(() => {
-    if (!animate) return;
-    const run = Animated.timing(pop, { toValue: 1, duration: 450, easing: Easing.out(Easing.back(2)), useNativeDriver: true });
-    run.start();
-    return () => run.stop();
-  }, [animate, pop]);
-  return (
-    <Animated.View testID="paid-check" style={[styles.check, { backgroundColor: c.owed, transform: [{ scale: pop }] }]}>
-      <Svg width={22} height={22} viewBox="0 0 24 24" accessible={false}>
-        <Path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="#ffffff" strokeWidth={2.6} strokeLinecap="round" strokeLinejoin="round" />
-      </Svg>
-    </Animated.View>
-  );
-}
-
 /**
  * Kitty scribbles under a list's row (never over it), then heads back up to the header. With animations removed there's
  * nothing to draw: the screen reader hears what was added, and the list's count already shows it.
@@ -221,7 +202,6 @@ const useStyles = makeStyles((c) => ({
   segment: { borderTopLeftRadius: 0, borderBottomLeftRadius: 0 },
   drawing: { paddingTop: WALKER - space.md },
   walker: { position: "absolute", top: 0, marginLeft: -WALKER * 0.59 },
-  check: { ...StyleSheet.absoluteFill, borderRadius: 15, alignItems: "center", justifyContent: "center" },
   scribble: { height: 36, justifyContent: "center", marginLeft: 53 },
   line: { height: 20, overflow: "hidden" },
   scribbler: { position: "absolute", left: 0, top: 0 },

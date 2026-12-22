@@ -6,6 +6,7 @@ import {
   cleanPlans, createFeedLoader, createPlanReactions, dueText, FEED_MESSAGES, feedRow, findRow, keyOf, localDay, moneyText, nextUpItems,
   percentOf, planFeed, potProgress, reactionFor, reactionTiming, withConfirmed,
 } from "../src/plans/planFeed.ts";
+import { budgetMood, createGoalMarks, createTickMoments, momentTiming, PEEK_PERCENT } from "../src/plans/planMomentsModel.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real Plans feed model, with money and storage passed in.
 
@@ -234,10 +235,10 @@ describe("Home's Next up and targets", () => {
   test("only what needs me, in order, opened by its key, with an amount only where there is one", () => {
     const items = nextUpItems(planFeed([...design(), shop({ id: RENT, itemsLeft: null })], deps));
     assert.deepEqual(items, [
-      { id: `${FLAT}:${POWER}`, groupName: "17 Acacia Rd", title: "Electricity", detail: "Claimed · Fri", amountLabel: "ZAR 1240.00" },
-      { id: `${TRIP}:${CAPE}`, groupName: "Cape crew", title: "Cape Town trip", detail: "Your part left", amountLabel: "ZAR 2400.00" },
-      { id: `${FLAT}:${SHOP}`, groupName: "17 Acacia Rd", title: "Shopping", detail: "Open list", amountLabel: "6 items" },
-      { id: `${FLAT}:${RENT}`, groupName: "17 Acacia Rd", title: "Shopping", detail: "Open list" },
+      { id: `${FLAT}:${POWER}`, kind: "bill", groupName: "17 Acacia Rd", title: "Electricity", detail: "Claimed · Fri", amountLabel: "ZAR 1240.00" },
+      { id: `${TRIP}:${CAPE}`, kind: "pot", groupName: "Cape crew", title: "Cape Town trip", detail: "Your part left", amountLabel: "ZAR 2400.00" },
+      { id: `${FLAT}:${SHOP}`, kind: "list", groupName: "17 Acacia Rd", title: "Shopping", detail: "Open list", amountLabel: "6 items" },
+      { id: `${FLAT}:${RENT}`, kind: "list", groupName: "17 Acacia Rd", title: "Shopping", detail: "Open list" },
     ]);
   });
 
@@ -433,13 +434,17 @@ describe("reactions", () => {
     for (const s of bad) assert.equal(reactionFor(s, money), null, JSON.stringify(s));
   });
 
-  test("a bill paid in full gets a check; a part payment or an estimate doesn't", () => {
+  test("a bill paid in full gets its PAID stamp; a part payment or a payment on an estimate rings its bell once instead", () => {
     const paid = (over) => ({ action: "payment", user: "alice", groupId: FLAT, operationId: id(0xd2), plan: resource({ usedMinor: 124000, remainingMinor: 0, ...over }) });
     const r = reactionFor(paid(), money);
     assert.deepEqual([r.kind, r.announcement, r.key], ["check", "Electricity is paid.", `${FLAT}:${POWER}`]);
-    assert.equal(reactionFor(paid({ remainingMinor: 100 }), money), null);
-    assert.equal(reactionFor(paid({ estimated: true }), money), null);
+    const part = reactionFor(paid({ usedMinor: 24000, remainingMinor: 100000 }), money);
+    assert.deepEqual([part.kind, part.announcement, part.key], ["ring", "Payment recorded on Electricity.", `${FLAT}:${POWER}`]);
+    assert.doesNotMatch(part.announcement, /\d/, "no figure worked out for it");
+    assert.equal(reactionFor(paid({ estimated: true }), money).kind, "ring", "an estimate is never stamped paid");
+    assert.equal(reactionFor(paid({ remainingMinor: null }), money).kind, "ring", "paid only by the ledger's own figure");
     assert.equal(reactionFor(paid({ kind: "pot" }), money), null);
+    assert.equal(reactionFor({ ...paid(), operationId: "" }, money), null);
   });
 
   test("something added to a list: Kitty scribbles", () => {
@@ -452,10 +457,12 @@ describe("reactions", () => {
     assert.deepEqual(reactionTiming({ kind: "pencil", celebrate: false }, true), { animate: false, delay: 0, draw: 0, total: 0 });
     assert.deepEqual(reactionTiming({ kind: "pencil", celebrate: true }, true), { animate: false, delay: 0, draw: 0, total: 1200 });
     assert.deepEqual(reactionTiming({ kind: "check" }, true), { animate: false, delay: 0, draw: 0, total: 1200 });
+    assert.deepEqual(reactionTiming({ kind: "ring" }, true), { animate: false, delay: 0, draw: 0, total: 1200 }, "the torn stub, still, a moment");
     assert.deepEqual(reactionTiming({ kind: "scribble" }, true), { animate: false, delay: 0, draw: 0, total: 0 });
     // As the design times it: the pencil starts 0.35 s in, draws for 1 s, and the header Kitty is back by 1.65 s.
     assert.deepEqual(reactionTiming({ kind: "pencil", celebrate: false }, false), { animate: true, delay: 350, draw: 1000, total: 1650 });
-    for (const kind of ["pencil", "check", "scribble"]) {
+    assert.deepEqual(reactionTiming({ kind: "ring" }, false), { animate: true, delay: 0, draw: 700, total: 1400 }, "one ring");
+    for (const kind of ["pencil", "check", "ring", "scribble"]) {
       const t = reactionTiming({ kind, celebrate: true }, false);
       assert.ok(t.animate && t.delay + t.draw <= t.total, kind);
     }
@@ -520,5 +527,163 @@ describe("reactions", () => {
       assert.ok(q.confirm(signal({ operationId: id(0xe1) })), "the oldest was let go");
       assert.equal(q.confirm(signal({ operationId: id(0xe3) })), null);
     });
+  });
+});
+
+describe("Kitty's moments (planMomentsModel)", () => {
+  test("imports only types, so Node and the app load it as is", () => {
+    const code = source("../src/plans/planMomentsModel.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
+  });
+
+  describe("a budget's Kitty over its tin", () => {
+    const budget = (used, remaining = 300000 - used, over = {}) => ({ kind: "budget", targetMinor: 300000, usedMinor: used, remainingMinor: remaining, ...over });
+
+    test("peeks from 90% spent, never rounded up to it; at the limit itself still peeks; past it covers its eyes", () => {
+      assert.equal(PEEK_PERCENT, 90);
+      assert.equal(budgetMood(budget(0)), null);
+      assert.equal(budgetMood(budget(210000)), null, "70%");
+      assert.equal(budgetMood(budget(269999)), null, "89.99% is 89%");
+      assert.equal(budgetMood(budget(270000)), "peek", "90%");
+      assert.equal(budgetMood(budget(299999)), "peek");
+      assert.equal(budgetMood(budget(300000)), "peek", "exactly at the limit is not over");
+      assert.equal(budgetMood(budget(300001)), "cover", "a cent over");
+      assert.equal(budgetMood(budget(345000)), "cover");
+    });
+
+    test("read from the ledger's own left figure, as the feed reads it, else the limit less what's spent", () => {
+      assert.equal(budgetMood(budget(100000, -1)), "cover", "the ledger says over, whatever was spent");
+      assert.equal(budgetMood(budget(290000, 100000)), null, "the ledger says 2/3 left");
+      assert.equal(budgetMood(budget(285000, null)), "peek");
+      assert.equal(budgetMood(budget(310000, 1.5)), "cover");
+    });
+
+    test("only a budget with a limit; huge figures don't drift", () => {
+      for (const over of [{ kind: "pot" }, { kind: "bill" }, { targetMinor: null }, { targetMinor: 0 }, { targetMinor: -5 }, { targetMinor: 1.5 }]) {
+        assert.equal(budgetMood(budget(299000, 1000, over)), null, JSON.stringify(over));
+      }
+      assert.equal(budgetMood(budget(0, null, { usedMinor: Number.NaN })), null);
+      const big = Number.MAX_SAFE_INTEGER;
+      assert.equal(budgetMood({ kind: "budget", targetMinor: big, usedMinor: 0, remainingMinor: Math.floor(big / 10) + 1 }), null, "just under 90%");
+      assert.equal(budgetMood({ kind: "budget", targetMinor: big, usedMinor: 0, remainingMinor: Math.floor(big / 10) }), "peek");
+    });
+  });
+
+  describe("goal confetti, once per pot", () => {
+    /** ./storage's primitives over a Map, a turn late, so unserialised claims would both win. */
+    function storage() {
+      const data = new Map();
+      const turn = () => new Promise((r) => setImmediate(r));
+      return {
+        data,
+        fail: false,
+        userPrefix: (user) => `kitty:${user}:`,
+        async readJson(key) {
+          await turn();
+          if (this.fail) throw new Error("disk");
+          return data.has(key) ? JSON.parse(data.get(key)) : null;
+        },
+        async writeJson(key, value) {
+          await turn();
+          data.set(key, JSON.stringify(value));
+        },
+      };
+    }
+    const POT = `${TRIP}:${CAPE}`;
+
+    test("needs the phone's storage", () => {
+      assert.throws(() => createGoalMarks({}), TypeError);
+    });
+
+    test("the first claim wins, and every one after it, however many at once, doesn't", async () => {
+      const store = storage();
+      const marks = createGoalMarks({ storage: store });
+      assert.deepEqual(await Promise.all([marks.claim("alice", POT), marks.claim("alice", POT), marks.claim("alice", POT)]), [true, false, false]);
+      assert.equal(await marks.claim("alice", POT), false);
+    });
+
+    test("kept across a restart: a new copy over the same storage remembers", async () => {
+      const store = storage();
+      assert.equal(await createGoalMarks({ storage: store }).claim("alice", POT), true);
+      assert.equal(await createGoalMarks({ storage: store }).claim("alice", POT), false, "after the app opened again");
+    });
+
+    test("per account and per pot; only the pot's IDs are kept, under the account's own key: no money, no names", async () => {
+      const store = storage();
+      const marks = createGoalMarks({ storage: store });
+      assert.equal(await marks.claim("alice", POT), true);
+      assert.equal(await marks.claim("bob", POT), true, "another account's pot is its own");
+      assert.equal(await marks.claim("alice", `${FLAT}:${CAPE}`), true, "the same plan ID in another group is another pot");
+      assert.deepEqual([...store.data.keys()].sort(), ["kitty:alice:plan-moments", "kitty:bob:plan-moments"]);
+      assert.deepEqual(JSON.parse(store.data.get("kitty:alice:plan-moments")), [POT, `${FLAT}:${CAPE}`]);
+    });
+
+    test("storage failing, or nobody signed in: no confetti rather than twice", async () => {
+      const store = storage();
+      store.fail = true;
+      const marks = createGoalMarks({ storage: store });
+      assert.equal(await marks.claim("alice", POT), false);
+      assert.equal(await marks.claim("", POT), false);
+      assert.equal(await marks.claim("alice", " "), false);
+      store.fail = false;
+      assert.equal(await marks.claim("alice", POT), true, "a later claim still works");
+    });
+
+    test("an unreadable record counts as none; the first pot stays remembered after 200 more", async () => {
+      const store = storage();
+      store.data.set("kitty:alice:plan-moments", JSON.stringify({ not: "a list" }));
+      const marks = createGoalMarks({ storage: store });
+      assert.equal(await marks.claim("alice", "g:1"), true);
+      await marks.claim("alice", "g:2");
+      await marks.claim("alice", "g:3");
+      for (let n = 4; n <= 201; n++) await marks.claim('alice', 'g:' + n);
+      assert.equal(await createGoalMarks({ storage: store }).claim('alice', 'g:1'), false);
+    });
+  });
+
+  describe("a list tick's paw strike", () => {
+    const tick = (over = {}) => ({ user: "alice", groupId: FLAT, planId: SHOP, itemId: id(0xf1), operationId: id(0xf9), ticked: true, ...over });
+
+    test("each confirmed tick strikes once, for whoever listens now; a repeat, an untick or a bad report never does", () => {
+      const moments = createTickMoments();
+      const heard = [];
+      const stop = moments.subscribe((t) => heard.push(t.operationId));
+      assert.equal(moments.confirm(tick()), true);
+      assert.equal(moments.confirm(tick()), false, "its answer reported again");
+      assert.equal(moments.confirm(tick({ operationId: id(0xfa), ticked: false })), false, "unticked: no strike");
+      for (const bad of [null, undefined, tick({ user: "" }), tick({ operationId: " " }), tick({ itemId: undefined }), tick({ ticked: "yes" })]) {
+        assert.equal(moments.confirm(bad), false, JSON.stringify(bad));
+      }
+      assert.deepEqual(heard, [id(0xf9)]);
+      stop();
+      assert.equal(moments.confirm(tick({ operationId: id(0xfb) })), true);
+      assert.deepEqual(heard, [id(0xf9)], "stopped listening: nothing more heard");
+    });
+
+    test("nothing waits: a tick confirmed while no list listens never strikes later", () => {
+      const moments = createTickMoments();
+      moments.confirm(tick());
+      const heard = [];
+      moments.subscribe((t) => heard.push(t));
+      assert.deepEqual(heard, []);
+    });
+
+    test("the same operation ID under another account is its own; only so many are remembered", () => {
+      const moments = createTickMoments(1);
+      assert.equal(moments.confirm(tick()), true);
+      assert.equal(moments.confirm(tick({ user: "bob" })), true);
+      assert.equal(moments.confirm(tick()), true, "the oldest was let go");
+    });
+  });
+
+  test("with animations removed nothing moves: no strike or confetti to draw, and the caught slip holds a moment", () => {
+    assert.deepEqual(momentTiming("strike", true), { animate: false, draw: 0, total: 0 });
+    assert.deepEqual(momentTiming("confetti", true), { animate: false, draw: 0, total: 0 });
+    assert.deepEqual(momentTiming("crumple", true), { animate: false, draw: 0, total: 1200 });
+    for (const kind of ["strike", "crumple", "confetti"]) {
+      const t = momentTiming(kind, false);
+      assert.ok(t.animate && t.draw > 0 && t.draw <= t.total && t.total <= 1500, kind);
+    }
   });
 });

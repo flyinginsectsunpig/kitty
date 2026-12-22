@@ -393,7 +393,7 @@ describe("replaying", () => {
 
   test("an empty queue makes no request", async () => {
     const { ticks, ledger, transport } = setup();
-    assert.deepEqual(await ticks.replay("alice", transport), { sent: 0, dropped: [], revoked: [], lists: {}, stopped: false });
+    assert.deepEqual(await ticks.replay("alice", transport), { sent: 0, confirmed: [], dropped: [], revoked: [], lists: {}, stopped: false });
     assert.equal(ledger.calls.length, 0);
   });
 });
@@ -613,6 +613,81 @@ describe("concurrent changes", () => {
     assert.deepEqual([ledger.ticked(I1), ledger.ticked(I2), ledger.ticked(I1, P2, G2)], [true, true, true]);
     assert.deepEqual(ledger.patches().map((c) => c.params.path.groupId), [G, G, G2]);
     assert.deepEqual([stored(storage, "alice"), stored(storage, "bob")], [[], []]);
+  });
+});
+
+describe("what Kitty's paw strike follows: ticks the ledger applied", () => {
+  test("each tick the ledger applied, with its own operation ID and the state it set; nothing else", async () => {
+    const { storage, ticks, ledger, transport } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    await ticks.tick("alice", tick(I3, false));
+    const queued = stored(storage, "alice");
+    const result = await ticks.replay("alice", transport);
+    assert.deepEqual(result.confirmed, [
+      { groupId: G, planId: P, itemId: I1, id: queued[0].id, ticked: true },
+      { groupId: G, planId: P, itemId: I3, id: queued[1].id, ticked: false },
+    ]);
+    assert.deepEqual(ledger.patches().map((c) => c.body.id), result.confirmed.map((c) => c.id), "the very operations the ledger applied");
+  });
+
+  test("offline, a conflict, a refusal, a busy server or an item already so: nothing confirmed", async () => {
+    const { ticks, ledger, transport } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    ledger.script.push({ before: "network" });
+    assert.deepEqual((await ticks.replay("alice", transport)).confirmed, [], "no connection");
+    ledger.script.push({}, { status: 409, error: problem(409, "plan_changed") });
+    assert.deepEqual((await ticks.replay("alice", transport)).confirmed, [], "someone changed it first");
+
+    await ticks.tick("alice", tick(I2, true));
+    ledger.script.push({}, { status: 400, error: problem(400, "validation_failed", "Choose an item on this list.") });
+    assert.deepEqual((await ticks.replay("alice", transport)).confirmed, [], "refused");
+
+    await ticks.tick("alice", tick(I4, true));
+    ledger.script.push({}, { status: 503, error: "busy" });
+    assert.deepEqual((await ticks.replay("alice", transport)).confirmed, [], "busy: it waits");
+    ledger.set(I4, true);
+    assert.deepEqual((await ticks.replay("alice", transport)).confirmed, [], "someone else ticked it meanwhile: nothing of mine was applied");
+  });
+
+  test("a reply lost after the tick landed: never confirmed later, so it never strikes for an answer nobody saw", async () => {
+    const { ticks, ledger, transport } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    ledger.script.push({}, { after: "network" });
+    assert.deepEqual((await ticks.replay("alice", transport)).confirmed, []);
+    const again = await ticks.replay("alice", transport);
+    assert.deepEqual([again.confirmed, again.sent], [[], 0]);
+    assert.equal(ledger.ticked(I1), true, "applied once");
+  });
+
+  test("no reply and nothing moved: the very same request again is confirmed once, under its one operation ID", async () => {
+    const { ticks, ledger, transport } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    ledger.script.push({}, { before: "network" });
+    await ticks.replay("alice", transport);
+    const result = await ticks.replay("alice", transport);
+    const [a, b] = ledger.patches();
+    assert.equal(a.body.id, b.body.id);
+    assert.deepEqual(result.confirmed.map((c) => c.id), [a.body.id]);
+  });
+
+  test("the wish changed while the tick was on its way: the first answer isn't confirmed, only the last wish's", async () => {
+    const { ticks, ledger, transport } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    let release;
+    ledger.script.push({}, { hold: new Promise((r) => (release = r)) });
+    const first = ticks.replay("alice", transport);
+    await until(() => ledger.patches().length === 1, "the tick to go out");
+    await ticks.tick("alice", tick(I1, false, false));
+    const second = ticks.replay("alice", transport);
+    release();
+    assert.deepEqual((await first).confirmed, [], "ticked, but no longer wanted: no strike");
+    assert.deepEqual((await second).confirmed.map((c) => c.ticked), [false]);
+  });
+
+  test("another account's replay never confirms this one's ticks", async () => {
+    const { ticks, transport } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    assert.deepEqual((await ticks.replay("bob", transport)).confirmed, []);
   });
 });
 

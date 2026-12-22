@@ -591,7 +591,8 @@ export function recipientStale(action: ActionReview, members: PlanPerson[]): boo
 // Saved signals --------------------------------------------------------------------------------------------------------
 
 /**
- * What Kitty reacts to once the ledger confirmed `action`: a pot's pencil, a bill's check. A pledge moves no money, and
+ * What Kitty reacts to once the ledger confirmed `action`: a pot's coin and pencil, a bill's bell (part of it) or PAID
+ * stamp (all of it), as reactionFor decides from the plan in the ledger's reply. A pledge moves no money, and
  * spending, giving back and taking out take money out, which no reaction draws, and a reversal only corrects the history:
  * none gets one.
  */

@@ -19,6 +19,8 @@ import { useOffline } from "../offline/OfflineProvider";
 import { font, makeStyles, radius, space, useColors } from "../theme";
 import { localDay } from "./planFeed";
 import { PlannerKitty } from "./PlannerKitty";
+import { PlanMark } from "./PlanMark";
+import { momentTap } from "./PlanMoments";
 import {
   ASK_NOTE,
   CARDS,
@@ -235,6 +237,8 @@ export function StartPlan({ submitter, online, reduceMotion, groupId = null, onC
       case "done": {
         const p = result.plan;
         AccessibilityInfo.announceForAccessibility(`${CARDS[p.kind].name} started: ${p.title}, in ${p.groupName}.`);
+        momentTap(); // confirmed by the ledger: one light haptic as Kitty deals it
+
         setShown(null);
         setPicked(null);
         setError(null);
@@ -481,13 +485,6 @@ const RAISE = 16;
 const BROWS_EVERY = 3800;
 const KITTY = 76;
 
-const CARD_ICONS: Record<StartKind, string> = {
-  pot: "M3 11h18q-1 9-9 9t-9-9M9 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
-  budget: "M4 7h16v13H4zM7 4h10M9 13h6",
-  bill: "M5 16h14l-2-4V9a5 5 0 0 0-10 0v3zM10 19q2 3 4 0",
-  list: "M5 6h14v15H5zM9 4h6v4H9zM8 14l3 3 5-6",
-};
-
 /** Kitty, cards in paw, over a slight fan of the four: dealt one after another, the picked one raised. */
 function Dealer({ picked, online, reduceMotion, onPick }: { picked: StartKind | null; online: boolean; reduceMotion: boolean; onPick: (kind: StartKind) => void }) {
   const styles = useStyles();
@@ -565,11 +562,9 @@ function FanCard({ kind, index, selected, reduceMotion, onPress }: { kind: Start
         onPress={onPress}
         style={({ pressed }) => [styles.playCard, selected && styles.playCardOn, pressed && styles.pressed]}
       >
-        <Svg width={24} height={24} viewBox="0 0 24 24" accessible={false}>
-          <Path d={CARD_ICONS[kind]} fill="none" stroke={c.brand700} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
-        </Svg>
+        <PlanMark kind={kind} size={24} color={c.brand700} />
         <Text style={styles.cardName} maxFontSizeMultiplier={1.4}>{card.name}</Text>
-        <Text style={styles.cardBlurb} maxFontSizeMultiplier={1.4}>{card.blurb}</Text>
+        <Text style={styles.cardBlurb} maxFontSizeMultiplier={1.4}>{{ pot: 'Save up', budget: 'Set cap', bill: 'Share', list: 'Shop' }[kind]}</Text>
       </Pressable>
     </Animated.View>
   );
@@ -610,7 +605,10 @@ function Dealt({ plan, reduceMotion, onDone }: { plan: StartedPlan; reduceMotion
       <View accessible accessibilityLabel={`${CARDS[plan.kind].name} ${plan.title} dealt to the ${home}, ${plan.groupName}. Opening it.`} testID="plan-dealt" style={styles.dealt}>
         <View style={styles.dealtScene}>
           {household ? <FridgeScene /> : <TableScene />}
-          <Animated.View style={[styles.flyCard, { borderColor: c.brand600, transform: [{ translateY: y }, { scale }, { rotate: turn }] }]} />
+          {/* The chosen card's own shape, dealt only now the ledger has confirmed it. */}
+          <Animated.View testID={`dealt-${plan.kind}`} style={[styles.flyCard, { borderColor: c.brand600, transform: [{ translateY: y }, { scale }, { rotate: turn }] }]}>
+            <PlanMark kind={plan.kind} size={18} color={c.brand700} />
+          </Animated.View>
         </View>
         <Text style={styles.heading}>{plan.title}</Text>
         <Text style={styles.small}>{`On the ${home} · ${plan.groupName}`}</Text>
@@ -673,16 +671,16 @@ const useStyles = makeStyles((c) => ({
   },
   dealer: { alignItems: "center", paddingBottom: space.lg },
   kitty: { width: KITTY, height: KITTY, marginBottom: -space.sm, zIndex: 3 },
-  fan: { flexDirection: "row", justifyContent: "center", paddingTop: RAISE },
-  slot: { marginHorizontal: -3, zIndex: 1 },
+  fan: { flexWrap: 'wrap', rowGap: 18, flexDirection: "row", justifyContent: "center", paddingTop: RAISE },
+  slot: { marginHorizontal: 1, zIndex: 1 },
   slotOn: { zIndex: 2 },
   playCard: {
-    width: 78, minHeight: 108, padding: space.sm, gap: space.xs, alignItems: "flex-start", borderRadius: 12, borderWidth: 1.5,
+    width: 76, minHeight: 108, padding: 6, gap: space.xs, alignItems: "flex-start", borderRadius: 12, borderWidth: 1.5,
     borderColor: c.brand100, backgroundColor: c.card,
   },
   playCardOn: { borderColor: c.brand600, backgroundColor: c.brand50 },
   pressed: { opacity: 0.8 },
-  cardName: { fontSize: font.base, fontWeight: "700", color: c.text },
+  cardName: { fontSize: font.base - 1, fontWeight: "700", color: c.text },
   cardBlurb: { fontSize: font.sm - 1, color: c.muted },
   picker: { gap: space.sm },
   tiles: { flexDirection: "row", gap: space.md },
@@ -691,7 +689,7 @@ const useStyles = makeStyles((c) => ({
   tileName: { fontSize: font.base, fontWeight: "700", color: c.text, textAlign: "center" },
   dealt: { alignItems: "center", gap: space.xs, paddingVertical: space.sm },
   dealtScene: { alignSelf: "stretch", alignItems: "center", justifyContent: "center" },
-  flyCard: { position: "absolute", width: 26, height: 36, borderRadius: 4, borderWidth: 2, backgroundColor: "#ffffff" },
+  flyCard: { position: "absolute", width: 26, height: 36, borderRadius: 4, borderWidth: 2, backgroundColor: "#ffffff", alignItems: "center", justifyContent: "center" },
   scene: { height: 60, alignSelf: "stretch", alignItems: "center", justifyContent: "center" },
   rim: { width: 96, maxWidth: "100%", height: 56, borderRadius: 28, padding: 5, backgroundColor: "#8a5a32" },
   felt: { flex: 1, alignSelf: "stretch", borderRadius: 23, alignItems: "center", justifyContent: "center", backgroundColor: "#1f7a4c" },

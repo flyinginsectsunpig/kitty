@@ -29,6 +29,7 @@ const SHOP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb3";
 const TRIP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
 const GYM = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5";
 const R = (minor: number) => formatMoney(minor, "ZAR");
+const hidden = { includeHiddenElements: true };
 
 /** Where the Plans tab was opened, and for which plan; or for starting one, in which group. */
 function PlansTab() {
@@ -132,6 +133,25 @@ describe("the group's plans on its Overview", () => {
     expect(screen.getByText("Bill · Needs you")).toBeTruthy();
     expect(screen.getByText("Budget")).toBeTruthy();
     expect(screen.queryByText("Gym")).toBeNull();
+    // The fridge: each plan held up by a magnet, with the planner sitting on top; pictures only, never read out.
+    expect(screen.getAllByTestId("fridge-magnet", hidden)).toHaveLength(4);
+    expect(screen.getByTestId("fridge-kitty", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("fridge-kitty")).toBeNull();
+    expect(screen.queryByTestId(/^budget-/, hidden)).toBeNull(); // 70% spent: Kitty stays on the fridge
+  });
+
+  test("a casual group's rows have no fridge; a budget at 90% has Kitty peeking over its tin, over it covering its eyes, the same as on Plans", async () => {
+    const near = { ...food, usedMinor: 285000, remainingMinor: 15000 };
+    const over = { ...food, id: GYM, title: "Eating out", usedMinor: 330000, remainingMinor: -30000 };
+    for (const kind of ["casual", "household"] as const) {
+      await renderApp(routes, server(kind, [mine(near, false), mine(over, false)]).client, `/groups/${G}`);
+      expect(await screen.findByRole("button", { name: `Groceries, Flat 4B · This month, ${R(15000)}, Left of ${R(300000)}, 95% spent` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Eating out, Flat 4B · This month, ${R(30000)}, Over ${R(300000)}, 100% spent` })).toBeTruthy();
+      expect(screen.getAllByTestId("budget-peek", hidden)).toHaveLength(1);
+      expect(screen.getAllByTestId("budget-cover", hidden)).toHaveLength(1);
+      expect(screen.queryAllByTestId("fridge-kitty", hidden)).toHaveLength(kind === "household" ? 1 : 0);
+      await screen.unmount();
+    }
   });
 
   test("pressing a plan opens that group's plan on the Plans tab", async () => {

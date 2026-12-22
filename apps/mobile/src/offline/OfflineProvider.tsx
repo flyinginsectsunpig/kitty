@@ -6,6 +6,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { Alert, AppState } from "react-native";
 import { useAuth } from "../auth/AuthProvider";
 import { useLedger } from "../ledger";
+import { tickMoments } from "../plans/PlanMoments";
 import { clearUserCache } from "./cache";
 import { createListTicks, listKey, type QueuedTick, type TickDrop, type TickInput, type TickTransport } from "./listTicks";
 import { enqueue as enqueueItem, listQueue, type QueueItem } from "./queue";
@@ -110,6 +111,10 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     try {
       const result = await listTicks.replay(user, tickTransport(ledger), () => signedIn.current === user);
       if (!live.current) return;
+      // Only ticks the ledger applied, for the account still signed in, strike on the open list (once each).
+      if (signedIn.current === user) {
+        for (const t of result.confirmed) tickMoments.confirm({ user, groupId: t.groupId, planId: t.planId, itemId: t.itemId, operationId: t.id, ticked: t.ticked });
+      }
       const copies: Record<string, PlanResourceDetail | null> = { ...result.lists };
       for (const r of result.revoked) copies[listKey(r.groupId, r.planId)] = null;
       const notes: Record<string, string> = {};

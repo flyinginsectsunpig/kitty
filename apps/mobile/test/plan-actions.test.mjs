@@ -810,7 +810,7 @@ describe("sending", () => {
     assert.equal(pencil.announcement, "R 4800,00 added · Cape Town trip reached its goal.");
   });
 
-  test("a payment in full gets its check; part of one is saved with no check", async () => {
+  test("a payment in full gets its PAID stamp; part of one rings the bill's bell once, under its own operation ID", async () => {
     const full = setup({ plan: bill() });
     const all = await full.submitter.submit(actionOf(full.ctx, { kind: "pay", amount: "1240", paidAs: "split" }));
     assert.equal(all.kind, "done");
@@ -819,9 +819,28 @@ describe("sending", () => {
     assert.equal(full.reactions.take(USER).kind, "check");
 
     const part = setup({ plan: bill() });
-    assert.equal((await part.submitter.submit(actionOf(part.ctx, { kind: "pay", amount: "200" }))).kind, "done");
+    const some = await part.submitter.submit(actionOf(part.ctx, { kind: "pay", amount: "200" }));
+    assert.equal(some.kind, "done");
     assert.equal(part.signals.length, 1);
-    assert.equal(part.reactions.take(USER), null);
+    const ring = part.reactions.take(USER);
+    assert.deepEqual([ring.kind, ring.id, ring.announcement], ["ring", some.operationId, "Payment recorded on Electricity."]);
+    assert.equal(ring.plan.remainingMinor, 104000, "the ledger's figures, as confirmed");
+    assert.equal(part.reactions.take(USER), null, "rings once");
+  });
+
+  test("a payment the ledger refused, or whose answer never came, rings nothing; its retry's answer rings once", async () => {
+    const refused = setup({ plan: bill() });
+    refused.ledger.state.script.push({ status: 400, error: problem(400, "validation_failed", "This payment exceeds the unpaid bill.") });
+    assert.equal((await refused.submitter.submit(actionOf(refused.ctx, { kind: "pay", amount: "200" }))).kind, "refused");
+    assert.equal(refused.reactions.take(USER), null);
+
+    const lost = setup({ plan: bill() });
+    lost.ledger.state.script.push({ after: "network" });
+    assert.equal((await lost.submitter.submit(actionOf(lost.ctx, { kind: "pay", amount: "200" }))).kind, "uncertain");
+    assert.equal(lost.reactions.has(USER), false, "no answer: nothing plays");
+    assert.equal((await lost.submitter.retry()).kind, "done");
+    assert.equal(lost.reactions.take(USER).kind, "ring");
+    assert.equal(lost.reactions.take(USER), null);
   });
 
   test("a pledge is saved with no reaction", async () => {

@@ -11,6 +11,7 @@ import { Card, Screen } from "../components/Screen";
 import { TextField } from "../components/TextField";
 import { useLivePlan } from "../hooks/useLivePlan";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
+import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useLedger } from "../ledger";
 import { readCache, writeCache } from "../offline/cache";
 import { listCacheName, listKey } from "../offline/listTicks";
@@ -25,6 +26,8 @@ import type { PlanReactions } from "./planFeed";
 import { PlanManagement, usePlanManagement } from "./PlanManagement";
 import { creationOf, listManageContext, MANAGE_MESSAGES } from "./planManagementModel";
 import { planReactions } from "./PlannerKitty";
+import { CrumpledSlip, momentTap, PawStrike, tickMoments } from "./PlanMoments";
+import { momentTiming, type MomentTiming, type TickMoments } from "./planMomentsModel";
 import { PlanPeople } from "./PlanPeople";
 import { readSlip, slipReading } from "./readSlip";
 
@@ -80,14 +83,24 @@ export type ListScreenProps = {
   groupId: string;
   planId: string;
   reactions?: PlanReactions;
+  /** Ticks the ledger applied, for Kitty's paw strike; the app's one channel by default. */
+  strikes?: TickMoments;
   /** The group's name and the way to its People page; `fresh` when the group was made with this list just now. */
   people?: { groupName: string; fresh: boolean; onOpen: () => void };
 };
 
-function ListView({ groupId, planId, reactions = planReactions, people }: ListScreenProps) {
+/** A moment playing on the list: a paw strike on one item, or a recorded shop's slip; `id` tells one from the next. */
+type Moment = { id: string; timing: MomentTiming };
+
+function ListView({ groupId, planId, reactions = planReactions, strikes = tickMoments, people }: ListScreenProps) {
   const styles = useStyles();
   const ledger = useLedger();
   const { userKey, online, ticks, tickItem, listCopies, listNotes, dismissListNote, forgetList, syncNow } = useOffline();
+  const reduceMotion = useReduceMotion();
+  const motion = useRef(reduceMotion);
+  motion.current = reduceMotion;
+  const [strike, setStrike] = useState<(Moment & { itemId: string }) | null>(null);
+  const [slip, setSlip] = useState<Moment | null>(null);
   const plans = useMemo(() => planResources(ledger, groupId, randomUUID), [ledger, groupId]);
   const key = listKey(groupId, planId);
   const cacheName = listCacheName(groupId, planId);
@@ -218,6 +231,28 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
     else if (synced !== undefined) take(synced);
   }, [synced, take, goneNow]);
 
+  // Kitty's paw strike: only a tick the ledger applied, on this list, for this account, while it's open. Never on the tap.
+  useEffect(
+    () =>
+      strikes.subscribe((t) => {
+        if (!alive.current || t.user !== userKey || t.groupId !== groupId || t.planId !== planId) return;
+        momentTap();
+        setStrike({ id: t.operationId, itemId: t.itemId, timing: momentTiming("strike", motion.current) });
+      }),
+    [strikes, userKey, groupId, planId],
+  );
+  useEffect(() => {
+    if (!strike) return;
+    const timer = setTimeout(() => setStrike((s) => (s === strike ? null : s)), strike.timing.total);
+    return () => clearTimeout(timer);
+  }, [strike]);
+  useEffect(() => {
+    if (!slip) return;
+    const timer = setTimeout(() => setSlip((s) => (s === slip ? null : s)), slip.timing.total);
+    return () => clearTimeout(timer);
+  }, [slip]);
+  const shops = useRef(0);
+
   const { status } = useLivePlan(groupId, (version) => {
     if (version === null || version > shown.current) void load();
   }, !gone);
@@ -239,6 +274,9 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
     take(detail); // the ledger's answer: the ticked items gone, the rest where they were
     setShopping(false);
     setShopNote(`Shop recorded: ${shop.amountText} · ${shop.destination}${shop.budget === null ? "" : ` · Budget: ${shop.budget}`}.`);
+    // Recorded by the ledger's word: the slip, crumpled, to the pencil cat, beside the note, with one light haptic.
+    momentTap();
+    setSlip({ id: String(++shops.current), timing: momentTiming("crumple", motion.current) });
   }, [take]);
 
   // Renaming or closing: only against a copy the ledger just gave, and never beside another write to the list. A shop open,
@@ -417,6 +455,7 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
                   {said && <Text style={styles.small}>{said}</Text>}
                   {pending && <Text style={styles.small}>Waiting to sync</Text>}
                 </View>
+                {strike?.itemId === item.id && <PawStrike key={strike.id} timing={strike.timing} />}
                 <Mover label={`Move ${item.text} up`} glyph="↑" disabled={!connected || busy !== null || shut || i === 0} onPress={() => void move(i, -1)} />
                 <Mover
                   label={`Move ${item.text} down`}
@@ -473,6 +512,7 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
         />
       ) : (
         <Card>
+          {slip && <CrumpledSlip key={slip.id} timing={slip.timing} />}
           {shopNote && <Text style={styles.body} accessibilityLiveRegion="polite">{shopNote}</Text>}
           <Button
             title="Done shopping"

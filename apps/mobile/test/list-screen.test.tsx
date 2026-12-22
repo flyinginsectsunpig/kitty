@@ -1,6 +1,7 @@
 import { formatMoney } from "@kitty/money";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
+import { AccessibilityInfo } from "react-native";
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
 import { config } from "../src/config";
 import { LedgerProvider } from "../src/ledger";
@@ -9,6 +10,7 @@ import { listCacheName } from "../src/offline/listTicks";
 import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { readJson, writeJson } from "../src/offline/storage";
 import { ListScreen } from "../src/plans/ListScreen";
+import { tickMoments } from "../src/plans/PlanMoments";
 import { MESSAGES } from "../src/plans/listCheckoutModel";
 import { ITEM_MESSAGES } from "../src/plans/listItemModel";
 import { MANAGE_MESSAGES } from "../src/plans/planManagementModel";
@@ -77,6 +79,10 @@ jest.mock("@microsoft/signalr", () => {
 // them and the ledger is the app's own.
 jest.mock("expo-image-picker", () => ({ requestCameraPermissionsAsync: jest.fn(), launchCameraAsync: jest.fn(), launchImageLibraryAsync: jest.fn() }));
 jest.mock("../modules/kitty-slip", () => ({ canReadSlips: jest.fn(), recogniseSlip: jest.fn() }));
+// The moment's one light haptic (modules/kitty-moment): its native edge, recorded.
+jest.mock("../modules/kitty-moment", () => ({ lightTap: jest.fn() }));
+const tap = (jest.requireMock("../modules/kitty-moment") as { lightTap: jest.Mock }).lightTap;
+const hidden = { includeHiddenElements: true };
 
 const hub = jest.requireMock("@microsoft/signalr") as {
   connections: { url: string; options: { accessTokenFactory: () => Promise<string> }; stopped: boolean; invoked: { method: string; args: unknown[] }[];
@@ -89,6 +95,7 @@ let networkListeners: ((s: { isConnected: boolean; isInternetReachable: boolean 
 beforeEach(() => {
   hub.connections.splice(0);
   hub.settings.refuseJoin = false;
+  tap.mockReset();
   networkListeners = [];
   network.addNetworkStateListener.mockImplementation((cb: (typeof networkListeners)[number]) => {
     networkListeners.push(cb);
@@ -476,6 +483,94 @@ describe("ticking", () => {
   });
 });
 
+describe("Kitty's paw strike", () => {
+  const strike = () => screen.queryByTestId("paw-strike", hidden);
+
+  test("only once the ledger applied the tick, never on the tap; a picture beside the item, with one light haptic", async () => {
+    const server = listServer();
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await mount(server);
+    await fireEvent.press(await screen.findByRole("checkbox", { name: "Milk" }));
+    await waitFor(() => expect(patches(server)).toHaveLength(1));
+    expect(box("Milk, waiting to sync")).toBeChecked(); // shown at once, as before
+    expect(strike()).toBeNull(); // the tap and the phone's copy earn nothing
+    expect(tap).not.toHaveBeenCalled();
+
+    await act(async () => release());
+    expect(await screen.findByTestId("paw-strike", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("paw-strike")).toBeNull(); // never read out: the checkbox says it
+    expect(tap).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(strike()).toBeNull());
+
+    // Unticking is confirmed too, but nothing strikes it.
+    server.state.holdWrites = null;
+    await fireEvent.press(box("Milk"));
+    await waitFor(() => expect(server.state.items[0]!.ticked).toBe(false));
+    await waitFor(() => expect(screen.queryByText("Waiting to sync")).toBeNull());
+    expect(strike()).toBeNull();
+    expect(tap).toHaveBeenCalledTimes(1);
+  });
+
+  test("offline: nothing while the tick waits on the phone; it strikes once the ledger applies it on reconnect", async () => {
+    await writeCache("alice", listCacheName(G, P), cachedMilk);
+    const server = listServer();
+    server.state.down = true;
+    await mount(server, { online: false });
+    expect(await screen.findByText(/^Offline · last updated/)).toBeTruthy();
+    await fireEvent.press(box("Milk"));
+    expect(await screen.findByText("1 tick waiting to sync")).toBeTruthy();
+    expect(strike()).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+
+    server.state.down = false;
+    await reconnect();
+    expect(await screen.findByTestId("paw-strike", hidden)).toBeTruthy();
+    expect(tap).toHaveBeenCalledTimes(1);
+    expect(patches(server)).toHaveLength(1);
+  });
+
+  test("someone changed the board first: the ledger's state stands, and nothing strikes", async () => {
+    const server = listServer();
+    server.state.tickConflict = true;
+    await mount(server);
+    await fireEvent.press(await screen.findByRole("checkbox", { name: "Milk" }));
+    expect(await screen.findByText("Someone changed this list before your ticks synced. Check them again.")).toBeTruthy();
+    expect(strike()).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+  });
+
+  test("animations removed: no paw to draw (the tick shows it), still one light haptic", async () => {
+    const reduce = jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+    try {
+      const server = listServer();
+      await mount(server);
+      await act(async () => {});
+      await fireEvent.press(await screen.findByRole("checkbox", { name: "Milk" }));
+      await waitFor(() => expect(tap).toHaveBeenCalledTimes(1));
+      expect(strike()).toBeNull();
+      await waitFor(() => expect(box("Milk")).toBeChecked());
+    } finally {
+      reduce.mockResolvedValue(false); // React Native's own mock: restoring it would leave it answering nothing
+    }
+  });
+
+  test("only this list's, for this account: another list's or account's confirmed tick never strikes here, and a repeat never strikes twice", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    const confirmed = { user: "alice", groupId: G, planId: P, itemId: MILK, operationId: "66666666-6666-4666-8666-666666666661", ticked: true };
+    await act(async () => void tickMoments.confirm({ ...confirmed, planId: "22222222-2222-4222-8222-000000000009" }));
+    await act(async () => void tickMoments.confirm({ ...confirmed, user: "bob", operationId: "66666666-6666-4666-8666-666666666662" }));
+    expect(strike()).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+    await act(async () => void tickMoments.confirm({ ...confirmed, operationId: "66666666-6666-4666-8666-666666666663" }));
+    expect(strike()).toBeTruthy();
+    await act(async () => void tickMoments.confirm({ ...confirmed, operationId: "66666666-6666-4666-8666-666666666663" }));
+    expect(tap).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("adding and reordering", () => {
   test("adds an item; a retry after a lost reply sends the same write", async () => {
     const server = listServer();
@@ -732,6 +827,68 @@ describe("done shopping", () => {
     expect(JSON.stringify(await readCache("alice", listCacheName(G, P)))).not.toMatch(/Minor|18450|weights/); // no money on the phone
     expect(done()).toBeDisabled();
     expect(screen.getByText(MESSAGES.nothing)).toBeTruthy();
+  });
+
+  test("recorded by the ledger: the slip, crumpled, goes to the pencil cat beside the note, never over it; one light haptic", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await shop();
+    expect(await screen.findByTestId("slip-crumple", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("slip-crumple")).toBeNull(); // a picture only
+    expect(screen.getByText(`Shop recorded: ${R(18450)} · Split equally between you and Bob.`)).toBeTruthy();
+    expect(tap).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByTestId("slip-crumple", hidden)).toBeNull(), { timeout: 3000 });
+    expect(screen.getByText(`Shop recorded: ${R(18450)} · Split equally between you and Bob.`)).toBeTruthy(); // the note stays
+  });
+
+  test("a shop whose answer never came: no slip and no haptic until its very same retry is recorded, then once", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    server.state.dropNextWrite = true; // no answer to the first send
+    await shop();
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(screen.queryByTestId("slip-crumple", hidden)).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same shop again" }));
+    expect(await screen.findByTestId("slip-crumple", hidden)).toBeTruthy();
+    expect(tap).toHaveBeenCalledTimes(1);
+    const [first, second] = checkouts(server);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+  });
+
+  test("refused as stale by the ledger: no slip, no haptic", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(done()).not.toBeDisabled());
+    await fireEvent.press(done());
+    await fireEvent.changeText(await screen.findByLabelText("Total paid"), "184,50");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    server.state.version = 9; // someone else changed the list meanwhile
+    await fireEvent.press(await screen.findByRole("button", { name: `Record the shop: ${R(18450)}` }));
+    await waitFor(() => expect(checkouts(server)).toHaveLength(1));
+    await act(async () => {});
+    expect(screen.queryByText(/^Shop recorded/)).toBeNull();
+    expect(screen.queryByTestId("slip-crumple", hidden)).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+  });
+
+  test("animations removed: the slip is already in the cat's paws, a moment", async () => {
+    const reduce = jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+    try {
+      const server = listServer();
+      await mount(server);
+      await screen.findByRole("checkbox", { name: "Milk" });
+      await act(async () => {});
+      await shop();
+      expect(await screen.findByTestId("slip-caught", hidden)).toBeTruthy();
+      expect(screen.queryByTestId("slip-crumple", hidden)).toBeNull();
+      expect(tap).toHaveBeenCalledTimes(1);
+    } finally {
+      reduce.mockResolvedValue(false);
+    }
   });
 
   test("a budget the shopper picked goes with the shop and is named in the note", async () => {

@@ -6,12 +6,17 @@ import { AccessibilityInfo, BackHandler, Text } from "react-native";
 import Plans from "../src/app/(app)/(tabs)/plans";
 import { HomeNextUp } from "../src/home/NextUp";
 import { readCache, writeCache } from "../src/offline/cache";
+import { readJson, writeJson } from "../src/offline/storage";
 import { createPlanReactions, FEED_MESSAGES, PLANS_CACHE, type SaveSignal } from "../src/plans/planFeed";
 import { PlansScreen } from "../src/plans/PlansScreen";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
 jest.mock("@microsoft/signalr", () => require("./support/fake-signalr"));
+// The moment's one light haptic (modules/kitty-moment): its native edge, recorded.
+jest.mock("../modules/kitty-moment", () => ({ lightTap: jest.fn() }));
+const tap = (jest.requireMock("../modules/kitty-moment") as { lightTap: jest.Mock }).lightTap;
+const hidden = { includeHiddenElements: true };
 
 const USER = "test-user"; // render-app's signed-in user
 const FLAT = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
@@ -128,6 +133,7 @@ beforeEach(() => {
   backs = [];
   opened.mockReset();
   started.mockReset();
+  tap.mockReset();
   while (queue.take(USER));
   jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation((m) => void announced.push(m));
   jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(false);
@@ -497,6 +503,15 @@ describe("reactions", () => {
     plan: capePlan({ usedMinor: 900000, remainingMinor: 300000, askLeftMinor: 60000 }), ...over,
   });
   const confirm = (signal: SaveSignal) => act(async () => void queue.confirm(signal));
+  /** The account's goal marks on the phone, once the claim in flight has written them. */
+  const marksOf = async (user: string) => {
+    for (let i = 0; i < 20; i++) {
+      const marks = await readJson<string[]>(`kitty:${user}:plan-moments`);
+      if (marks) return marks;
+      await act(async () => {});
+    }
+    return null;
+  };
   const drawn = `Cape Town trip, Cape crew, ${R(900000)} of ${R(1200000)}, 75% funded, ${R(60000)}, Your part left`;
 
   test("a contribution: the pencil draws the new part, the ledger's figures show at once, and Kitty comes back", async () => {
@@ -514,9 +529,17 @@ describe("reactions", () => {
     expect(screen.getByTestId("header-kitty-away")).toBeTruthy();
     expect(screen.getByRole("button", { name: drawn })).toBeTruthy(); // never hidden behind the drawing
     expect(announced).toEqual([`${R(180000)} added · Cape Town trip is 75% funded.`]);
+    // The coin drops into the pot's bowl and its fill rises: a picture in the tile, apart from the figures, never read out.
+    expect(screen.getByTestId("coin-drop", hidden)).toBeTruthy();
+    expect(screen.getByTestId("bowl-fill", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("coin-drop")).toBeNull();
+    expect(screen.getByText(R(60000))).toBeTruthy(); // the ledger's new figure, as text, at once
+    expect(screen.queryByTestId("fish-confetti", hidden)).toBeNull(); // not its goal
+    expect(tap).toHaveBeenCalledTimes(1); // one light haptic for the confirmed save
 
     await waitFor(() => expect(screen.getByTestId("header-kitty")).toBeTruthy(), { timeout: 4000 });
     expect(screen.queryByTestId("pencil-kitty")).toBeNull();
+    expect(screen.queryByTestId("coin-drop", hidden)).toBeNull();
     expect(screen.getByTestId("pot-bar")).toBeTruthy();
 
     server.state.plans = [cape({ usedMinor: 900000, remainingMinor: 300000, askLeftMinor: 60000 })];
@@ -528,6 +551,7 @@ describe("reactions", () => {
     await confirm(signal); // nor does its reply reported again
     expect(screen.queryByTestId("pencil-kitty")).toBeNull();
     expect(announced).toHaveLength(1);
+    expect(tap).toHaveBeenCalledTimes(1);
   }, slow);
 
   test("animations removed: nothing moves, the bar is just full, and reaching the goal takes Kitty's glasses off a moment", async () => {
@@ -545,7 +569,57 @@ describe("reactions", () => {
     expect(screen.getByTestId("header-kitty-cheering")).toBeTruthy();
     expect(screen.getByRole("button", { name: `Cape Town trip, Cape crew, ${R(1200000)} of ${R(1200000)}, 100% funded, ${R(1200000)}, Goal reached` })).toBeTruthy();
     expect(announced).toEqual([`${R(480000)} added · Cape Town trip reached its goal.`]);
+    // No coin dropping and no confetti: the end state only. The goal is still marked, so it never throws confetti later.
+    expect(screen.queryByTestId("coin-drop", hidden)).toBeNull();
+    expect(await marksOf("test-user")).toEqual([`${TRIP}:${CAPE}`]);
+    expect(screen.queryByTestId("fish-confetti", hidden)).toBeNull();
+    expect(tap).toHaveBeenCalledTimes(1); // a haptic isn't motion
     await waitFor(() => expect(screen.getByTestId("header-kitty")).toBeTruthy(), { timeout: 3000 });
+  }, slow);
+
+  test("reaching a pot's goal throws fish confetti once, ever: not for its retried answer, a second crossing, or after a restart", async () => {
+    const server = plansServer();
+    await renderApp(routes, server.client, "/reacting");
+    await screen.findByRole("button", { name: LABELS.cape });
+    const full = { usedMinor: 1200000, remainingMinor: 0, askLeftMinor: 0 };
+    server.state.plans = [cape(full), shop(), power(), food()];
+    const reach = contribution({ amountMinor: 480000, plan: capePlan(full) });
+    await confirm(reach);
+    expect(await screen.findByTestId("fish-confetti", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("fish-confetti")).toBeNull(); // a picture only
+    expect(await readJson("kitty:test-user:plan-moments")).toEqual([`${TRIP}:${CAPE}`]); // the pot's IDs, nothing else
+    await waitFor(() => expect(screen.getByTestId("header-kitty")).toBeTruthy(), { timeout: 4000 });
+    expect(screen.queryByTestId("fish-confetti", hidden)).toBeNull();
+
+    await confirm(reach); // its answer reported again: nothing at all
+    expect(screen.queryByTestId("pencil-kitty")).toBeNull();
+    // Below the goal after a refund, then crossing it again: the pencil and glasses-off Kitty, but no confetti.
+    await confirm(contribution({ amountMinor: 1000, plan: capePlan(full) }));
+    expect(screen.getByTestId("pencil-kitty")).toBeTruthy();
+    await act(async () => {});
+    expect(screen.queryByTestId("fish-confetti", hidden)).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("header-kitty")).toBeTruthy(), { timeout: 4000 });
+    expect(tap).toHaveBeenCalledTimes(2);
+    await screen.unmount();
+
+    // Opened again later: the mark is still on the phone.
+    await renderApp(routes, plansServer([cape(full)]).client, "/reacting");
+    await screen.findByRole("button", { name: /^Cape Town trip, / });
+    await confirm(contribution({ amountMinor: 2000, plan: capePlan(full) }));
+    expect(screen.getByTestId("pencil-kitty")).toBeTruthy();
+    await act(async () => {});
+    expect(screen.queryByTestId("fish-confetti", hidden)).toBeNull();
+  }, slow);
+
+  test("goal marks are per account: another account's mark on this phone doesn't stop mine", async () => {
+    await writeJson("kitty:bob:plan-moments", [`${TRIP}:${CAPE}`]);
+    const server = plansServer();
+    await renderApp(routes, server.client, "/reacting");
+    await screen.findByRole("button", { name: LABELS.cape });
+    const full = { usedMinor: 1200000, remainingMinor: 0, askLeftMinor: 0 };
+    await confirm(contribution({ amountMinor: 480000, plan: capePlan(full) }));
+    expect(await screen.findByTestId("fish-confetti", hidden)).toBeTruthy();
+    expect(await readJson("kitty:bob:plan-moments")).toEqual([`${TRIP}:${CAPE}`]);
   }, slow);
 
   test("another account's save never plays here", async () => {
@@ -556,20 +630,77 @@ describe("reactions", () => {
     expect(screen.getByTestId("header-kitty")).toBeTruthy();
     expect(announced).toEqual([]);
     expect(screen.getByRole("button", { name: LABELS.cape })).toBeTruthy(); // bob's figures never shown either
+    expect(tap).not.toHaveBeenCalled();
   });
 
-  test("a bill paid in full gets its check", async () => {
+  test("a bill paid in full gets its PAID stamp on its bell, never over its amount", async () => {
     const server = plansServer();
     await renderApp(routes, server.client, "/reacting");
     await screen.findByRole("button", { name: LABELS.power });
     const paid = resource({ usedMinor: 124000, remainingMinor: 0 });
     server.state.plans = [cape(), shop(), mine(paid), food()];
     await confirm({ action: "payment", user: USER, groupId: FLAT, operationId: op(), plan: paid });
-    expect(screen.getByTestId("paid-check")).toBeTruthy();
+    expect(screen.getByTestId("paid-stamp", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("paid-stamp")).toBeNull(); // a picture: the row says Paid
     expect(screen.getByRole("button", { name: `Electricity, 17 Acacia Rd, ${R(124000)}, Paid` })).toBeTruthy();
+    expect(screen.getByTestId("header-kitty")).toBeTruthy(); // the bill's own moment: Kitty stays up top
+    expect(screen.queryByTestId("torn-stub", hidden)).toBeNull();
     expect(announced).toEqual(["Electricity is paid."]);
-    await waitFor(() => expect(screen.queryByTestId("paid-check")).toBeNull(), { timeout: 3000 });
+    expect(tap).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByTestId("paid-stamp", hidden)).toBeNull(), { timeout: 3000 });
   }, slow);
+
+  test("part of a bill paid: its bell rings once and a torn stub shows; no stamp, and the ledger's figures at once", async () => {
+    const server = plansServer();
+    await renderApp(routes, server.client, "/reacting");
+    await screen.findByRole("button", { name: LABELS.power });
+    const part = resource({ usedMinor: 24000, remainingMinor: 100000 });
+    server.state.plans = [cape(), shop(), mine(part), food()];
+    await confirm({ action: "payment", user: USER, groupId: FLAT, operationId: op(), plan: part });
+    expect(screen.getByTestId("bell-ringing", hidden)).toBeTruthy();
+    expect(screen.getByTestId("torn-stub", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("paid-stamp", hidden)).toBeNull();
+    expect(screen.getByTestId("header-kitty")).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Electricity, 17 Acacia Rd, ${R(100000)}, Claimed` })).toBeTruthy();
+    expect(announced).toEqual(["Payment recorded on Electricity."]);
+    expect(tap).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByTestId("torn-stub", hidden)).toBeNull(), { timeout: 3000 });
+    expect(screen.queryByTestId("bell-ringing", hidden)).toBeNull();
+  }, slow);
+
+  test("animations removed: the bell doesn't swing, the stub and the stamp are just there a moment", async () => {
+    jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(true);
+    const server = plansServer();
+    await renderApp(routes, server.client, "/reacting");
+    await screen.findByRole("button", { name: LABELS.power });
+    await act(async () => {});
+    const part = resource({ usedMinor: 24000, remainingMinor: 100000 });
+    await confirm({ action: "payment", user: USER, groupId: FLAT, operationId: op(), plan: part });
+    expect(screen.queryByTestId("bell-ringing", hidden)).toBeNull();
+    expect(screen.getByTestId("bell-still", hidden)).toBeTruthy();
+    expect(screen.getByTestId("torn-stub", hidden)).toBeTruthy();
+    await waitFor(() => expect(screen.queryByTestId("torn-stub", hidden)).toBeNull(), { timeout: 3000 });
+
+    const paid = resource({ usedMinor: 124000, remainingMinor: 0 });
+    await confirm({ action: "payment", user: USER, groupId: FLAT, operationId: op(), plan: paid });
+    expect(screen.getByTestId("paid-stamp", hidden)).toBeTruthy();
+    expect(tap).toHaveBeenCalledTimes(2);
+  }, slow);
+
+  test("a budget at 90% spent has Kitty peeking over its tin; over its limit, covering its eyes; under 90%, nothing", async () => {
+    const budget = (used: number, remaining: number, id = FOOD, title = "Groceries") =>
+      mine(resource({ id, kind: "budget", title, claimedBy: null, targetMinor: 300000, usedMinor: used, remainingMinor: remaining, budgetPeriod: "monthly" }), { needsYou: false });
+    const RENT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5";
+    const OUT = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb6";
+    const server = plansServer([budget(210000, 90000), budget(270000, 30000, RENT, "Rent"), budget(330000, -30000, OUT, "Eating out")]);
+    await renderApp(routes, server.client, "/plans");
+    expect(await screen.findByRole("button", { name: `Rent, 17 Acacia Rd · This month, ${R(30000)}, Left of ${R(300000)}` })).toBeTruthy();
+    expect(screen.getByRole("button", { name: `Eating out, 17 Acacia Rd · This month, ${R(30000)}, Over ${R(300000)}` })).toBeTruthy();
+    expect(screen.getAllByTestId("budget-peek", hidden)).toHaveLength(1);
+    expect(screen.getAllByTestId("budget-cover", hidden)).toHaveLength(1);
+    expect(screen.queryByTestId(/^budget-/)).toBeNull(); // pictures only: the rows say how much
+    expect(tap).not.toHaveBeenCalled(); // a state, not a moment
+  });
 
   test("money added in a pot's details: nothing on the tap or review; the pencil draws it once back on the feed, once", async () => {
     const server = plansServer();
@@ -596,6 +727,27 @@ describe("reactions", () => {
     await refresh();
     expect(screen.queryByTestId("pencil-kitty")).toBeNull(); // a refresh never replays it
     expect(announced).toHaveLength(1);
+    expect(tap).toHaveBeenCalledTimes(1); // with the moment, not on the tap or the review
+  }, slow);
+
+  test("money added in a pot's details that the ledger refused as stale: no moment, no haptic, back on the feed", async () => {
+    const server = plansServer();
+    await renderApp(routes, server.client, "/reacting");
+    await fireEvent.press(await screen.findByRole("button", { name: LABELS.cape }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Add money" }));
+    await fireEvent.changeText(screen.getByLabelText("Amount to add"), "1800");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    server.state.capeVersion = 9; // someone else changed the pot meanwhile
+    await fireEvent.press(await screen.findByRole("button", { name: `Confirm: Add ${R(180000)} to Cape Town trip` }));
+    await waitFor(() => expect(server.calls.filter((c) => c.method === "POST")).toHaveLength(1));
+    expect(server.state.cape.usedMinor).toBe(720000);
+    expect(queue.has(USER)).toBe(false);
+    await fireEvent.press(screen.getByRole("button", { name: "Back to Plans" }));
+    expect(await screen.findByRole("button", { name: LABELS.cape })).toBeTruthy();
+    expect(screen.queryByTestId("pencil-kitty")).toBeNull();
+    expect(screen.queryByTestId("coin-drop", hidden)).toBeNull();
+    expect(announced).toEqual([]);
+    expect(tap).not.toHaveBeenCalled();
   }, slow);
 
   test("added to a list while it's open: Kitty scribbles once back on the feed, then returns to the header", async () => {

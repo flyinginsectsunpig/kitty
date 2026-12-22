@@ -218,11 +218,13 @@ export function planFeed(plans: readonly MyPlan[], deps: { money: FeedMoney; tod
 
 /**
  * Home's Next up: what needs the caller, in the ledger's order (Next up shows the first few). The detail is the row's
- * note, else its subtitle unless that's only the group again; empty when there's nothing more to say.
+ * note, else its subtitle unless that's only the group again; empty when there's nothing more to say. `kind` picks its
+ * mark (PlanMark), the same as on Plans and the group.
  */
-export function nextUpItems(feed: Feed): { id: string; groupName: string; title: string; detail: string; amountLabel?: string }[] {
+export function nextUpItems(feed: Feed): { id: string; kind: string; groupName: string; title: string; detail: string; amountLabel?: string }[] {
   return feed.needsYou.map((r) => ({
     id: r.key,
+    kind: r.kind,
     groupName: r.groupName,
     title: r.title,
     detail: r.note ?? (r.subtitle === r.groupName ? "" : r.subtitle),
@@ -317,8 +319,10 @@ type ReactionBase = { id: string; user: string; groupId: string; planId: string;
 export type Reaction =
   /** Kitty's pencil draws only the new part of a pot's bar, `from` to `to` (0 to 1); `celebrate` when it reached its goal. */
   | (ReactionBase & { kind: "pencil"; from: number; to: number; celebrate: boolean })
-  /** A bill paid in full: a check on its row. */
+  /** A bill paid in full: a PAID stamp on its bell. */
   | (ReactionBase & { kind: "check" })
+  /** Part of a bill paid (or a payment on an estimate): its bell rings once, and a torn stub shows. */
+  | (ReactionBase & { kind: "ring" })
   /** Something added to a list: Kitty scribbles on its row, then goes back to the header. */
   | (ReactionBase & { kind: "scribble" });
 
@@ -349,8 +353,10 @@ export function reactionFor(signal: SaveSignal, money: FeedMoney): Reaction | nu
       return { ...base, kind: "pencil", from, to, celebrate, announcement: `${amount} added · ${said}` };
     }
     case "payment":
-      if (plan.kind !== "bill" || plan.estimated || !minor(plan.remainingMinor) || plan.remainingMinor > 0) return null;
-      return { ...base, kind: "check", announcement: `${title} is paid.` };
+      if (plan.kind !== "bill") return null;
+      // Paid in full only by the ledger's own figure, never on an estimate: anything less is a part payment.
+      if (!plan.estimated && minor(plan.remainingMinor) && plan.remainingMinor <= 0) return { ...base, kind: "check", announcement: `${title} is paid.` };
+      return { ...base, kind: "ring", announcement: `Payment recorded on ${title}.` };
     case "list-add":
       if (plan.kind !== "list") return null;
       return { ...base, kind: "scribble", announcement: `Added to ${title}.` };
@@ -362,8 +368,8 @@ export function reactionFor(signal: SaveSignal, money: FeedMoney): Reaction | nu
 /** How long a reaction plays, in milliseconds. With animations removed nothing moves: the end state just shows. */
 export function reactionTiming(reaction: Pick<Reaction, "kind"> & { celebrate?: boolean }, reduceMotion: boolean) {
   if (reduceMotion) {
-    // A still picture isn't motion: a goal's glasses-off Kitty and a paid bill's check stay a moment, then go.
-    const hold = reaction.kind === "check" || reaction.celebrate ? 1200 : 0;
+    // A still picture isn't motion: a goal's glasses-off Kitty, a paid bill's stamp and a part payment's stub stay a moment, then go.
+    const hold = reaction.kind === "check" || reaction.kind === "ring" || reaction.celebrate ? 1200 : 0;
     return { animate: false, delay: 0, draw: 0, total: hold };
   }
   switch (reaction.kind) {
@@ -371,6 +377,8 @@ export function reactionTiming(reaction: Pick<Reaction, "kind"> & { celebrate?: 
       return { animate: true, delay: 350, draw: 1000, total: reaction.celebrate ? 2400 : 1650 };
     case "check":
       return { animate: true, delay: 0, draw: 450, total: 1200 };
+    case "ring":
+      return { animate: true, delay: 0, draw: 700, total: 1400 };
     case "scribble":
       return { animate: true, delay: 0, draw: 900, total: 1300 };
   }

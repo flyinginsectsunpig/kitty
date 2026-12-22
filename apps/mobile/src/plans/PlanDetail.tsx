@@ -14,7 +14,7 @@ import { useLivePlan } from "../hooks/useLivePlan";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { useLedger } from "../ledger";
 import { useOffline } from "../offline/OfflineProvider";
-import { font, makeStyles, radius, space } from "../theme";
+import { font, makeStyles, radius, space, useColors } from "../theme";
 import {
   CLAIM_MESSAGES,
   CLAIM_NAMES,
@@ -73,6 +73,9 @@ import { localDay, type PlanReactions } from "./planFeed";
 import { PlanManagement, usePlanManagement } from "./PlanManagement";
 import { editorFor, MANAGE_MESSAGES, manageContext, type EditorAction } from "./planManagementModel";
 import { planReactions, PotBar } from "./PlannerKitty";
+import { PlanMark } from "./PlanMark";
+import { BudgetPeek } from "./PlanMoments";
+import { budgetMood } from "./planMomentsModel";
 import { PlanPeople } from "./PlanPeople";
 import { PotCorrections } from "./PotCorrections";
 import { CORRECTION_MESSAGES, CORRECTION_NAME, correctionReview, correctionsFor, correctionsWithheld } from "./potCorrectionModel";
@@ -165,6 +168,7 @@ export function PlanDetail(props: PlanDetailProps) {
 
 function DetailScreen({ groupId, planId, groupName, reactions = planReactions, onPeople, returns = 0, onEdit }: PlanDetailProps) {
   const styles = useStyles();
+  const c = useColors();
   const ledger = useLedger();
   const { userKey, online } = useOffline();
   const plans = useMemo(() => planResources(ledger, groupId, randomUUID), [ledger, groupId]);
@@ -736,6 +740,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   }
 
   const view = detailView(ctx, money, localDay(new Date()));
+  const mood = budgetMood(ctx.plan);
   const potView = potPeople(ctx, money);
   const billView = billPayments(ctx, money);
   const funds = potFunds(ctx);
@@ -762,7 +767,14 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <Text accessibilityRole="header" style={styles.title}>{view.title}</Text>
-      <Text style={styles.small}>{[KIND_NAMES[view.kind], groupName].filter(Boolean).join(" · ")}</Text>
+      <View style={styles.kindRow}>
+        {/* Its kind's mark, as on the feed, with a budget's Kitty over its tin at 90% spent or over: a picture of the ledger's figures. */}
+        <View style={styles.mark} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+          <PlanMark kind={view.kind} size={20} color={c.brand700} />
+          {mood && <BudgetPeek mood={mood} />}
+        </View>
+        <Text style={[styles.small, styles.grow]}>{[KIND_NAMES[view.kind], groupName].filter(Boolean).join(" · ")}</Text>
+      </View>
       {loadError && <ErrorBanner message={loadError} />}
 
       <View style={styles.card} accessible accessibilityLabel={view.label}>
@@ -1051,6 +1063,9 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 const useStyles = makeStyles((c) => ({
   center: { gap: space.md, paddingVertical: space.xxl, alignItems: "stretch", justifyContent: "center" },
   title: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  kindRow: { flexDirection: "row", alignItems: "center", gap: space.sm, paddingTop: space.sm },
+  mark: { width: 34, height: 34, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: c.brand50 },
+  grow: { flex: 1 },
   heading: { fontSize: font.lg, fontWeight: "700", color: c.text },
   amount: { fontSize: font.xl, fontWeight: "700", color: c.text },
   muted: { color: c.muted, fontSize: font.base, textAlign: "center" },

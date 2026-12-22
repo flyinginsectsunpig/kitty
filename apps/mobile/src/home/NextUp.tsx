@@ -4,11 +4,14 @@ import { useRouter } from 'expo-router';
 
 import { useReloadOnReturn } from '../hooks/useReloadOnReturn';
 import { localDay, nextUpItems, planFeed } from '../plans/planFeed';
+import { PlanMark } from '../plans/PlanMark';
 import { feedMoney, usePlanFeed, type PlanFeed } from '../plans/PlansScreen';
-import { font, makeStyles, space } from '../theme';
+import { font, makeStyles, space, useColors } from '../theme';
 
 export type NextUpItem = {
   id: string;
+  /** The plan's kind, for its mark (bowl, tin, bell or list), as on Plans; no mark without it. */
+  kind?: string;
   groupName: string;
   title: string;
   detail: string;
@@ -26,13 +29,16 @@ const useStyles = makeStyles((c) => ({
   section: { gap: space.sm },
   heading: { fontSize: font.lg, fontWeight: '700', color: c.text },
   body: { fontSize: font.sm, color: c.muted },
-  row: { gap: space.sm },
+  row: { flexDirection: 'row', alignItems: 'flex-start', gap: space.md },
+  text: { flex: 1, gap: space.sm },
+  mark: { width: 32, height: 32, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: c.brand50 },
   title: { fontSize: font.sm, fontWeight: '700', color: c.text },
 }));
 
 // Items arrive filtered and ordered (Needs you first); this only caps and renders them.
 export function NextUp({ items, onOpen }: Props) {
   const styles = useStyles();
+  const c = useColors();
   if (items.length === 0) return null;
   const shown = items.slice(0, MAX_ITEMS);
 
@@ -57,10 +63,17 @@ export function NextUp({ items, onOpen }: Props) {
             accessibilityHint="Opens details"
             onPress={() => onOpen(item.id)}
           >
-            <Text style={styles.body}>{item.groupName}</Text>
-            <Text style={styles.title}>{item.title}</Text>
-            {item.detail ? <Text style={styles.body}>{item.detail}</Text> : null}
-            {amount ? <Text style={styles.title}>{amount}</Text> : null}
+            {item.kind ? (
+              <View style={styles.mark} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+                <PlanMark kind={item.kind} size={19} color={c.brand700} />
+              </View>
+            ) : null}
+            <View style={styles.text}>
+              <Text style={styles.body}>{item.groupName}</Text>
+              <Text style={styles.title}>{item.title}</Text>
+              {item.detail ? <Text style={styles.body}>{item.detail}</Text> : null}
+              {amount ? <Text style={styles.title}>{amount}</Text> : null}
+            </View>
           </Pressable>
         );
       })}

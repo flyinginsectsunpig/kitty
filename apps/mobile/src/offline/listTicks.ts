@@ -53,6 +53,11 @@ export type TickDrop = { groupId: string; planId: string; itemId: string; reason
 export type ReplayResult = {
   /** Ticks the ledger accepted. */
   sent: number;
+  /**
+   * Each accepted tick that was still the person's wish when its answer came, with its operation ID and the state it set:
+   * what Kitty's paw strike follows. One whose wish changed on the way isn't here (the newer wish still has to go).
+   */
+  confirmed: { groupId: string; planId: string; itemId: string; id: string; ticked: boolean }[];
   dropped: TickDrop[];
   /** Lists this user can no longer see: their ticks and cached copy are gone from the phone. */
   revoked: { groupId: string; planId: string }[];
@@ -208,14 +213,16 @@ export function createListTicks({ storage, uuid, now = Date.now }: { storage: Ti
     });
   }
 
-  /** The ledger applied `sent`: done, or, if the wish changed on the way, the base for the newer wish. */
-  function settle(user: string, groupId: string, planId: string, itemId: string, sent: TickBody): Promise<void> {
+  /**
+   * The ledger applied `sent`: done (true), or, if the wish changed on the way, the base for the newer wish (false).
+   */
+  function settle(user: string, groupId: string, planId: string, itemId: string, sent: TickBody): Promise<boolean> {
     return mutate(user, (ticks) => {
       const i = ticks.findIndex((t) => same(t, groupId, planId, itemId));
       const held = ticks[i];
-      if (!held) return [ticks, undefined];
-      if (held.ticked === sent.ticked) return [put(ticks, i, null), undefined];
-      return [put(ticks, i, { ...held, observed: sent.ticked, sent: null }), undefined];
+      if (!held) return [ticks, false];
+      if (held.ticked === sent.ticked) return [put(ticks, i, null), true];
+      return [put(ticks, i, { ...held, observed: sent.ticked, sent: null }), false];
     });
   }
 
@@ -231,7 +238,7 @@ export function createListTicks({ storage, uuid, now = Date.now }: { storage: Ti
   }
 
   async function pass(user: string, transport: TickTransport, active: () => boolean): Promise<ReplayResult> {
-    const result: ReplayResult = { sent: 0, dropped: [], revoked: [], lists: {}, stopped: false };
+    const result: ReplayResult = { sent: 0, confirmed: [], dropped: [], revoked: [], lists: {}, stopped: false };
     const lists = new Map<string, { groupId: string; planId: string; items: string[] }>();
     for (const t of await pending(user)) {
       const key = listKey(t.groupId, t.planId);
@@ -298,7 +305,9 @@ export function createListTicks({ storage, uuid, now = Date.now }: { storage: Ti
           if (o === "conflict") continue lists; // this copy is out of date now: the rest waits for a fresh one
           continue;
         }
-        await settle(user, groupId, planId, itemId, step.send);
+        if (await settle(user, groupId, planId, itemId, step.send)) {
+          result.confirmed.push({ groupId, planId, itemId, id: step.send.id, ticked: step.send.ticked });
+        }
         result.sent++;
         // A replayed reply can be older than the copy in hand: only ever move forward.
         if (detail.version > list.version) {

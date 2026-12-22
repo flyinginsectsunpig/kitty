@@ -29,6 +29,7 @@ let networkListeners: ((s: { isConnected: boolean; isInternetReachable: boolean 
 
 /** Where the details screen reports confirmed saves, in place of the app's one queue. */
 const queue = createPlanReactions({ money: { format: formatMoney } });
+const hidden = { includeHiddenElements: true };
 
 beforeEach(() => {
   hub.connections.splice(0);
@@ -560,12 +561,25 @@ describe("showing a plan", () => {
     const server = planServer(budget());
     await mount(server);
     await opened(server, "Groceries");
+    expect(screen.queryByTestId(/^budget-/, hidden)).toBeNull(); // 70% spent: Kitty stays away
     server.state.version = 8;
     server.state.plan = { ...server.state.plan, usedMinor: 330000, remainingMinor: -30000 };
     await act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
     expect(await screen.findByLabelText(`Groceries, Over budget, ${R(30000)} over ${R(300000)}`)).toBeTruthy();
     expect(screen.getByLabelText(`Over by: ${R(30000)}`)).toBeTruthy();
     expect(server.planGets()).toBe(3);
+    // Over: Kitty covers its eyes over the tin, calmly, beside the kind line; a picture only, never over the figures.
+    expect(screen.getByTestId("budget-cover", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("budget-cover")).toBeNull();
+    expect(screen.queryByTestId("budget-peek", hidden)).toBeNull();
+  });
+
+  test("a budget at 90% spent: Kitty peeks over its tin; the figures are the ledger's, as before", async () => {
+    await mount(planServer(budget({ usedMinor: 270000, remainingMinor: 30000 })));
+    expect(await screen.findByRole("header", { name: "Groceries" })).toBeTruthy();
+    expect(headline(`Groceries, On track, ${R(30000)} left of ${R(300000)}`)).toBeTruthy();
+    expect(screen.getByTestId("budget-peek", hidden)).toBeTruthy();
+    expect(screen.getByText("Budget · Flat 4")).toBeTruthy();
   });
 
   test("live: a newer version reads again; an older answer arriving late never replaces it", async () => {
@@ -724,7 +738,7 @@ describe("adding money, pledging and paying", () => {
     expect(queue.take("alice")).toMatchObject({ kind: "check", id: call!.body.id });
   });
 
-  test("in a household, household money pays with no expense and nobody owing; part of a bill gets no check", async () => {
+  test("in a household, household money pays with no expense and nobody owing; part of a bill rings its bell, never a PAID stamp", async () => {
     const server = planServer(bill(), { kind: "household" });
     await mount(server);
     await opened(server, "Electricity");
@@ -736,7 +750,8 @@ describe("adding money, pledging and paying", () => {
     expect(await screen.findByText(`Saved: Pay ${R(20000)} towards Electricity.`)).toBeTruthy();
     expect(server.posts()[0]!.body).toMatchObject({ amountMinor: 20000, pooled: true, weights: null, expenseId: null });
     expect(headline(`Electricity, Unpaid, ${R(104000)} left to pay`)).toBeTruthy();
-    expect(queue.has("alice")).toBe(false);
+    expect(queue.take("alice")).toMatchObject({ kind: "ring", id: server.posts()[0]!.body.id });
+    expect(queue.take("alice")).toBeNull();
   });
 
   test("a pledge is a promise: saved with no money moved and no reaction", async () => {
@@ -2998,7 +3013,9 @@ describe("linking a purchase already recorded", () => {
     expect(screen.getByLabelText(`Paid so far: ${R(50000)}`)).toBeTruthy();
     expect(screen.getByLabelText(`You linked a payment of ${R(50000)}, 3 Dec 2026`)).toBeTruthy();
     expect(screen.queryByRole("radio", { name: ESKOM })).toBeNull();
-    expect(queue.has("alice")).toBe(false); // not paid in full: no check
+    // Not paid in full: the bell rings once for it, never a PAID stamp.
+    expect(queue.take("alice")).toMatchObject({ kind: "ring", id: call!.body.id });
+    expect(queue.take("alice")).toBeNull();
   });
 
   test("from a pot I hold: only what I paid for myself alone; held and left confirmed; one spend naming it; the goal as it was; no reaction", async () => {

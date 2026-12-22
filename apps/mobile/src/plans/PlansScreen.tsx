@@ -4,7 +4,6 @@ import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, BackHandler, Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import Svg, { Path } from "react-native-svg";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Icon } from "../components/Icon";
@@ -23,7 +22,10 @@ import {
   createFeedLoader, FEED_MESSAGES, findRow, keyOf, localDay, planFeed, PLANS_CACHE, withConfirmed, type FeedRow, type PlanReactions,
   type PlanTarget,
 } from "./planFeed";
-import { PaidCheck, PlannerKitty, PotBar, Scribble, usePlanReaction, type Playing } from "./PlannerKitty";
+import { PlannerKitty, PotBar, Scribble, usePlanReaction, type Playing } from "./PlannerKitty";
+import { PlanMark } from "./PlanMark";
+import { BellRing, BudgetPeek, CoinDrop, FishConfetti, goalMarks, momentTap, PaidStamp, TornStub } from "./PlanMoments";
+import { budgetMood, momentTiming, type BudgetMood, type GoalMarks, type MomentTiming } from "./planMomentsModel";
 import { StartPlan, useStartSubmitter } from "./StartPlan";
 import type { EditorAction } from "./planManagementModel";
 import type { StartedPlan } from "./startPlanModel";
@@ -119,6 +121,8 @@ export type PlansScreenProps = {
   onStartHandled?: () => void;
   /** Where confirmed saves come from; the app's one queue by default. */
   reactions?: PlanReactions;
+  /** Which pots already had their goal confetti; the app's one copy on the phone by default. */
+  marks?: GoalMarks;
 };
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
@@ -140,7 +144,9 @@ export default function PlansRoute() {
  * Every plan I'm in across my groups (phase 5): Needs you, then On track, as the ledger orders them. A list opens right
  * here, with a way back (Android's back too), and so do other plans' details; `onOpenPlan` takes those instead when given.
  * Coming back reads the feed again, and the plan open, if any. After a save the ledger confirmed, there or in a list, Kitty
- * reacts on its row, once, back on the feed. Start a plan deals Kitty's cards right here (StartPlan), unless `onStartPlan`
+ * reacts on its row, once, back on the feed, with one light haptic (PlanMoments): a coin into a pot's bowl and its bar
+ * drawn (fish confetti the first time it reaches its goal), a bill's bell and torn stub or its PAID stamp, a list's
+ * scribble. A budget at 90% or over has Kitty peeking over its tin or covering its eyes, from the ledger's figures. Start a plan deals Kitty's cards right here (StartPlan), unless `onStartPlan`
  * takes it; a plan started there opens as its row would once the ledger has confirmed it. What a plan's details can't do
  * (stopping a monthly bill, some reversals) opens the group's focused editor, and back here after it.
  */
@@ -153,7 +159,7 @@ export function PlansScreen(props: PlansScreenProps) {
 /** `newGroup` while the group made with it is only known to be me: once its People page was opened, it isn't. */
 type Open = PlanTarget & { groupName: string; newGroup?: boolean };
 
-function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, startIn, onStartHandled, reactions }: PlansScreenProps) {
+function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, startIn, onStartHandled, reactions, marks = goalMarks }: PlansScreenProps) {
   const styles = useStyles();
   const c = useColors();
   const insets = useSafeAreaInsets();
@@ -178,6 +184,8 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
     return reload();
   });
 
+  // The reaction whose pot reached its goal for the first time on this account (goalMarks): its fish confetti, once.
+  const [confetti, setConfetti] = useState<string | null>(null);
   const playing = usePlanReaction({
     user: userKey,
     paused: open !== null, // a list or plan saved to while open reacts once the feed is back
@@ -186,8 +194,23 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
     onStart: (r) => {
       confirmed(r.groupId, r.plan);
       void reload();
+      momentTap(); // one light haptic per confirmed save, as its moment starts
+      if (r.kind === "pencil" && r.celebrate && userKey !== null) {
+        // Marked even with animations removed, so the goal never throws confetti later.
+        void marks.claim(userKey, r.key).then((first) => first && setConfetti(r.id));
+      }
     },
   });
+  const fish = useMemo(() => momentTiming("confetti", reduceMotion), [reduceMotion]);
+  // What each budget's Kitty looks like, from the ledger's figures for that plan.
+  const moods = useMemo(() => {
+    const all = new Map<string, BudgetMood>();
+    for (const p of feed.plans ?? []) {
+      const mood = budgetMood(p.plan);
+      if (mood) all.set(keyOf(p.groupId, p.plan.id), mood);
+    }
+    return all;
+  }, [feed.plans]);
 
   const openRow = useCallback(
     ({ groupId: group, planId: plan, kind, groupName, newGroup = false }: Open) => {
@@ -326,8 +349,9 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   }
 
   const reaction = playing?.reaction ?? null;
-  // Kitty's down on a row, or dealing the cards.
-  const away = starting || (playing !== null && playing.timing.animate && reaction?.kind !== "check");
+  // Kitty's down on a row (drawing a pot's bar or scribbling on a list), or dealing the cards; a bill's bell and stamp are the bill's own.
+  const away = starting || (playing !== null && playing.timing.animate && (reaction?.kind === "pencil" || reaction?.kind === "scribble"));
+  const rowProps = (row: FeedRow) => ({ mood: moods.get(row.key) ?? null, confetti: confetti !== null && reaction?.id === confetti && reaction.key === row.key ? fish : null });
   const cheering = reaction?.kind === "pencil" && reaction.celebrate && !playing!.timing.animate;
   const start = () => {
     if (onStartPlan) return onStartPlan();
@@ -391,14 +415,14 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
               {model.needsYou.length > 0 && (
                 <Section title="Needs you" count={model.needsYou.length}>
                   {model.needsYou.map((row, i) => (
-                    <PlanRow key={row.key} row={row} last={i === model.needsYou.length - 1} playing={playing} onPress={openRow} />
+                    <PlanRow key={row.key} row={row} last={i === model.needsYou.length - 1} playing={playing} onPress={openRow} {...rowProps(row)} />
                   ))}
                 </Section>
               )}
               {model.onTrack.length > 0 && (
                 <Section title="On track">
                   {model.onTrack.map((row, i) => (
-                    <PlanRow key={row.key} row={row} last={i === model.onTrack.length - 1} playing={playing} onPress={openRow} />
+                    <PlanRow key={row.key} row={row} last={i === model.onTrack.length - 1} playing={playing} onPress={openRow} {...rowProps(row)} />
                   ))}
                 </Section>
               )}
@@ -424,19 +448,26 @@ function Section({ title, count, children }: { title: string; count?: number; ch
   );
 }
 
-const ICON_PATHS: Record<string, string> = {
-  bill: "M5 16h14l-2-4V9a5 5 0 0 0-10 0v3zM10 19q2 3 4 0",
-  pot: "M3 11h18q-1 9-9 9t-9-9M9 6a3 3 0 1 0 6 0a3 3 0 1 0-6 0",
-  list: "M5 6h14v15H5zM9 4h6v4H9zM8 14l3 3 5-6",
-  budget: "M4 7h16v13H4zM7 4h10M9 13h6",
+type RowProps = {
+  row: FeedRow;
+  last: boolean;
+  playing: Playing | null;
+  onPress: (row: FeedRow) => void;
+  /** A budget's Kitty over its tin, from the ledger's figures. */
+  mood: BudgetMood | null;
+  /** This pot's first goal confetti, while its reaction plays. */
+  confetti: MomentTiming | null;
 };
 
-function PlanRow({ row, last, playing, onPress }: { row: FeedRow; last: boolean; playing: Playing | null; onPress: (row: FeedRow) => void }) {
+function PlanRow({ row, last, playing, onPress, mood, confetti }: RowProps) {
   const styles = useStyles();
   const c = useColors();
   const mine = playing !== null && playing.reaction.key === row.key ? playing : null;
   const reaction = mine?.reaction ?? null;
   const ink = row.needsYou ? c.brand700 : c.owed;
+  // The coin drops into the bowl in place of the pot's own coin, while the bar is drawn.
+  const coin = reaction?.kind === "pencil" && mine!.timing.animate ? reaction : null;
+  const mark = <PlanMark kind={row.kind} color={ink} />;
   return (
     <Pressable
       accessibilityRole="button"
@@ -447,10 +478,12 @@ function PlanRow({ row, last, playing, onPress }: { row: FeedRow; last: boolean;
     >
       <View style={styles.line}>
         <View style={[styles.tile, { backgroundColor: row.needsYou ? c.brand100 : c.successBg }]}>
-          <Svg width={23} height={23} viewBox="0 0 24 24" accessible={false}>
-            <Path d={ICON_PATHS[row.kind] ?? ICON_PATHS.list!} fill="none" stroke={ink} strokeWidth={1.7} strokeLinecap="round" strokeLinejoin="round" />
-          </Svg>
-          {reaction?.kind === "check" && <PaidCheck animate={mine!.timing.animate} />}
+          {reaction?.kind === "ring" ? <BellRing timing={mine!.timing}>{mark}</BellRing> : coin ? null : mark}
+          {coin && <CoinDrop from={coin.from} to={coin.to} timing={mine!.timing} color={ink} />}
+          {confetti && <FishConfetti timing={confetti} />}
+          {reaction?.kind === "ring" && <TornStub timing={mine!.timing} />}
+          {reaction?.kind === "check" && <PaidStamp animate={mine!.timing.animate} />}
+          {mood && <BudgetPeek mood={mood} />}
         </View>
         <View style={styles.middle}>
           <Text style={styles.title}>{row.title}</Text>
