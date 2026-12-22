@@ -2,10 +2,11 @@ import { isUuid, myPlans, type MyPlan, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ActivityIndicator, BackHandler, Pressable, Text, View } from "react-native";
+import { ActivityIndicator, BackHandler, Pressable, Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
+import { keepWhole, setWidth, unbroken } from "../groups/HouseholdFridge";
 import { Icon } from "../components/Icon";
 import { OfflineNote } from "../components/OfflineNote";
 import { Card, Screen } from "../components/Screen";
@@ -515,24 +516,82 @@ type RowProps = {
   confetti: MomentTiming | null;
 };
 
+const TILE = 40;
+
+type Place = "beside" | "under" | "below";
+
+/**
+ * Where a row's figure goes in `width` points with the phone's text at `scale` (1 is 100%), so no word and no figure's
+ * digits have to split (setWidth, on the generous side): "beside", the design's, on the right while it fits there whole
+ * and leaves the title and subtitle room for their longest word or figure; "under", under the subtitle, when it doesn't;
+ * "below", the subtitle and figure under the tile too, across the whole row, when a figure won't fit whole even under the title.
+ */
+function placeOf(shown: { title: string; subtitle: string; amount: string | null; note: string | null }, width: number, scale: number): Place {
+  const words = width - TILE - space.md;
+  const amount = shown.amount === null ? 0 : setWidth(shown.amount, font.base) * scale;
+  const note = shown.note === null ? 0 : unbroken(shown.note, font.sm) * scale;
+  const subtitle = unbroken(shown.subtitle, font.sm) * scale;
+  // The figure's column takes what it needs, up to 45% of the row (styles.end); the title and subtitle have the rest.
+  const most = width * 0.45;
+  const end = Math.min(most, Math.max(amount, shown.note === null ? 0 : setWidth(shown.note, font.sm) * scale));
+  const middle = words - space.md - end;
+  if (Math.max(amount, note) <= most && Math.max(unbroken(shown.title, font.base) * scale, subtitle) <= middle) return "beside";
+  return Math.max(amount, note, subtitle) <= words ? "under" : "below";
+}
+
+/**
+ * One plan on the feed: its tile, title and subtitle, and its figure on the right, or under the subtitle, or under the
+ * whole line, wherever it fits whole (placeOf). Measured, so it follows the phone turning or its text size changing, a
+ * confirmed figure included, while the tile's moment and the bar's drawing carry on in place.
+ */
 function PlanRow({ row, last, playing, onPress, mood, confetti }: RowProps) {
   const styles = useStyles();
   const c = useColors();
+  const screenSize = useWindowDimensions();
+  const [measured, setMeasured] = useState(0);
   const mine = playing !== null && playing.reaction.key === row.key ? playing : null;
   const reaction = mine?.reaction ?? null;
   const ink = row.needsYou ? c.brand700 : c.owed;
   // The coin drops into the bowl in place of the pot's own coin, while the bar is drawn.
   const coin = reaction?.kind === "pencil" && mine!.timing.animate ? reaction : null;
   const mark = <PlanMark kind={row.kind} color={ink} />;
+  const note = row.note === null ? null : row.kind === "list" ? `${row.note} ›` : row.note;
+  // Until the row is measured, the page's width less its padding.
+  const width = measured || Math.max(0, screenSize.width - 2 * space.lg);
+  const scale = Math.max(1, screenSize.fontScale);
+  const place = placeOf({ title: row.title, subtitle: row.subtitle, amount: row.amount, note }, width, scale);
+  // Smaller on one line, never split, only when even the whole row is too narrow for it at this text size.
+  const whole = (natural: number) => keepWhole(natural * scale <= width);
+  const subtitle = (
+    <Text style={styles.sub} {...whole(unbroken(row.subtitle, font.sm))}>
+      {row.subtitle}
+    </Text>
+  );
+  const figure = (row.amount !== null || note !== null) && (
+    <View testID="feed-figure" style={place === "beside" ? styles.end : styles.under}>
+      {row.amount !== null && (
+        <Text style={[styles.amount, place !== "beside" && styles.amountUnder]} {...whole(setWidth(row.amount, font.base))}>
+          {row.amount}
+        </Text>
+      )}
+      {note !== null && (
+        <Text style={styles.sub} {...whole(unbroken(note, font.sm))}>
+          {note}
+        </Text>
+      )}
+    </View>
+  );
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={row.label}
       accessibilityHint={row.kind === "list" ? "Opens the list" : "Opens the plan"}
       onPress={() => onPress(row)}
+      onLayout={(e: LayoutChangeEvent) => setMeasured(Math.round(e.nativeEvent.layout.width))}
       style={({ pressed }) => [styles.row, last && styles.lastRow, pressed && styles.pressed]}
     >
-      <View style={styles.line}>
+      {/* Every child keeps its place whatever the layout, so the tile and the bar are never remounted mid-moment. */}
+      <View style={[styles.line, place !== "beside" && styles.stacked]}>
         {/* Pictures only, the mark and every moment on it: the row's label and the announcement say what happened. */}
         <Picture testID={`tile-${row.key}`} style={[styles.tile, { backgroundColor: row.needsYou ? c.brand100 : c.successBg }]}>
           {reaction?.kind === "ring" ? <BellRing timing={mine!.timing}>{mark}</BellRing> : coin ? null : mark}
@@ -542,15 +601,19 @@ function PlanRow({ row, last, playing, onPress, mood, confetti }: RowProps) {
           {reaction?.kind === "check" && <PaidStamp animate={mine!.timing.animate} />}
           {mood && <BudgetPeek mood={mood} />}
         </Picture>
-        <View style={styles.middle}>
+        <View testID="feed-words" style={styles.middle}>
           <Text style={styles.title}>{row.title}</Text>
-          <Text style={styles.sub}>{row.subtitle}</Text>
+          {place !== "below" && subtitle}
+          {place === "under" && figure}
         </View>
-        <View style={styles.end}>
-          {row.amount !== null && <Text style={styles.amount}>{row.amount}</Text>}
-          {row.note !== null && <Text style={styles.sub}>{row.kind === "list" ? `${row.note} ›` : row.note}</Text>}
-        </View>
+        {place === "beside" && figure}
       </View>
+      {place === "below" && (
+        <View testID="feed-below" style={styles.below}>
+          {subtitle}
+          {figure}
+        </View>
+      )}
       {row.progress !== null && (
         <PotBar fraction={row.progress.fraction} pencil={reaction?.kind === "pencil" ? reaction : null} timing={mine?.timing ?? null} />
       )}
@@ -582,11 +645,15 @@ const useStyles = makeStyles((c) => ({
   lastRow: { borderBottomWidth: 0 },
   pressed: { backgroundColor: c.brand50 },
   line: { flexDirection: "row", alignItems: "center", gap: space.md },
-  tile: { width: 40, height: 40, borderRadius: 15, alignItems: "center", justifyContent: "center" },
+  stacked: { alignItems: "flex-start" },
+  tile: { width: TILE, height: TILE, borderRadius: 15, alignItems: "center", justifyContent: "center" },
   middle: { flex: 1, gap: space.xs },
   end: { alignItems: "flex-end", gap: space.xs, flexShrink: 1, maxWidth: "45%" },
+  under: { alignItems: "flex-start", gap: space.xs, marginTop: space.xs },
+  below: { gap: space.xs, marginTop: space.sm },
   title: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text },
   // Grows with the phone's text and takes another line rather than be cut; even digits, so a new figure doesn't shift.
   amount: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text, textAlign: "right", fontVariant: ["tabular-nums"] },
+  amountUnder: { textAlign: "left" },
   sub: { fontSize: font.sm, color: c.muted },
 }));

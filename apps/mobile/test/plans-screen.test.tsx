@@ -1,13 +1,14 @@
 import type { PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { router, useLocalSearchParams } from "expo-router";
-import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { AccessibilityInfo, BackHandler, Text } from "react-native";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { AccessibilityInfo, BackHandler, Dimensions, Text } from "react-native";
 import Plans from "../src/app/(app)/(tabs)/plans";
+import { setWidth, unbroken } from "../src/groups/HouseholdFridge";
 import { HomeNextUp } from "../src/home/NextUp";
 import { readCache, writeCache } from "../src/offline/cache";
 import { readJson, writeJson } from "../src/offline/storage";
-import { createPlanReactions, FEED_MESSAGES, PLANS_CACHE, type SaveSignal } from "../src/plans/planFeed";
+import { createPlanReactions, FEED_MESSAGES, localDay, planFeed, PLANS_CACHE, type FeedRow, type SaveSignal } from "../src/plans/planFeed";
 import { PlansScreen } from "../src/plans/PlansScreen";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
@@ -193,6 +194,130 @@ describe("the feed", () => {
     await refresh();
     await waitFor(() => expect(planRows()).toEqual([LABELS.food]));
     expect(screen.queryByRole("header", { name: /^Needs you/ })).toBeNull();
+  });
+});
+
+describe("the feed on any phone and at any text size", () => {
+  const usual = { window: Dimensions.get("window"), screen: Dimensions.get("screen") };
+  /** The phone `width` points across with its text at `fontScale` (1 is 100%), as when it's turned or its settings change. */
+  const phone = (width: number, fontScale: number) =>
+    act(async () => Dimensions.set({ window: { ...usual.window, width, fontScale }, screen: { ...usual.screen, width, fontScale } }));
+  afterEach(() => act(async () => Dimensions.set(usual)));
+  const layout = (width: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width, height: 80 } } });
+  const PAD = 16; // the screen's padding, each side
+  const WIDTHS = [320, 360, 393, 430];
+  const SCALES = [1, 1.6, 2];
+
+  const FAMILY = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbc1";
+  const RATES = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbc2";
+  const HOLIDAY = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbc3";
+  /** As reported: a goal of R 1 234 567,00 with nothing in yet. */
+  const family = () => mine(capePlan({ id: FAMILY, title: "Family Trip", targetMinor: 123456700, usedMinor: 0, remainingMinor: 123456700,
+    askPerMemberMinor: null, askLeftMinor: null }), { groupId: TRIP, groupName: "Cape crew" });
+  /** A long estimate, due in a year that isn't this one. */
+  const rates = (amount = 9876543210) =>
+    mine(resource({ id: RATES, title: "Rates and taxes", targetMinor: amount, remainingMinor: amount, estimated: true, dueOn: "2099-12-24" }));
+  /** A budget till a date, over a long limit. */
+  const holiday = () => mine(resource({ id: HOLIDAY, kind: "budget", title: "Holiday spending", claimedBy: null, targetMinor: 123456789,
+    usedMinor: 200000000, remainingMinor: -76543211, budgetPeriod: "until", budgetEndsOn: "2099-03-31" }), { needsYou: false });
+  const every = () => [...design(), family(), rates(), holiday()];
+  const rowsOf = (plans: unknown[]) => {
+    const feed = planFeed(plans as never, { money: { format: formatMoney }, today: localDay(new Date()) });
+    return [...feed.needsYou, ...feed.onTrack];
+  };
+
+  /**
+   * Where `row`'s figure is drawn (on the right as designed, under the subtitle, or below the whole line), and every word or
+   * whole figure that would have to split there: wider than its room at `scale` and not kept whole on one line.
+   */
+  function placed(row: FeedRow, rowWidth: number, scale: number) {
+    const button = screen.getByRole("button", { name: row.label });
+    const words = within(button).getByTestId("feed-words");
+    const place = within(button).queryByTestId("feed-below") ? "below" : within(words).queryByTestId("feed-figure") ? "under" : "beside";
+    const note = row.note === null ? null : row.kind === "list" ? `${row.note} ›` : row.note;
+    const amount = row.amount === null ? 0 : setWidth(row.amount, 16) * scale;
+    const end = Math.min(rowWidth * 0.45, Math.max(amount, note === null ? 0 : setWidth(note, 14) * scale));
+    const room = {
+      beside: { words: rowWidth - 40 - 24 - end, figure: rowWidth * 0.45 },
+      under: { words: rowWidth - 52, figure: rowWidth - 52 },
+      below: { words: rowWidth - 52, figure: rowWidth },
+    }[place];
+    const texts = [
+      { text: row.title, natural: unbroken(row.title, 16), room: room.words },
+      { text: row.subtitle, natural: unbroken(row.subtitle, 14), room: place === "below" ? rowWidth : room.words },
+      ...(row.amount === null ? [] : [{ text: row.amount, natural: setWidth(row.amount, 16), room: room.figure }]),
+      ...(note === null ? [] : [{ text: note, natural: unbroken(note, 14), room: room.figure }]),
+    ];
+    const split = texts.filter(({ text, natural, room }) => {
+      const kept = within(button).getByText(text).props;
+      return natural * scale > room && !(kept.numberOfLines === 1 && kept.adjustsFontSizeToFit === true);
+    }).map((t) => t.text);
+    return { place, split };
+  }
+
+  test("320-430 points at 100%, 160% and 200%: every row's words and whole figures fit where they're put, compact as designed at 100%", async () => {
+    const plans = every();
+    const rows = rowsOf(plans);
+    await phone(393, 1);
+    await renderApp(routes, plansServer(plans).client, "/plans");
+    await screen.findByRole("button", { name: LABELS.cape });
+    for (const width of WIDTHS) {
+      for (const scale of SCALES) {
+        await phone(width, scale);
+        for (const row of rows) {
+          const { place, split } = placed(row, width - 2 * PAD, scale);
+          expect({ width, scale, row: row.title, split }).toEqual({ width, scale, row: row.title, split: [] });
+          if (scale === 1) expect({ width, row: row.title, place }).toEqual({ width, row: row.title, place: "beside" });
+        }
+        // The same rows, read out the same, in the ledger's order.
+        expect(screen.getAllByRole("button").map((b) => b.props.accessibilityLabel).filter((l) => rows.some((r) => r.label === l))).toEqual(rows.map((r) => r.label));
+      }
+    }
+  }, slow);
+
+  test("as reported, 393 points at 160%: Family Trip's progress and figure go under its title, whole, and back beside at 100%", async () => {
+    const [trip] = rowsOf([family()]);
+    expect(trip!.subtitle).toBe(`${R(0)} of ${R(123456700)}`);
+    await phone(393, 1);
+    await renderApp(routes, plansServer([family(), rates()]).client, "/plans");
+    await screen.findByRole("button", { name: trip!.label });
+    expect(placed(trip!, 361, 1)).toEqual({ place: "beside", split: [] });
+
+    await phone(393, 1.6);
+    expect(placed(trip!, 361, 1.6)).toEqual({ place: "under", split: [] });
+    for (const text of [trip!.subtitle, R(123456700), "To go"]) expect(screen.getByText(text).props.numberOfLines).toBeUndefined(); // full size, never cut
+    await phone(393, 2);
+    expect(placed(trip!, 361, 2).place).toBe("under");
+    await phone(320, 2);
+    expect(placed(trip!, 288, 2).place).toBe("under");
+    // Rates' figure won't fit whole beside its tile at 320 points and 200%: it and its group take the whole row.
+    const [bill] = rowsOf([rates()]);
+    expect(placed(bill!, 288, 2)).toEqual({ place: "below", split: [] });
+    expect(within(screen.getByRole("button", { name: bill!.label })).getByTestId("feed-below")).toBeTruthy();
+
+    // Once measured, the row's own width decides, as on a tablet.
+    await phone(393, 1.6);
+    await fireEvent(screen.getByRole("button", { name: trip!.label }), "layout", layout(700));
+    expect(placed(trip!, 700, 1.6).place).toBe("beside");
+    await fireEvent(screen.getByRole("button", { name: trip!.label }), "layout", layout(361));
+    expect(placed(trip!, 361, 1.6).place).toBe("under");
+    await phone(430, 1);
+    await fireEvent(screen.getByRole("button", { name: trip!.label }), "layout", layout(398));
+    expect(placed(trip!, 398, 1)).toEqual({ place: "beside", split: [] });
+  }, slow);
+
+  test("a figure too long for even the whole row at 200% is kept whole on one line, smaller, its exact value read out", async () => {
+    const plans = [rates(Number.MAX_SAFE_INTEGER)];
+    const [bill] = rowsOf(plans);
+    await phone(320, 2);
+    await renderApp(routes, plansServer(plans).client, "/plans");
+    expect(await screen.findByRole("button", { name: bill!.label })).toBeTruthy();
+    expect(bill!.label).toContain(R(Number.MAX_SAFE_INTEGER));
+    expect(placed(bill!, 288, 2)).toEqual({ place: "below", split: [] });
+    expect(screen.getByText(R(Number.MAX_SAFE_INTEGER)).props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
+    expect(screen.getByText("Claimed · Estimate · 24 Dec 2099").props.numberOfLines).toBeUndefined(); // words still wrap between them
+    await phone(430, 1);
+    expect(screen.getByText(R(Number.MAX_SAFE_INTEGER)).props.numberOfLines).toBeUndefined();
   });
 });
 

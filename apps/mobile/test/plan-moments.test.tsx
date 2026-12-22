@@ -1,7 +1,7 @@
 import type { PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react-native";
-import { AccessibilityInfo, StyleSheet } from "react-native";
+import { AccessibilityInfo, Dimensions, StyleSheet } from "react-native";
 import { createPlanReactions, type SaveSignal } from "../src/plans/planFeed";
 import { CrumpledSlip, PawStrike } from "../src/plans/PlanMoments";
 import { momentTiming, type GoalMarks } from "../src/plans/planMomentsModel";
@@ -529,6 +529,47 @@ describe("heard once, in words; the art kept out", () => {
     }
     expect(StyleSheet.flatten(screen.getByText(R(24691357)).props.style).fontVariant).toEqual(["tabular-nums"]);
     expect(row(`Cape Town trip, Cape crew, ${R(98765432)} of ${R(123456789)}, 80% funded, ${R(24691357)}, To go`)).toBeTruthy();
+  });
+
+  test("a confirmed figure's row changing layout mid-moment, or the phone's text size changing: the coin, the drawing and the pencil carry on in place, once", async () => {
+    const usual = { window: Dimensions.get("window"), screen: Dimensions.get("screen") };
+    const phone = (width: number, fontScale: number) =>
+      act(async () => Dimensions.set({ window: { ...usual.window, width, fontScale }, screen: { ...usual.screen, width, fontScale } }));
+    try {
+      // As reported: a goal of R 1 234 567,00 with nothing in yet, on a 393-point phone, then a fifth of it put in.
+      const goal = { title: "Family Trip", targetMinor: 123456700, usedMinor: 0, remainingMinor: 123456700, askPerMemberMinor: null, askLeftMinor: null };
+      const fifth = { ...goal, usedMinor: 24691340, remainingMinor: 98765360 };
+      const server = plansServer([cape(goal)]);
+      await phone(393, 1);
+      await showFeed();
+      const under = () => within(within(screen.getByRole("button", { name: /^Family Trip, / })).getByTestId("feed-words")).queryByTestId("feed-figure") !== null;
+      expect(under()).toBe(false); // on the right, as designed
+
+      server.state.plans = [cape(fifth)];
+      await confirm(contribution(24691340, capePlan(fifth)));
+      const moment = () => [tile(POT), within(tile(POT)).getByTestId("coin-drop", hidden), screen.getByTestId("pot-bar-new"), screen.getByTestId("pencil-kitty")];
+      const playing = moment();
+      await tick(500);
+      await phone(393, 1.6);
+      expect(under()).toBe(true); // the confirmed figures, whole, under the title
+      expect(screen.getByText(R(98765360)).props.numberOfLines).toBeUndefined();
+      moment().forEach((drawn, i) => expect(drawn).toBe(playing[i]));
+      await tick(300);
+      await phone(320, 2);
+      moment().forEach((drawn, i) => expect(drawn).toBe(playing[i]));
+      await phone(393, 1);
+      expect(under()).toBe(false);
+      moment().forEach((drawn, i) => expect(drawn).toBe(playing[i]));
+      expect([tap.mock.calls.length, announced]).toEqual([1, [`${R(24691340)} added · Family Trip is 20% funded.`]]);
+
+      await tick(1650);
+      expect(screen.queryByTestId("pencil-kitty")).toBeNull();
+      expect(all("coin-drop")).toHaveLength(0);
+      expect(screen.getByTestId("pot-bar")).toBeTruthy();
+      expect([tap.mock.calls.length, announced.length]).toEqual([1, 1]);
+    } finally {
+      await act(async () => Dimensions.set(usual));
+    }
   });
 });
 
