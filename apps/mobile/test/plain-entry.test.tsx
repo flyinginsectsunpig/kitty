@@ -3,6 +3,7 @@ import { fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
+import Planning from "../src/app/(app)/groups/[id]/planning";
 import GroupsIndex from "../src/app/(app)/(tabs)/home";
 import type { AiClient } from "../src/ai";
 import { fakeLedger, json } from "./support/fake-ledger";
@@ -79,6 +80,39 @@ test("a sentence shows the card and Save posts the expense", async () => {
   expect(post.body).toMatchObject({ description: "Dinner", amountMinor: 30000, payers: [{ memberId: ME, amountMinor: 30000 }] });
   expect(post.body.split.participants.map((p: { memberId: string }) => p.memberId)).toEqual([ME, SAM]);
   await waitFor(() => expect(app.getPathname()).toBe(`/groups/${G}`));
+});
+
+test("a planned bill from a sentence: nothing saved on the card; the group's focused editor shows every field, then one confirmed command", async () => {
+  const water: PlainDraft = {
+    ...base,
+    intent: "planning",
+    issues: [],
+    planningMemberId: ME,
+    planning: { kind: "bill", title: "Water", amountMinor: 45000, currency: "ZAR", dueOn: "2026-12-28", itemId: null },
+  };
+  const board = { version: 4, month: "2026-12", currency: "ZAR", household: false, coordinatorId: null, meId: ME, reminders: false, items: [], activity: [],
+    removedIds: [], missingRates: 0 };
+  const { client, calls } = fakeLedger(groupRoutes({
+    ...groupsList,
+    "GET /me/plans": () => json(200, []),
+    [`GET /groups/${G}/planning`]: () => json(200, board),
+    [`POST /groups/${G}/planning`]: () => json(200, { ...board, version: 5 }),
+  }));
+  const { app } = await renderApp({ ...routes, "(app)/groups/[id]/planning": Planning }, client, "/home", fakeAi({ draft: water }));
+
+  await type("water bill R450 due 28 December");
+  expect(await screen.findByText(/Bill · Water · R\s450,00 · due 2026-12-28/)).toBeTruthy();
+  await fireEvent.press(screen.getByText("Review in Plans"));
+  expect(await screen.findByRole("header", { name: "Add bill · Water" })).toBeTruthy();
+  expect(app.getPathname()).toBe(`/groups/${G}/planning`);
+  expect(calls.filter((c) => c.method === "POST")).toEqual([]); // nothing saved until it's checked here
+
+  await fireEvent.press(screen.getByRole("button", { name: "Review before saving" }));
+  await fireEvent.press(screen.getByRole("button", { name: "Confirm: Add bill · Water" }));
+  expect(await screen.findByText("Saved to the group.")).toBeTruthy();
+  const posts = calls.filter((c) => c.method === "POST");
+  expect(posts.map((c) => c.path)).toEqual([`/groups/${G}/planning`]);
+  expect(posts[0]!.body).toMatchObject({ action: "bill", title: "Water", amountMinor: 45000, dueOn: "2026-12-28", version: 4 });
 });
 
 test("the card shows each person's share", async () => {

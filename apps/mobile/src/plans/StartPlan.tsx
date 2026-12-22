@@ -83,6 +83,8 @@ type Props = {
   submitter: StartSubmitter;
   online: boolean;
   reduceMotion: boolean;
+  /** The group to start it in, as a group's Start a plan asks: chosen once my groups are read, if it's one of them. */
+  groupId?: string | null;
   /** Put the cards away. */
   onClose: () => void;
   /** The ledger confirmed it, and Kitty has dealt it to its group: open it. */
@@ -97,11 +99,13 @@ const PLACEHOLDERS: Record<StartKind, string> = { pot: "Cape Town trip", budget:
  * or Fridge made with it. A summary is confirmed before one request goes. Once the ledger confirms it, Kitty deals the card
  * to its group, briefly, and the plan opens. Android's back puts the sheet, then the cards, away; never while sending.
  */
-export function StartPlan({ submitter, online, reduceMotion, onClose, onStarted }: Props) {
+export function StartPlan({ submitter, online, reduceMotion, groupId = null, onClose, onStarted }: Props) {
   const ledger = useLedger();
   const { groups: loaded } = useGroupBalances();
   const groups = useMemo(() => startGroups(loaded.data), [loaded.data]);
   const known = loaded.data !== null;
+  // The asked-for group, only while nothing's chosen and only if it's one of mine.
+  const preset = groupId !== null && groups.some((g) => g.id === groupId) ? groupId : null;
   const waiting = submitter.pending;
   const [picked, setPicked] = useState<StartKind | null>(waiting?.kind ?? null);
   const [form, setForm] = useState<StartForm | null>(null);
@@ -127,10 +131,15 @@ export function StartPlan({ submitter, online, reduceMotion, onClose, onStarted 
     if (known && groups.length === 0) setForm((f) => (f && f.group === null ? { ...f, group: NEW_GROUP } : f));
   }, [known, groups.length]);
 
+  // A sheet opened before my groups were read, for a group's Start a plan: its group, once it's known to be mine.
+  useEffect(() => {
+    if (preset !== null) setForm((f) => (f && f.group === null ? { ...f, group: preset } : f));
+  }, [preset]);
+
   // A sheet brought back for a plan still waiting for an answer has no form behind it: a new one, should it be needed.
   useEffect(() => {
-    if (picked !== null && form === null) setForm(newForm(picked, known ? groups : null));
-  }, [picked, form, known, groups]);
+    if (picked !== null && form === null) setForm({ ...newForm(picked, known ? groups : null), ...(preset !== null ? { group: preset } : {}) });
+  }, [picked, form, known, groups, preset]);
 
   const busy = sending || checking || dealt !== null;
 
@@ -147,7 +156,7 @@ export function StartPlan({ submitter, online, reduceMotion, onClose, onStarted 
     }
     setError(null);
     setShown(null);
-    setForm((f) => (f ? { ...f, kind } : newForm(kind, known ? groups : null)));
+    setForm((f) => (f ? { ...f, kind } : { ...newForm(kind, known ? groups : null), ...(preset !== null ? { group: preset } : {}) }));
     setPicked(kind);
   };
 

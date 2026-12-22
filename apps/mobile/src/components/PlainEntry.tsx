@@ -270,6 +270,7 @@ export function PlainEntry({
             router.push(`/groups/${draft.groupId}/expenses/new?draft=1`);
           }}
           onPlan={() => {
+            // Nothing is saved here: the group's plans open its focused editor on this draft, to check every field first.
             if (!draft.planning || !draft.groupId || !draft.planningMemberId) return;
             stagePlanDraft(draft.groupId, draft.planning, draft.planningMemberId);
             setDraft(null);
@@ -310,7 +311,7 @@ function DraftCard(props: {
         <>
           <Text style={styles.text}>{group?.name} · {draft.planning.kind === "goal" ? "Savings contribution" : "Bill"} · {draft.planning.title} · {draftMoney(draft.planning.amountMinor, draft.planning.currency)}
           {draft.planning.dueOn && ` · due ${draft.planning.dueOn}`}</Text>
-          <Button title="Review in Planning" disabled={busy} onPress={props.onPlan} />
+          <Button title="Review in Plans" disabled={busy} onPress={props.onPlan} />
         </>
       )}
       {draft.intent === "unclear" && <Text style={styles.text}>Kitty couldn&apos;t tell what to do with that. Try other words, or use the form.</Text>}

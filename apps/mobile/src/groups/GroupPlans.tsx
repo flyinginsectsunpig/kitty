@@ -44,11 +44,12 @@ const hhmm = (at: number) => {
 };
 
 /**
- * The group's own plans on its Overview, from the Plans tab's feed: a household's as a compact fridge at the top, a casual
- * group's as rows below the balances. Pressing one opens it on the Plans tab. Read only: starting or changing a plan
- * happens there, and the planning board keeps the group's type, reminders and full history.
+ * The group's own plans, from the Plans tab's feed: on the Overview, a household's as a compact fridge at the top, a casual
+ * group's as rows below the balances; on the group's plans page, first. Pressing one opens its details on the Plans tab,
+ * and Start a plan deals Kitty's cards there with this group chosen. Read only: the plans' history is Activity's Plans
+ * filter, and the group's type, coordinator and reminders are its plan settings (`settings` false: already on that page).
  */
-export function GroupPlans({ feed, online }: { feed: PlanFeed; online: boolean }) {
+export function GroupPlans({ feed, online, settings = true }: { feed: PlanFeed; online: boolean; settings?: boolean }) {
   const styles = useStyles();
   const router = useRouter();
   const { group } = useGroup();
@@ -91,16 +92,25 @@ export function GroupPlans({ feed, online }: { feed: PlanFeed; online: boolean }
     : rows !== null && feed.savedAt !== null ? <Text style={styles.muted}>{`Plans saved at ${hhmm(feed.savedAt)}, while offline`}</Text>
     : null;
 
+  // Activity and the settings read the ledger: offline, only what works from the phone's copy is offered.
   const links = (
     <ListCard>
-      <Link href="/plans" asChild>
-        <LinkRow title="All plans" under="Start a plan, or see every group's" />
+      <Link href={{ pathname: "/plans", params: { start: group.id } }} asChild>
+        <LinkRow title="Start a plan" under={`A pot, budget, bill or list in ${group.name}`} />
       </Link>
       {online && (
-        <Link href={`/groups/${group.id}/planning`} asChild>
-          <LinkRow title="Planning board" under="Group type, reminders and history" />
+        <Link href={{ pathname: "/groups/[id]/activity", params: { id: group.id, show: "plans" } }} asChild>
+          <LinkRow title="Plans history" under="Everything recorded on this group's plans" />
         </Link>
       )}
+      {online && settings && (
+        <Link href={`/groups/${group.id}/planning`} asChild>
+          <LinkRow title="Plan settings" under="Group type, coordinator and reminders" />
+        </Link>
+      )}
+      <Link href="/plans" asChild>
+        <LinkRow title="All plans" under="Every group's plans" />
+      </Link>
     </ListCard>
   );
 

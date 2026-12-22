@@ -317,7 +317,7 @@ describe("an existing group", () => {
     await waitFor(() => expect(server.reads("/me/plans")).toBeGreaterThan(feedReads)); // read again for it
   }, slow);
 
-  test("a monthly budget in a household, without its details here: dealt to the Fridge, then its planning board", async () => {
+  test("a monthly budget in a household, on a Plans screen without callbacks: dealt to the Fridge, then its details right there", async () => {
     const server = startServer();
     const { app } = await renderApp(routes, server.client, "/board");
     await openCards();
@@ -329,12 +329,32 @@ describe("an existing group", () => {
     expect(await screen.findByLabelText(plain(`Check before starting: Budget · Groceries. Limit ${R(300000)} a month, from this month. In 17 Acacia Rd (ZAR).`))).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Groceries in 17 Acacia Rd" }));
     expect((await screen.findByTestId("plan-dealt")).props.accessibilityLabel).toBe("Budget Groceries dealt to the Fridge, 17 Acacia Rd. Opening it.");
-    expect(await screen.findByText("Planning board", undefined, { timeout: 3000 })).toBeTruthy();
-    expect(app.getPathname()).toBe(`/groups/${HOME}/planning`);
+    expect(await screen.findByRole("header", { name: "Groceries" }, { timeout: 3000 })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back to Plans" })).toBeTruthy();
+    expect(screen.queryByText("Planning board")).toBeNull(); // the retired board is never where a new plan opens
+    expect(app.getPathname()).toBe("/board");
     const d = new Date();
     expect(server.posts()[0]!.body).toMatchObject({ kind: "budget", targetMinor: 300000, budgetPeriod: "monthly", budgetEndsOn: null, version: 9,
       month: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` });
     expect(server.posts()[0]!.body).not.toHaveProperty("dueOn");
+  }, slow);
+
+  test("a group's Start a plan: the cards with that group chosen, its currency at once, one create there once confirmed", async () => {
+    const server = startServer();
+    const { app } = await renderApp(routes, server.client, `/plans?start=${HOME}`);
+    expect(await screen.findByRole("header", { name: "What are we planning?" })).toBeTruthy();
+    await fill("Bill: Share something due", "Electricity", null);
+    expect(await screen.findByRole("radio", { name: "17 Acacia Rd", selected: true })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Flat 4", selected: false })).toBeTruthy();
+    expect(screen.queryByText("Amount: choose a group first, as it's in the group's currency.")).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("Amount"), "1240");
+    await review();
+    expect(server.posts()).toHaveLength(0);
+    await fireEvent.press(await screen.findByRole("button", { name: "Confirm: start Electricity in 17 Acacia Rd" }));
+    expect(await screen.findByRole("header", { name: "Electricity" }, { timeout: 3000 })).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+    expect(server.posts().map((p) => p.path)).toEqual([`/groups/${HOME}/plans`]);
+    expect(server.posts()[0]!.body).toMatchObject({ kind: "bill", title: "Electricity", targetMinor: 124000, version: 9 });
   }, slow);
 
   test("checked in the group's currency before anything is sent", async () => {

@@ -25,6 +25,7 @@ import {
 } from "./planFeed";
 import { PaidCheck, PlannerKitty, PotBar, Scribble, usePlanReaction, type Playing } from "./PlannerKitty";
 import { StartPlan, useStartSubmitter } from "./StartPlan";
+import type { EditorAction } from "./planManagementModel";
 import type { StartedPlan } from "./startPlanModel";
 
 export const feedMoney = { format: formatMoney };
@@ -106,41 +107,42 @@ export type PlansScreenProps = {
   /** A plan to open once the feed has it (Home's Next up): both, or neither. */
   groupId?: string;
   planId?: string;
-  /** Opens a plan that isn't a list. Without it, `inlineDetails` decides. */
+  /** Opens a plan that isn't a list. Without it, a pot, bill or budget opens right here in its details (PlanDetail), as a list does. */
   onOpenPlan?: (target: PlanTarget) => void;
-  /**
-   * A pot, bill or budget opens right here in its details (PlanDetail), as a list does, with a way back. Without it, or
-   * when `onOpenPlan` is given, they open as before: `onOpenPlan`, else the group's planning board.
-   */
-  inlineDetails?: boolean;
   /** Starts a plan somewhere else. Without it, Kitty deals the cards right here (StartPlan) and the new plan opens as a row would. */
   onStartPlan?: () => void;
   /** The target was opened, or found missing: it isn't opened again. */
   onTargetHandled?: () => void;
+  /** A group's Start a plan: Kitty deals the cards right here with that group chosen (one of mine; never guessed at). */
+  startIn?: string;
+  /** The cards for `startIn` were dealt: they aren't dealt again for it. */
+  onStartHandled?: () => void;
   /** Where confirmed saves come from; the app's one queue by default. */
   reactions?: PlanReactions;
 };
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 
-/** The Plans tab. Home's Next up opens it with ?groupId=…&planId=…. */
+/** The Plans tab. Home's Next up and a group's plans open it with ?groupId=…&planId=…, and a group's Start a plan with ?start=…. */
 export default function PlansRoute() {
-  const params = useLocalSearchParams<{ groupId?: string | string[]; planId?: string | string[] }>();
+  const params = useLocalSearchParams<{ groupId?: string | string[]; planId?: string | string[]; start?: string | string[] }>();
   const router = useRouter();
   const navigation = useNavigation();
   // The design's own big title and Kitty take the place of the tab's header.
   useLayoutEffect(() => navigation.setOptions({ headerShown: false }), [navigation]);
   const handled = useCallback(() => router.setParams({ groupId: undefined, planId: undefined }), [router]);
+  const started = useCallback(() => router.setParams({ start: undefined }), [router]);
   // A pot's, bill's or budget's details open right here, as a list does; Home's target included.
-  return <PlansScreen groupId={one(params.groupId)} planId={one(params.planId)} onTargetHandled={handled} inlineDetails />;
+  return <PlansScreen groupId={one(params.groupId)} planId={one(params.planId)} onTargetHandled={handled} startIn={one(params.start)} onStartHandled={started} />;
 }
 
 /**
  * Every plan I'm in across my groups (phase 5): Needs you, then On track, as the ledger orders them. A list opens right
- * here, with a way back (Android's back too), and so do other plans' details with `inlineDetails` (the Plans tab);
- * `onOpenPlan` takes them instead when given. Coming back reads the feed again. After a save the ledger confirmed, there
- * or in a list, Kitty reacts on its row, once, back on the feed. Start a plan deals Kitty's cards right here (StartPlan),
- * unless `onStartPlan` takes it; a plan started there opens as its row would once the ledger has confirmed it.
+ * here, with a way back (Android's back too), and so do other plans' details; `onOpenPlan` takes those instead when given.
+ * Coming back reads the feed again, and the plan open, if any. After a save the ledger confirmed, there or in a list, Kitty
+ * reacts on its row, once, back on the feed. Start a plan deals Kitty's cards right here (StartPlan), unless `onStartPlan`
+ * takes it; a plan started there opens as its row would once the ledger has confirmed it. What a plan's details can't do
+ * (stopping a monthly bill, some reversals) opens the group's focused editor, and back here after it.
  */
 export function PlansScreen(props: PlansScreenProps) {
   const { userKey } = useOffline();
@@ -151,7 +153,7 @@ export function PlansScreen(props: PlansScreenProps) {
 /** `newGroup` while the group made with it is only known to be me: once its People page was opened, it isn't. */
 type Open = PlanTarget & { groupName: string; newGroup?: boolean };
 
-function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStartPlan, onTargetHandled, reactions }: PlansScreenProps) {
+function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, startIn, onStartHandled, reactions }: PlansScreenProps) {
   const styles = useStyles();
   const c = useColors();
   const insets = useSafeAreaInsets();
@@ -162,12 +164,14 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
   const reduceMotion = useReduceMotion();
   const [open, setOpen] = useState<Open | null>(null);
   const [starting, setStarting] = useState(false);
+  // The group a group's Start a plan chose for the cards, kept while they're out.
+  const [startGroup, setStartGroup] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const starter = useStartSubmitter(); // this account's, so a plan sent without an answer outlives the cards
   const today = localDay(new Date());
   const model = useMemo(() => (feed.plans === null ? null : planFeed(feed.plans, { money: feedMoney, today })), [feed.plans, today]);
   const pull = usePullToRefresh(() => syncNow().finally(reload));
-  // Back from a planning board, a new group or a group's People page: the feed, and the plan open, if any, read again.
+  // Back from the group's focused editor, a new group or a group's People page: the feed, and the plan open, if any, read again.
   const [returns, setReturns] = useState(0);
   useReloadOnReturn(() => {
     setReturns((n) => n + 1);
@@ -189,12 +193,11 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
     ({ groupId: group, planId: plan, kind, groupName, newGroup = false }: Open) => {
       setNotice(null);
       setStarting(false);
-      if (kind === "list") setOpen({ groupId: group, planId: plan, kind, groupName, newGroup });
-      else if (onOpenPlan) onOpenPlan({ groupId: group, planId: plan, kind });
-      else if (inlineDetails) setOpen({ groupId: group, planId: plan, kind, groupName, newGroup });
-      else router.push(`/groups/${group}/planning`);
+      setStartGroup(null);
+      if (kind !== "list" && onOpenPlan) onOpenPlan({ groupId: group, planId: plan, kind });
+      else setOpen({ groupId: group, planId: plan, kind, groupName, newGroup });
     },
-    [onOpenPlan, inlineDetails, router],
+    [onOpenPlan],
   );
 
   // A plan the ledger confirmed: the feed is read again for it, and it opens as its row would.
@@ -229,6 +232,26 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
     },
     [router],
   );
+
+  // What the open plan's details can't do, in its own group's focused editor, by the IDs and month its details were read with.
+  const edit = useCallback(
+    (target: Open, action: EditorAction, month: string) => {
+      if (!isUuid(target.groupId) || !isUuid(target.planId) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return;
+      router.push({ pathname: "/groups/[id]/planning", params: { id: target.groupId, action, plan: target.planId, month } });
+    },
+    [router],
+  );
+
+  // A group's Start a plan: the cards, with that group chosen, once for each time it's asked.
+  useEffect(() => {
+    if (!startIn) return;
+    onStartHandled?.();
+    if (!isUuid(startIn) || onStartPlan) return;
+    setOpen(null);
+    setNotice(null);
+    setStartGroup(startIn);
+    setStarting(true);
+  }, [startIn, onStartHandled, onStartPlan]);
 
   // Only while the Plans screen is the one in view: on a page opened over it, Android's back is that page's.
   useFocusEffect(
@@ -294,6 +317,7 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
             groupName={open.groupName}
             reactions={reactions}
             onPeople={() => people(open)}
+            onEdit={(action, month) => edit(open, action, month)}
             returns={returns}
           />
         )}
@@ -305,7 +329,15 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
   // Kitty's down on a row, or dealing the cards.
   const away = starting || (playing !== null && playing.timing.animate && reaction?.kind !== "check");
   const cheering = reaction?.kind === "pencil" && reaction.celebrate && !playing!.timing.animate;
-  const start = () => (onStartPlan ? onStartPlan() : setStarting((was) => !was));
+  const start = () => {
+    if (onStartPlan) return onStartPlan();
+    setStartGroup(null);
+    setStarting((was) => !was);
+  };
+  const stopStarting = () => {
+    setStarting(false);
+    setStartGroup(null);
+  };
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
@@ -328,7 +360,7 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
         </View>
       </View>
 
-      {starting && <StartPlan submitter={starter} online={online} reduceMotion={reduceMotion} onClose={() => setStarting(false)} onStarted={started} />}
+      {starting && <StartPlan key={startGroup ?? ""} submitter={starter} online={online} reduceMotion={reduceMotion} groupId={startGroup} onClose={stopStarting} onStarted={started} />}
       {feed.savedAt !== null && feed.error === null && <OfflineNote since={feed.savedAt} />}
       {notice && (
         <View style={styles.notice} accessibilityRole="alert">

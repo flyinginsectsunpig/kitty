@@ -21,8 +21,8 @@ import {
   createFinaliseSubmitter, dueText, FINALISE_MESSAGES, finaliseCommand, finaliseFor, finaliseReview, finaliseScope, finaliseStale, finaliseWithheld, MAX_TOTAL,
 } from "../src/plans/billFinalise.ts";
 import {
-  closeReview, createManageSubmitter, creationOf, isManager, listManageContext, MANAGE_MESSAGES, manageContext, manageFor, manageShown, manageStale,
-  manageWithheld, MAX_TITLE, renameReview,
+  closeReview, createManageSubmitter, creationOf, EDITOR_REVERSES, editorEntries, editorFor, isManager, listManageContext, MANAGE_MESSAGES, manageContext,
+  manageFor, manageShown, manageStale, manageWithheld, MAX_TITLE, renameReview,
 } from "../src/plans/planManagementModel.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real plan details and actions model, over the real typed plan
@@ -2416,6 +2416,42 @@ describe("renaming and closing: the module", () => {
     assert.throws(() => createManageSubmitter({ ...deps, online: undefined }), TypeError);
     assert.throws(() => createManageSubmitter({ ...deps, planId: " " }), TypeError);
     assert.ok(createManageSubmitter(deps));
+  });
+});
+
+describe("the group's focused editor: what the details hand over", () => {
+  const monthly = (over = {}) => bill({ monthly: true, ...over });
+  const billOf = (plan, activity, coordinator = null) => manageOf(plan, { activity, coordinator });
+
+  test("stopping a monthly bill: its creator, or the coordinator; never anyone else, nor a bill that isn't monthly", () => {
+    assert.deepEqual(editorFor(billOf(monthly(), [created(ME, "bill", BILL)]), []), ["stop"], "I made it");
+    assert.deepEqual(editorFor(billOf(monthly(), [created(ME, "scheduled", BILL)]), []), ["stop"], "a later month, in my name");
+    assert.deepEqual(editorFor(billOf(monthly(), [created(BOB, "bill", BILL)], ME), []), ["stop"], "I coordinate");
+    assert.deepEqual(editorFor(billOf(monthly(), [created(BOB, "bill", BILL)]), []), [], "Bob made it");
+    assert.deepEqual(editorFor(billOf(monthly(), []), []), [], "nobody known made it, and I don't coordinate");
+    assert.deepEqual(editorFor(billOf(bill(), [created(ME, "bill", BILL)]), []), [], "not monthly");
+    assert.deepEqual(editorFor(billOf(emptyPot(), [created(ME)]), []), [], "a pot");
+  });
+
+  test("reversing: only my own standing entries no screen reverses, on this open plan", () => {
+    const mine = event({ itemId: BILL, action: "pay" });
+    const m = billOf(bill(), [created(BOB, "bill", BILL)]);
+    assert.deepEqual(editorEntries(m, [mine]).map((e) => e.id), [mine.id]);
+    assert.deepEqual(editorFor(m, [mine]), ["reverse"]);
+    assert.deepEqual(editorEntries(m, [event({ itemId: BILL, action: "link" })]).length, 1, "a linked purchase too");
+    for (const [why, e] of [
+      ["Bob's", event({ itemId: BILL, action: "pay", actorId: BOB })],
+      ["reversed", event({ itemId: BILL, action: "pay", reversed: true })],
+      ["another plan's", event({ itemId: POT, action: "pay" })],
+      ["a claim, which moves no money", event({ itemId: BILL, action: "claim" })],
+    ]) assert.deepEqual(editorFor(m, [e]), [], why);
+    assert.deepEqual(editorFor(billOf(bill({ closed: true }), [created(BOB, "bill", BILL)]), [mine]), [], "closed");
+    // A pot's: its pledges only; its money entries are the pot's own corrections'.
+    const pot = manageOf(emptyPot({ pledgedMinor: 5000 }), { activity: [created(BOB)] });
+    assert.deepEqual(editorFor(pot, [event({ action: "pledge" })]), ["reverse"]);
+    for (const action of ["contribute", "withdraw", "spend", "deposit", "refund"]) assert.deepEqual(editorFor(pot, [event({ action })]), [], action);
+    assert.deepEqual(EDITOR_REVERSES.budget, undefined, "a budget has nothing to reverse here");
+    assert.deepEqual(EDITOR_REVERSES.list, undefined, "nor a list");
   });
 });
 

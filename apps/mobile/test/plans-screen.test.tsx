@@ -59,12 +59,12 @@ const LABELS = {
 function plansServer(plans: unknown[] = design()) {
   const state = {
     plans, down: false, status: 200, hold: null as Promise<void> | null, groups: [{ id: FLAT, name: "17 Acacia Rd", baseCurrency: "ZAR", memberCount: 2, myNet: [] }],
-    cape: capePlan(), capeVersion: 4,
+    cape: capePlan(), capeVersion: 4, capeActivity: [] as unknown[],
   };
   const reach = () => {
     if (state.down) throw new TypeError("Network request failed");
   };
-  const capeDetail = () => ({ version: state.capeVersion, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [], plan: state.cape, items: null });
+  const capeDetail = () => ({ version: state.capeVersion, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: state.capeActivity, plan: state.cape, items: null });
   const routes: Record<string, Handler> = {
     "GET /me/plans": async () => {
       await state.hold;
@@ -102,16 +102,22 @@ function ActivityStub() {
   return <Text>{`Activity ${id} ${show ?? "-"} ${plan ?? "-"}`}</Text>;
 }
 
+/** Where a plan's details handed over to the group's focused editor: the group, the action, the plan and its month. */
+function EditorStub() {
+  const { id, action, plan, month } = useLocalSearchParams<{ id: string; action?: string; plan?: string; month?: string }>();
+  return <Text>{`Editor ${id} ${action ?? "-"} ${plan ?? "-"} ${month ?? "-"}`}</Text>;
+}
+
 const queue = createPlanReactions({ money: { format: formatMoney } });
 const opened = jest.fn();
 const started = jest.fn();
 const routes = {
   "(app)/(tabs)/plans": Plans,
   "(app)/(tabs)/home": () => <HomeNextUp />,
-  "(app)/reacting": () => <PlansScreen reactions={queue} inlineDetails />,
+  "(app)/reacting": () => <PlansScreen reactions={queue} />,
   "(app)/callbacks": () => <PlansScreen onOpenPlan={opened} onStartPlan={started} />,
   "(app)/board": () => <PlansScreen />,
-  "(app)/groups/[id]/planning": () => <Text>Planning board</Text>,
+  "(app)/groups/[id]/planning": EditorStub,
   "(app)/groups/[id]/activity": ActivityStub,
 };
 
@@ -303,11 +309,58 @@ describe("opening plans", () => {
     expect(screen.getByRole("button", { name: "History" })).toBeTruthy();
   });
 
-  test("without details here, any other plan opens its group's planning board", async () => {
+  test("without callbacks, a plan opens its details right here: the retired planning board is never opened for it", async () => {
     const { app } = await renderApp(routes, plansServer().client, "/board");
     await fireEvent.press(await screen.findByRole("button", { name: LABELS.cape }));
-    expect(await screen.findByText("Planning board")).toBeTruthy();
+    expect(await screen.findByRole("header", { name: "Cape Town trip" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Back to Plans" })).toBeTruthy();
+    expect(app.getPathname()).toBe("/board");
+    expect(screen.queryByText(/^Editor /)).toBeNull();
+  });
+
+  test("a group's Start a plan deals the cards with that group chosen, once; another group's ID or a bad one chooses nothing", async () => {
+    const server = plansServer();
+    const { app } = await renderApp(routes, server.client, `/plans?start=${FLAT}`);
+    expect(await screen.findByRole("header", { name: "What are we planning?" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Pot: Save up together" }));
+    expect(await screen.findByRole("radio", { name: "17 Acacia Rd", selected: true })).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+    expect(server.calls.filter((c) => c.method !== "GET")).toEqual([]); // nothing sent before it's reviewed and confirmed
+    // Put away, they stay away: reading the feed again doesn't deal them again.
+    await fireEvent(screen.getByTestId("sheet"), "requestClose");
+    await fireEvent.press(screen.getByRole("button", { name: "Start a plan" }));
+    expect(screen.queryByRole("header", { name: "What are we planning?" })).toBeNull();
+    await refresh();
+    expect(screen.queryByRole("header", { name: "What are we planning?" })).toBeNull();
+    await screen.unmount();
+
+    await renderApp(routes, plansServer().client, `/plans?start=${TRIP}`); // not among my groups: nothing is chosen for me
+    await fireEvent.press(await screen.findByRole("button", { name: "Pot: Save up together" }));
+    expect(await screen.findByRole("radio", { name: "17 Acacia Rd", selected: false })).toBeTruthy();
+    await screen.unmount();
+
+    await renderApp(routes, plansServer().client, "/plans?start=not-a-group");
+    expect(await screen.findByRole("button", { name: LABELS.cape })).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "What are we planning?" })).toBeNull();
+  });
+
+  test("what details can't do hands over to the group's focused editor, by the plan's own IDs and month, and back is the same plan", async () => {
+    const server = plansServer();
+    // My own pledge on the pot: no native correction reverses a pledge, so it's handed over.
+    server.state.cape = capePlan({ pledgedMinor: 5000 });
+    server.state.capeActivity = [{ id: "eeeeeeee-eeee-4eee-8eee-000000000001", itemId: CAPE, action: "pledge", actorId: ME, amountMinor: 5000, date: "2026-12-02",
+      sourceId: null, reversed: false, note: "", memberId: null, listItemId: null }];
+    const { app } = await renderApp(routes, server.client, "/plans");
+    await fireEvent.press(await screen.findByRole("button", { name: LABELS.cape }));
+    await screen.findByRole("header", { name: "Cape Town trip" });
+    expect(screen.queryByRole("button", { name: /^Stop monthly bills/ })).toBeNull(); // not a monthly bill
+    await fireEvent.press(screen.getByRole("button", { name: /^Reverse an entry/ }));
+    expect(await screen.findByText(`Editor ${TRIP} reverse ${CAPE} 2026-12`)).toBeTruthy();
     expect(app.getPathname()).toBe(`/groups/${TRIP}/planning`);
+    expect(server.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    await act(async () => router.back());
+    expect(await screen.findByRole("header", { name: "Cape Town trip" })).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
   });
 
   test("details and Start a plan go to the callbacks when given", async () => {

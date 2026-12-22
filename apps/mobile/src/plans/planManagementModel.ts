@@ -216,6 +216,34 @@ export function closeReview(m: ManageContext, money: ManageMoney): ManageReview 
   return done(m, "close", null, { version: m.version, closed: true }, `Close ${nameOf(m.title)}`, [forGood, ...what]);
 }
 
+// The group's focused editor ---------------------------------------------------------------------------------------------
+
+/**
+ * What the typed routes and these screens can't do, so the group's focused editor (/groups/{groupId}/planning?action=…)
+ * does it over the ledger's PlanCommand, confirmed there first: stopping a monthly bill, for its creator or the group's
+ * coordinator (the planning board's own rule), and reversing one of the caller's own entries that no screen here reverses
+ * (a bill's payments and links, a pot's pledges; a pot's money entries are PotCorrections').
+ */
+export type EditorAction = "stop" | "reverse";
+
+/** Per kind, the caller's own entries the focused editor reverses. */
+export const EDITOR_REVERSES: Readonly<Partial<Record<PlanResource["kind"], readonly string[]>>> = { bill: ["pay", "link"], pot: ["pledge"] };
+
+/** The caller's own standing entries on this plan that only the focused editor reverses. */
+export function editorEntries(m: ManageContext, activity: readonly PlanEvent[] | null | undefined): PlanEvent[] {
+  const kinds = EDITOR_REVERSES[m.kind] ?? [];
+  if (m.closed || !filled(m.meId)) return [];
+  return (activity ?? []).filter((e) => e.itemId === m.planId && e.actorId === m.meId && e.reversed === false && kinds.includes(e.action));
+}
+
+/** What the plan's details hand over to the focused editor, by the ledger's rules as the details read them. */
+export function editorFor(m: ManageContext, activity: readonly PlanEvent[] | null | undefined): EditorAction[] {
+  return [
+    ...(m.monthly && isManager(m) ? (["stop"] as const) : []),
+    ...(editorEntries(m, activity).length > 0 ? (["reverse"] as const) : []),
+  ];
+}
+
 /** A confirmed change goes only against the plan as it's on screen, by the same person: otherwise they confirm again. */
 export function manageStale(review: ManageReview, m: ManageContext): boolean {
   return review.planId !== m.planId || review.version !== m.version || review.by !== m.meId || review.title !== m.title ||

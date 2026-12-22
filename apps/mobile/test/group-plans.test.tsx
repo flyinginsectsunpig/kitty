@@ -1,6 +1,6 @@
 import Plans from "../src/app/(app)/(tabs)/plans";
 import { FEED_MESSAGES } from "../src/plans/planFeed";
-import { localToday, type PlanResource } from "@kitty/core";
+import { localToday, stagePlanDraft, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
@@ -9,6 +9,8 @@ import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import Members from "../src/app/(app)/groups/[id]/members";
+import Planning from "../src/app/(app)/groups/[id]/planning";
+import { COMMAND_MESSAGES } from "../src/groups/PlanEditor";
 import { peopleLabel } from "../src/plans/PlanPeople";
 import { writeCache } from "../src/offline/cache";
 import { HISTORY_MESSAGES, HISTORY_READS } from "../src/groups/PlanHistory";
@@ -28,10 +30,15 @@ const TRIP = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb4";
 const GYM = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb5";
 const R = (minor: number) => formatMoney(minor, "ZAR");
 
-/** Where the Plans tab was opened, and for which plan. */
+/** Where the Plans tab was opened, and for which plan; or for starting one, in which group. */
 function PlansTab() {
-  const { groupId, planId } = useLocalSearchParams<{ groupId?: string; planId?: string }>();
-  return <Text>{`Plans tab ${groupId ?? "-"} ${planId ?? "-"}`}</Text>;
+  const { groupId, planId, start } = useLocalSearchParams<{ groupId?: string; planId?: string; start?: string }>();
+  return (
+    <>
+      <Text>{`Plans tab ${groupId ?? "-"} ${planId ?? "-"}`}</Text>
+      {start !== undefined && <Text>{`Start a plan in ${start}`}</Text>}
+    </>
+  );
 }
 
 const routes = {
@@ -134,11 +141,13 @@ describe("the group's plans on its Overview", () => {
     expect(app.getPathname()).toBe("/plans");
   });
 
-  test("the planning board stays a tap away, for the group's type and reminders, and so do all plans", async () => {
+  test("the plan settings stay a tap away, for the group's type, coordinator and reminders; the board is gone", async () => {
     for (const kind of ["casual", "household"] as const) {
       const { app } = await renderApp(routes, server(kind).client, `/groups/${G}`);
-      await fireEvent.press(await screen.findByRole("link", { name: /^Planning board/ }));
-      expect(await screen.findByText("The planning board")).toBeTruthy();
+      await screen.findByRole("link", { name: /^All plans/ });
+      expect(screen.queryByRole("link", { name: /^Planning board/ })).toBeNull();
+      await fireEvent.press(screen.getByRole("link", { name: /^Plan settings/ }));
+      expect(await screen.findByText("The planning board")).toBeTruthy(); // the route, as stubbed here
       expect(app.getPathname()).toBe(`/groups/${G}/planning`);
       await screen.unmount();
     }
@@ -147,6 +156,39 @@ describe("the group's plans on its Overview", () => {
     await fireEvent.press(await screen.findByRole("link", { name: /^All plans/ }));
     expect(await screen.findByText("Plans tab - -")).toBeTruthy();
     expect(app.getPathname()).toBe("/plans");
+  });
+
+  test("Start a plan deals the cards on Plans with this group chosen", async () => {
+    const { app } = await renderApp(routes, server("household").client, `/groups/${G}`);
+    await fireEvent.press(await screen.findByRole("link", { name: /^Start a plan/ }));
+    expect(await screen.findByText(`Start a plan in ${G}`)).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+  });
+
+  test("Plans history opens the group's Activity on its Plans filter", async () => {
+    const { app } = await renderApp(routes, server().client, `/groups/${G}`);
+    await fireEvent.press(await screen.findByRole("link", { name: /^Plans history/ }));
+    expect(await screen.findByRole("radio", { name: "Plans", checked: true })).toBeTruthy();
+    expect(app.getPathname()).toBe(`/groups/${G}/activity`);
+    expect(screen.queryByRole("header", { name: /^History of/ })).toBeNull(); // every plan's, not one
+  });
+
+  test("offline: the plans from the phone's copy and the way to start one; history and settings wait for a connection", async () => {
+    const network = jest.requireMock("expo-network");
+    network.getNetworkStateAsync.mockResolvedValue({ isConnected: false, isInternetReachable: false });
+    try {
+      await writeCache(USER, PLANS_CACHE, [mine(power, true)]);
+      const s = server();
+      s.state.down = true;
+      await renderApp(routes, s.client, `/groups/${G}`);
+      expect(await screen.findByRole("button", { name: LABELS.power })).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole("link", { name: /^Plans history/ })).toBeNull());
+      expect(screen.queryByRole("link", { name: /^Plan settings/ })).toBeNull();
+      expect(screen.getByRole("link", { name: /^Start a plan/ })).toBeTruthy();
+      expect(screen.getByRole("link", { name: /^All plans/ })).toBeTruthy();
+    } finally {
+      network.getNetworkStateAsync.mockResolvedValue({ isConnected: true, isInternetReachable: true });
+    }
   });
 
   test("no plans in this group, even with others elsewhere: says so, with the way to start one", async () => {
@@ -850,6 +892,184 @@ describe("History from an open plan, through the real routes", () => {
     await waitFor(() => expect(shown()).toEqual([`You paid ${R(2000)} for Electricity`]));
     expect(screen.getByTestId("plan-scope-detail").props.children).toBe("Bill · Due 15 Jan 2027");
     expect(planPaths(s.calls)).toEqual([`/groups/${G}/plans/${POWER2}`]);
+  });
+});
+
+describe("the group's plans page, where a household lands", () => {
+  const page = { ...routes, "(app)/groups/[id]/planning": Planning };
+  const item = (over: Record<string, unknown> = {}) => ({
+    id: POWER, kind: "bill", title: "Electricity", category: "utilities", amountMinor: 124000, usedMinor: 40000, remainingMinor: 84000, dueOn: "2026-12-15",
+    monthly: true, estimated: false, claimedBy: null, holderId: null, closed: false, ...over,
+  });
+  const entry = (n: string, action: string, actorId: string, over: Record<string, unknown> = {}) => ({
+    id: `eeeeeeee-eeee-4eee-8eee-${n.padStart(12, "0")}`, itemId: POWER, action, actorId, amountMinor: 40000, date: "2026-12-03", sourceId: null,
+    reversed: false, note: "", memberId: null, ...over,
+  });
+  /** The ledger's planning read and command for G: a stale version is 409; a key seen before replays; a write bumps it. */
+  function planningServer(kind: "casual" | "household", start: Record<string, unknown>) {
+    const board = {
+      current: { version: 3, month: "2026-12", currency: "ZAR", household: kind === "household", coordinatorId: kind === "household" ? ME : null, meId: ME,
+        reminders: false, items: [] as unknown[], activity: [] as unknown[], removedIds: [] as string[], missingRates: 0, ...start },
+      seen: new Map<string, Response>(),
+    };
+    const s = server(kind, feed(), {
+      [`GET /groups/${G}/planning`]: () => json(200, board.current),
+      [`POST /groups/${G}/planning`]: async (req) => {
+        const body = await req.json();
+        const key = req.headers.get("Idempotency-Key")!;
+        const seen = board.seen.get(key);
+        if (seen) return seen.clone();
+        const answer = body.version !== board.current.version ? json(409, { code: "plan_changed" }) : json(200, (board.current = { ...board.current, version: board.current.version + 1 }));
+        board.seen.set(key, answer.clone());
+        return answer;
+      },
+    });
+    return { ...s, board, commands: () => s.calls.filter((c) => c.method === "POST" && c.path === `/groups/${G}/planning`) };
+  }
+
+  test("a household lands on its plans first, then its plan settings: no tabs, no board, no second history", async () => {
+    const s = planningServer("household", {});
+    await renderApp(page, s.client, `/groups/${G}/planning`);
+    expect(await screen.findByRole("header", { name: "Our household" })).toBeTruthy();
+    expect(await screen.findByRole("header", { name: "Plan settings" })).toBeTruthy();
+    expect(planRows()).toEqual([LABELS.power, LABELS.food, LABELS.shop, LABELS.trip]); // the fridge's order
+    const order = screen.getAllByText(/^(Our household|Plan settings)$/).map((t) => t.props.children);
+    expect(order).toEqual(["Our household", "Plan settings"]);
+    for (const tab of ["Upcoming", "Collections", "Budgets", "Goals", "History"]) expect(screen.queryByText(tab)).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Plan settings/ })).toBeNull(); // already here
+    expect(screen.getByRole("link", { name: /^Plans history/ })).toBeTruthy();
+    expect(s.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  test("a plan on it opens its details on Plans; coming back reads the plans again", async () => {
+    const s = planningServer("household", {});
+    const { app } = await renderApp(page, s.client, `/groups/${G}/planning`);
+    await fireEvent.press(await screen.findByRole("button", { name: LABELS.food }));
+    expect(await screen.findByText(`Plans tab ${G} ${FOOD}`)).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+    const reads = s.reads();
+    await act(async () => router.back());
+    await screen.findByRole("header", { name: "Plan settings" });
+    await waitFor(() => expect(s.reads()).toBeGreaterThan(reads));
+  });
+
+  test("Kitty's draft from a sentence: every field shown to change, all of it checked, then one command; Cancel saves nothing", async () => {
+    const s = planningServer("casual", {});
+    stagePlanDraft(G, { kind: "bill", title: "Water", amountMinor: 45000, currency: "ZAR", dueOn: "2026-12-28", itemId: null }, ME);
+    await renderApp(page, s.client, `/groups/${G}/planning`);
+    expect(await screen.findByRole("header", { name: "Add bill · Water" })).toBeTruthy();
+    expect(screen.getByText(COMMAND_MESSAGES.draft)).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Plan settings" })).toBeNull(); // on its own
+    expect(screen.getByLabelText("Name").props.value).toBe("Water");
+    expect(screen.getByLabelText("Amount · ZAR").props.value).toMatch(/^450[.,]00$/);
+    await fireEvent.changeText(screen.getByLabelText("Amount · ZAR"), "480");
+    await fireEvent.press(screen.getByRole("button", { name: "Review before saving" }));
+    expect(s.commands()).toHaveLength(0);
+    expect(screen.getByRole("header", { name: "Check before saving" })).toBeTruthy();
+    expect(screen.getByText("Amount · ZAR: 480")).toBeTruthy();
+    expect(screen.getByText("Due date · YYYY-MM-DD (optional): 2026-12-28")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: Add bill · Water" }));
+    expect(await screen.findByText("Saved to the group.")).toBeTruthy();
+    expect(await screen.findByRole("header", { name: "Plan settings" })).toBeTruthy();
+    expect(s.commands()).toHaveLength(1);
+    const [sent] = s.commands();
+    expect(sent!.body).toMatchObject({ action: "bill", title: "Water", amountMinor: 48000, dueOn: "2026-12-28", version: 3, month: "2026-12" });
+    expect(sent!.headers.get("Idempotency-Key")).toBe(sent!.body.id);
+    await screen.unmount();
+
+    // Put away: nothing goes, and the draft isn't offered again.
+    const t = planningServer("casual", {});
+    stagePlanDraft(G, { kind: "bill", title: "Water", amountMinor: 45000, currency: "ZAR", dueOn: null, itemId: null }, ME);
+    await renderApp(page, t.client, `/groups/${G}/planning`);
+    await fireEvent.press(await screen.findByRole("button", { name: "Cancel" }));
+    expect(await screen.findByRole("header", { name: "Plan settings" })).toBeTruthy();
+    expect(t.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  test("what Start a plan doesn't make: collecting in advance with Sam holding it, every field checked first, one command", async () => {
+    const s = planningServer("casual", {});
+    await renderApp(page, s.client, `/groups/${G}/planning`);
+    expect(await screen.findByRole("header", { name: "More ways to plan" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add goal" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Collect in advance" }));
+    expect(await screen.findByRole("header", { name: "Collect in advance · Flat 4B" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Zee", selected: true })).toBeTruthy(); // the caller, until someone else is picked
+    await fireEvent.changeText(screen.getByLabelText("Name"), "Braai");
+    await fireEvent.changeText(screen.getByLabelText("Amount · ZAR"), "600");
+    await fireEvent.press(screen.getByRole("radio", { name: "Sam" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Review before saving" }));
+    expect(screen.getByText("Collector: Sam")).toBeTruthy();
+    expect(s.commands()).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: Collect in advance · Braai" }));
+    expect(await screen.findByText("Saved to the group.")).toBeTruthy();
+    expect(s.commands().map((c) => c.body)).toEqual([expect.objectContaining({ action: "collection", title: "Braai", memberId: SAM, amountMinor: 60000, version: 3 })]);
+    expect(await screen.findByRole("header", { name: "Plan settings" })).toBeTruthy();
+  });
+
+  test("a draft for someone else, another currency or another group is never opened", async () => {
+    const s = planningServer("casual", {});
+    stagePlanDraft(G, { kind: "bill", title: "Water", amountMinor: 45000, currency: "EUR", dueOn: null, itemId: null }, ME);
+    await renderApp(page, s.client, `/groups/${G}/planning`);
+    expect(await screen.findByRole("header", { name: "Plan settings" })).toBeTruthy();
+    expect(screen.queryByRole("header", { name: /^Add bill/ })).toBeNull();
+    await screen.unmount();
+    stagePlanDraft(G, { kind: "bill", title: "Water", amountMinor: 45000, currency: "ZAR", dueOn: null, itemId: null }, SAM);
+    await renderApp(page, planningServer("casual", {}).client, `/groups/${G}/planning`);
+    expect(await screen.findByRole("header", { name: "Plan settings" })).toBeTruthy();
+    expect(screen.queryByRole("header", { name: /^Add bill/ })).toBeNull();
+  });
+
+  test("stopping a monthly bill, handed over by its details: its creator confirms it, one command against its month", async () => {
+    const s = planningServer("casual", { items: [item()], activity: [entry("1", "bill", ME, { amountMinor: 124000 })] });
+    await renderApp(page, s.client, `/groups/${G}/planning?action=stop&plan=${POWER}&month=2026-12`);
+    expect(await screen.findByRole("header", { name: "Stop monthly bills · Electricity" })).toBeTruthy();
+    expect(screen.getByText("Stop future occurrences. Existing bills stay in the group.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review before saving" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: Stop monthly bills · Electricity" }));
+    expect(await screen.findByText("Saved to the group.")).toBeTruthy();
+    expect(s.commands().map((c) => c.body)).toEqual([expect.objectContaining({ action: "stop", itemId: POWER, version: 3, month: "2026-12", amountMinor: 0 })]);
+    expect(s.calls.find((c) => c.path === `/groups/${G}/planning` && c.method === "GET")!.search).toBe("?month=2026-12");
+  });
+
+  test("stopping a bill someone else made, not coordinating: said it can't be done, and nothing goes", async () => {
+    const s = planningServer("casual", { items: [item()], activity: [entry("1", "bill", SAM, { amountMinor: 124000 })] });
+    await renderApp(page, s.client, `/groups/${G}/planning?action=stop&plan=${POWER}`);
+    expect(await screen.findByText(COMMAND_MESSAGES.unavailable)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Review before saving" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    expect(await screen.findByRole("header", { name: "Plan settings" })).toBeTruthy();
+    expect(s.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  test("reversing a bill payment: only my own standing ones, picked, checked, then one command naming it", async () => {
+    const minePaid = entry("2", "pay", ME, { note: "EFT" });
+    const s = planningServer("casual", {
+      items: [item({ monthly: false })],
+      activity: [minePaid, entry("3", "pay", SAM), entry("4", "pay", ME, { reversed: true, amountMinor: 1000 })],
+    });
+    await renderApp(page, s.client, `/groups/${G}/planning?action=reverse&plan=${POWER}&month=2026-12`);
+    expect(await screen.findByRole("header", { name: "Reverse · Electricity" })).toBeTruthy();
+    const choices = screen.getAllByRole("radio").map((r) => r.props.accessibilityState);
+    expect(choices).toHaveLength(1);
+    await fireEvent.press(screen.getByRole("button", { name: "Review before saving" }));
+    expect(screen.getByText("Choose the entry to reverse.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("radio", { name: `2026-12-03 · Record payment · ${R(40000)} · EFT` }));
+    await fireEvent.press(screen.getByRole("button", { name: "Review before saving" }));
+    expect(screen.getByText(`2026-12-03 · Record payment · ${R(40000)} · EFT, recorded by Zee.`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: Reverse · Electricity" }));
+    expect(await screen.findByText("Saved to the group.")).toBeTruthy();
+    expect(s.commands().map((c) => c.body)).toEqual([expect.objectContaining({ action: "reverse", itemId: POWER, sourceId: minePaid.id, version: 3 })]);
+  });
+
+  test("a link with a bad action, plan or month opens nothing and says so", async () => {
+    for (const query of [`action=delete&plan=${POWER}`, "action=stop&plan=not-a-plan", `action=stop&plan=${POWER}&month=2026-13`]) {
+      const s = planningServer("casual", { items: [item()], activity: [entry("1", "bill", ME)] });
+      await renderApp(page, s.client, `/groups/${G}/planning?${query}`);
+      expect(await screen.findByText("That link doesn't point to something Kitty can open here.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Review before saving" })).toBeNull();
+      expect(s.calls.filter((c) => c.method !== "GET")).toEqual([]);
+      await screen.unmount();
+    }
   });
 });
 

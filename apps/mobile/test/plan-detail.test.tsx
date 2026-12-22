@@ -374,7 +374,7 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
 
 type Server = ReturnType<typeof planServer>;
 
-async function mount(server: Server, { sub = "alice" } = {}) {
+async function mount(server: Server, { sub = "alice", onEdit }: { sub?: string; onEdit?: (action: "stop" | "reverse", month: string) => void } = {}) {
   const store = memoryStore();
   const tokens = (user: string) => ({ accessToken: fakeAccessToken(user), refreshToken: "r", expiresAt: Math.floor(Date.now() / 1000) + 3600 });
   await store.set("kitty.tokens", JSON.stringify(tokens(sub)));
@@ -386,7 +386,7 @@ async function mount(server: Server, { sub = "alice" } = {}) {
       <LedgerProvider client={server.client}>
         <OfflineProvider>
           <SignedIn>
-            <PlanDetail groupId={G} planId={server.planId} groupName="Flat 4" reactions={queue} />
+            <PlanDetail groupId={G} planId={server.planId} groupName="Flat 4" reactions={queue} onEdit={onEdit} />
           </SignedIn>
         </OfflineProvider>
       </LedgerProvider>
@@ -431,6 +431,65 @@ const confirmButton = (heading: string) => screen.getByRole("button", { name: `C
 const headline = (label: string) => screen.getByLabelText(label);
 const history = () => screen.queryAllByLabelText(/^(You|Bob) (added|pledged|paid) /).map((e) => e.props.accessibilityLabel);
 const connection = (up: boolean) => act(async () => networkListeners.forEach((l) => l({ isConnected: up, isInternetReachable: up })));
+
+describe("what the details hand over to the group's focused editor", () => {
+  const stop = () => screen.queryByRole("button", { name: /^Stop monthly bills/ });
+  const reverse = () => screen.queryByRole("button", { name: /^Reverse an entry/ });
+
+  test("a monthly bill I made, with a payment of mine: both offered, each handing over its month and nothing else; nothing sent", async () => {
+    const server = planServer(bill({ monthly: true }));
+    server.state.activity = [event({ itemId: BILL, action: "pay", amountMinor: 20000 }), event({ itemId: BILL, action: "bill", amountMinor: 124000 })];
+    const onEdit = jest.fn();
+    await mount(server, { onEdit });
+    await opened(server, "Electricity");
+    await fireEvent.press(stop()!);
+    expect(onEdit).toHaveBeenLastCalledWith("stop", "2026-12");
+    await fireEvent.press(reverse()!);
+    expect(onEdit).toHaveBeenLastCalledWith("reverse", "2026-12");
+    expect(server.posts()).toEqual([]);
+  });
+
+  test("someone else's bill, not coordinating, and only their payments: neither is offered", async () => {
+    const server = planServer(bill({ monthly: true }));
+    server.state.activity = [event({ itemId: BILL, action: "pay", actorId: BOB }), event({ itemId: BILL, action: "bill", actorId: BOB, amountMinor: 124000 })];
+    await mount(server, { onEdit: jest.fn() });
+    await opened(server, "Electricity");
+    expect(stop()).toBeNull();
+    expect(reverse()).toBeNull();
+  });
+
+  test("a pot: my pledge is handed over; my contribution isn't, as the pot's own corrections reverse it", async () => {
+    const server = planServer(pot({ pledgedMinor: 5000 }));
+    server.state.activity = [event({ action: "contribute", amountMinor: 1000 })];
+    await mount(server, { onEdit: jest.fn() });
+    await opened(server, "Cape Town trip");
+    expect(reverse()).toBeNull();
+    await screen.unmount();
+
+    const pledged = planServer(pot({ pledgedMinor: 5000 }));
+    pledged.state.activity = [event({ action: "pledge", amountMinor: 5000 })];
+    await mount(pledged, { onEdit: jest.fn() });
+    await opened(pledged, "Cape Town trip");
+    expect(reverse()).toBeTruthy();
+    expect(stop()).toBeNull();
+  });
+
+  test("offline: still shown, but can't be opened; without a way to hand over, nothing is shown", async () => {
+    const server = planServer(bill({ monthly: true }));
+    server.state.activity = [event({ itemId: BILL, action: "bill", amountMinor: 124000 })];
+    await mount(server, { onEdit: jest.fn() });
+    await opened(server, "Electricity");
+    await connection(false);
+    expect(stop()!.props.accessibilityState).toMatchObject({ disabled: true });
+    await screen.unmount();
+
+    const plain = planServer(bill({ monthly: true }));
+    plain.state.activity = [event({ itemId: BILL, action: "bill", amountMinor: 124000 })];
+    await mount(plain);
+    await opened(plain, "Electricity");
+    expect(stop()).toBeNull();
+  });
+});
 
 describe("showing a plan", () => {
   test("says it's loading, then a pot's figures, how far it's got, and its history, newest first", async () => {

@@ -70,7 +70,7 @@ import { LINK_MESSAGES, LINK_NAMES, linkReview, linkScope, linkWithheld, purchas
 import { BillInvoices, EntryProof } from "./PlanEvidence";
 import { localDay, type PlanReactions } from "./planFeed";
 import { PlanManagement, usePlanManagement } from "./PlanManagement";
-import { MANAGE_MESSAGES, manageContext } from "./planManagementModel";
+import { editorFor, MANAGE_MESSAGES, manageContext, type EditorAction } from "./planManagementModel";
 import { planReactions, PotBar } from "./PlannerKitty";
 import { PlanPeople } from "./PlanPeople";
 import { PotCorrections } from "./PotCorrections";
@@ -126,6 +126,17 @@ export type PlanDetailProps = {
   onPeople?: () => void;
   /** Goes up each time the screen is back in view (from the group's People page): the plan and its people are read again. */
   returns?: number;
+  /**
+   * Opens the group's focused editor for what these details can't do (EditorAction), against the plan's month as read.
+   * Without it, nothing is offered for them.
+   */
+  onEdit?: (action: EditorAction, month: string) => void;
+};
+
+const EDITOR_NAMES: Record<EditorAction, string> = { stop: "Stop monthly bills", reverse: "Reverse an entry" };
+const EDITOR_HINTS: Record<EditorAction, string> = {
+  stop: "Opens a short form to check and confirm it",
+  reverse: "Opens a short form to choose the entry, then check and confirm it",
 };
 
 /**
@@ -140,7 +151,8 @@ export type PlanDetailProps = {
  * holds nothing; every other action waits while that's out. Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed. With `onPeople`, it says who's in the group, from the group it already read,
- * and leads to the group's People page.
+ * and leads to the group's People page. With `onEdit`, what it can't do itself (stopping a monthly bill, reversing a bill's
+ * payment or a pledge) is handed to the group's focused editor, where it's checked and confirmed.
  */
 export function PlanDetail(props: PlanDetailProps) {
   const { userKey } = useOffline();
@@ -149,7 +161,7 @@ export function PlanDetail(props: PlanDetailProps) {
   return <DetailScreen key={`${userKey}:${props.groupId}:${props.planId}`} {...props} />;
 }
 
-function DetailScreen({ groupId, planId, groupName, reactions = planReactions, onPeople, returns = 0 }: PlanDetailProps) {
+function DetailScreen({ groupId, planId, groupName, reactions = planReactions, onPeople, returns = 0, onEdit }: PlanDetailProps) {
   const styles = useStyles();
   const ledger = useLedger();
   const { userKey, online } = useOffline();
@@ -740,6 +752,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const held = waiting !== null || claimWaiting !== null || finaliseWaiting !== null || sending || checking || claimSending || finaliseSending || manage.busy;
   const preview = draft ? sharePreview(ctx, draft, money) : null;
   const entries = new Map(ctx.activity.map((e) => [e.id, e]));
+  const handOver = onEdit ? editorFor(manageContext(ctx, ctx.coordinatorId), ctx.activity) : [];
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
@@ -985,6 +998,22 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
       )}
 
       <PlanManagement manage={manage} />
+
+      {handOver.length > 0 && (
+        <Card>
+          {handOver.map((a) => (
+            <Button
+              key={a}
+              title={EDITOR_NAMES[a]}
+              variant="secondary"
+              accessibilityLabel={`${EDITOR_NAMES[a]}. ${EDITOR_HINTS[a]}`}
+              onPress={() => onEdit?.(a, ctx.month)}
+              disabled={!online || held}
+            />
+          ))}
+          {!online && <Text style={styles.small}>{MESSAGES.offline}</Text>}
+        </Card>
+      )}
 
       {view.kind === "bill" && (
         <Card>
