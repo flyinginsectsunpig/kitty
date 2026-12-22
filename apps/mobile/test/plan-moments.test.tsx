@@ -3,7 +3,8 @@ import { formatMoney } from "@kitty/money";
 import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react-native";
 import { AccessibilityInfo, StyleSheet } from "react-native";
 import { createPlanReactions, type SaveSignal } from "../src/plans/planFeed";
-import type { GoalMarks } from "../src/plans/planMomentsModel";
+import { CrumpledSlip, PawStrike } from "../src/plans/PlanMoments";
+import { momentTiming, type GoalMarks } from "../src/plans/planMomentsModel";
 import { PlansScreen, type PlansScreenProps } from "../src/plans/PlansScreen";
 import { MOTION_WAIT, usePlanMotion } from "../src/plans/usePlanMotion";
 import { fakeLedger, json } from "./support/fake-ledger";
@@ -502,6 +503,21 @@ describe("heard once, in words; the art kept out", () => {
     expect([all("budget-peek").length, all("budget-cover").length]).toEqual([1, 1]);
     expect(screen.queryByTestId(/^budget-/)).toBeNull();
     expect([tap.mock.calls.length, announced.length]).toEqual([0, 0]);
+  });
+
+  test("a list's pictures: never read out or touched, a paw only while moving, and the slip held still in its own room beside the note", async () => {
+    await render(<PawStrike timing={momentTiming("strike", false)} />);
+    const paw = screen.getByTestId("paw-strike", hidden);
+    expect([paw.props.accessibilityElementsHidden, paw.props.importantForAccessibility, paw.props.pointerEvents]).toEqual([true, "no-hide-descendants", "none"]);
+    expect(screen.queryByTestId("paw-strike")).toBeNull();
+    await screen.rerender(<PawStrike timing={momentTiming("strike", true)} />);
+    expect(all("paw-strike")).toHaveLength(0); // the tick already shows it
+
+    await screen.rerender(<CrumpledSlip timing={momentTiming("crumple", true)} />);
+    const slip = screen.getByTestId("slip-caught", hidden);
+    expect([slip.props.accessibilityElementsHidden, slip.props.importantForAccessibility, slip.props.pointerEvents]).toEqual([true, "no-hide-descendants", "none"]);
+    expect(screen.queryByTestId("slip-caught")).toBeNull();
+    expect(StyleSheet.flatten(slip.props.style).position).toBeUndefined(); // laid out above the note, never over its amount
   });
 
   test("at the largest text the exact figures and progress grow and take another line, never cut, in even digits", async () => {

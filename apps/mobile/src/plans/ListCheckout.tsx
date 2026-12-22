@@ -230,10 +230,12 @@ export function ListCheckout(props: Props) {
   );
 
   if (shop) {
+    const kept = shop.keeping === 0 ? null : shop.keeping === 1 ? "1 unticked item stays on the list." : `${shop.keeping} unticked items stay on the list.`;
     return (
       <Card>
         {header}
-        <View accessible accessibilityLabel={summary(shop)}>
+        {/* Read out as one, with everything it shows: what stays on the list too. */}
+        <View accessible accessibilityLabel={kept ? `${summary(shop)} ${kept}` : summary(shop)}>
           <Text style={styles.small}>Check before recording</Text>
           <Text style={styles.amount}>{shop.amountText}</Text>
           <Text style={styles.body}>{shop.items.map((i) => i.label).join(", ")}</Text>
@@ -242,7 +244,7 @@ export function ListCheckout(props: Props) {
           {shop.budget !== null && <Text style={styles.body}>{`Budget: ${shop.budget}`}</Text>}
           <Text style={styles.small}>{shop.scope}</Text>
           <Text style={styles.small}>{shop.owing}</Text>
-          {shop.keeping > 0 && <Text style={styles.small}>{shop.keeping === 1 ? "1 unticked item stays on the list." : `${shop.keeping} unticked items stay on the list.`}</Text>}
+          {kept && <Text style={styles.small}>{kept}</Text>}
         </View>
         <ErrorBanner message={error} />
         {pending ? (

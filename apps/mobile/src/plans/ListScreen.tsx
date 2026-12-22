@@ -1,8 +1,9 @@
 import { planResources, PlanRequestError, type PlanResourceDetail, type PlanWrite } from "@kitty/core";
 import { formatMoney, parseMoney } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
+import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, AppState, Pressable, Text, View } from "react-native";
 import { Button } from "../components/Button";
 import { Checkbox } from "../components/Checkbox";
 import { ErrorBanner } from "../components/ErrorBanner";
@@ -11,7 +12,6 @@ import { Card, Screen } from "../components/Screen";
 import { TextField } from "../components/TextField";
 import { useLivePlan } from "../hooks/useLivePlan";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
-import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useLedger } from "../ledger";
 import { readCache, writeCache } from "../offline/cache";
 import { listCacheName, listKey } from "../offline/listTicks";
@@ -30,6 +30,7 @@ import { CrumpledSlip, momentTap, PawStrike, tickMoments } from "./PlanMoments";
 import { momentTiming, type MomentTiming, type TickMoments } from "./planMomentsModel";
 import { PlanPeople } from "./PlanPeople";
 import { readSlip, slipReading } from "./readSlip";
+import { usePlanMotion } from "./usePlanMotion";
 
 /**
  * What the screen keeps of a list, on screen and on the phone: no prices, no activity, nothing about money. Who the caller
@@ -92,13 +93,43 @@ export type ListScreenProps = {
 /** A moment playing on the list: a paw strike on one item, or a recorded shop's slip; `id` tells one from the next. */
 type Moment = { id: string; timing: MomentTiming };
 
+/** The slip held still in the pencil cat's paws: one timing, so a moment stilled halfway keeps it across renders. */
+const STILL_SLIP = momentTiming("crumple", true);
+/** In front of the person: anything AppState says but in the background or covered by the system (a picker, the shade). */
+const awake = (state: unknown) => state !== "background" && state !== "inactive";
+
 function ListView({ groupId, planId, reactions = planReactions, strikes = tickMoments, people }: ListScreenProps) {
   const styles = useStyles();
   const ledger = useLedger();
   const { userKey, online, ticks, tickItem, listCopies, listNotes, dismissListNote, forgetList, syncNow } = useOffline();
-  const reduceMotion = useReduceMotion();
-  const motion = useRef(reduceMotion);
-  motion.current = reduceMotion;
+  // Kitty's moments keep still until the phone says animations may move, and if it never says; one moving when they're
+  // removed ends still at once and never moves again.
+  const still = usePlanMotion() !== false;
+  const motion = useRef(still);
+  motion.current = still;
+  // Only for the list in front of the person: this screen in view and the app in front, said at once for replies that land
+  // between renders. Leaving ends a moment at once, and coming back never plays it or any confirmed meanwhile.
+  const focused = useRef(false);
+  const active = useRef(awake(AppState.currentState));
+  const [inView, setInView] = useState(false);
+  const look = useCallback(() => setInView(focused.current && active.current), []);
+  useFocusEffect(
+    useCallback(() => {
+      focused.current = true;
+      look();
+      return () => {
+        focused.current = false;
+        look();
+      };
+    }, [look]),
+  );
+  useEffect(() => {
+    const app = AppState.addEventListener("change", (state) => {
+      active.current = awake(state);
+      look();
+    });
+    return () => app.remove();
+  }, [look]);
   const [strike, setStrike] = useState<(Moment & { itemId: string }) | null>(null);
   const [slip, setSlip] = useState<Moment | null>(null);
   const plans = useMemo(() => planResources(ledger, groupId, randomUUID), [ledger, groupId]);
@@ -231,14 +262,17 @@ function ListView({ groupId, planId, reactions = planReactions, strikes = tickMo
     else if (synced !== undefined) take(synced);
   }, [synced, take, goneNow]);
 
-  // Kitty's paw strike: only a tick the ledger applied, on this list, for this account, while it's open with that item on
-  // screen (not still loading, nor gone). Never on the tap.
+  // Kitty's paw strike: only a tick the ledger applied, on this list, for this account, while it's open and in view with
+  // that item on screen (not still loading, nor gone) and no checkout over it. Never on the tap.
   const onScreen = useRef(list);
   onScreen.current = list;
+  const covered = useRef(shopping);
+  covered.current = shopping;
   useEffect(
     () =>
       strikes.subscribe((t) => {
         if (!alive.current || t.user !== userKey || t.groupId !== groupId || t.planId !== planId) return;
+        if (!focused.current || !active.current || covered.current) return;
         if (!onScreen.current?.items.some((i) => i.id === t.itemId)) return;
         momentTap();
         setStrike({ id: t.operationId, itemId: t.itemId, timing: momentTiming("strike", motion.current) });
@@ -255,6 +289,23 @@ function ListView({ groupId, planId, reactions = planReactions, strikes = tickMo
     const timer = setTimeout(() => setSlip((s) => (s === slip ? null : s)), slip.timing.total);
     return () => clearTimeout(timer);
   }, [slip]);
+  // Left, sent to the background or covered by the checkout: what plays ends at once, never to be played again.
+  const showing = inView && !shopping;
+  useEffect(() => {
+    if (showing) return;
+    setStrike(null);
+    setSlip(null);
+  }, [showing]);
+  // Animations removed halfway: the paw has no still picture, and the slip is in the cat's paws at once.
+  useEffect(() => {
+    if (!still) return;
+    setStrike((s) => (s?.timing.animate ? null : s));
+    setSlip((s) => (s?.timing.animate ? { id: s.id, timing: STILL_SLIP } : s));
+  }, [still]);
+  // The item struck has gone from the list: the strike goes with it, so it never comes back with the item.
+  useEffect(() => {
+    if (strike && !list?.items.some((i) => i.id === strike.itemId)) setStrike(null);
+  }, [list, strike]);
   const shops = useRef(0);
 
   const { status } = useLivePlan(groupId, (version) => {
@@ -277,8 +328,12 @@ function ListView({ groupId, planId, reactions = planReactions, strikes = tickMo
     if (!alive.current) return;
     take(detail); // the ledger's answer: the ticked items gone, the rest where they were
     setShopping(false);
-    setShopNote(`Shop recorded: ${shop.amountText} · ${shop.destination}${shop.budget === null ? "" : ` · Budget: ${shop.budget}`}.`);
-    // Recorded by the ledger's word: the slip, crumpled, to the pencil cat, beside the note, with one light haptic.
+    const note = `Shop recorded: ${shop.amountText} · ${shop.destination}${shop.budget === null ? "" : ` · Budget: ${shop.budget}`}.`;
+    setShopNote(note); // kept on screen however it was recorded
+    // Recorded by the ledger's word, with the list in front of the person: said once, and the slip, crumpled, to the pencil
+    // cat, beside the note, with one light haptic. Out of view, only the note: nothing is said, felt or played on return.
+    if (!focused.current || !active.current) return;
+    AccessibilityInfo.announceForAccessibility(note);
     momentTap();
     setSlip({ id: String(++shops.current), timing: momentTiming("crumple", motion.current) });
   }, [take]);
@@ -410,6 +465,9 @@ function ListView({ groupId, planId, reactions = planReactions, strikes = tickMo
   const why = blocked({ connected, waitingTicks: pendingCount, ticked: list.items.filter((i) => i.ticked).length });
   // A closed list takes no more changes; while a rename or close is out or waiting, nothing else on it goes either.
   const shut = list.closed || manage.busy;
+  // As drawn this render, before the effects above catch up: nothing out of view, nothing moving once animations go.
+  const struck = strike && showing && !(still && strike.timing.animate) ? strike : null;
+  const tossed = slip && showing ? (still && slip.timing.animate ? { id: slip.id, timing: STILL_SLIP } : slip) : null;
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <Text accessibilityRole="header" style={styles.title}>{list.title}</Text>
@@ -459,7 +517,7 @@ function ListView({ groupId, planId, reactions = planReactions, strikes = tickMo
                   {said && <Text style={styles.small}>{said}</Text>}
                   {pending && <Text style={styles.small}>Waiting to sync</Text>}
                 </View>
-                {strike?.itemId === item.id && <PawStrike key={strike.id} timing={strike.timing} />}
+                {struck?.itemId === item.id && <PawStrike key={struck.id} timing={struck.timing} />}
                 <Mover label={`Move ${item.text} up`} glyph="↑" disabled={!connected || busy !== null || shut || i === 0} onPress={() => void move(i, -1)} />
                 <Mover
                   label={`Move ${item.text} down`}
@@ -516,8 +574,9 @@ function ListView({ groupId, planId, reactions = planReactions, strikes = tickMo
         />
       ) : (
         <Card>
-          {slip && <CrumpledSlip key={slip.id} timing={slip.timing} />}
-          {shopNote && <Text style={styles.body} accessibilityLiveRegion="polite">{shopNote}</Text>}
+          {tossed && <CrumpledSlip key={tossed.id} timing={tossed.timing} />}
+          {/* Said once as it's recorded (announced), not again as a live region. */}
+          {shopNote && <Text style={styles.body}>{shopNote}</Text>}
           <Button
             title="Done shopping"
             onPress={() => {

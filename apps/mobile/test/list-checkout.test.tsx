@@ -419,7 +419,7 @@ describe("confirming", () => {
     // Labels are matched with whitespace normalized, so the amount's no-break space reads as a plain one.
     expect(
       screen.getByLabelText("Check before recording: R 184,50 for Milk × 2, Eggs. Split equally between you and Bob. "
-        + `${UNCOUNTED} You paid. Everyone else owes you an equal share.`),
+        + `${UNCOUNTED} You paid. Everyone else owes you an equal share. 1 unticked item stays on the list.`),
     ).toBeTruthy();
     expect(screen.getByText(UNCOUNTED)).toBeTruthy();
     expect(server.checkouts()).toHaveLength(0);
@@ -437,6 +437,23 @@ describe("confirming", () => {
     expect(detail.items!.map((i) => i.id)).toEqual([BREAD]);
     expect(shop.amountText).toBe(R(18450));
     expect(submitter.pending).toBeNull();
+  });
+
+  test("read out as one with all it shows: what stays on the list only when something does, and the amount never cut", async () => {
+    const server = shopServer();
+    server.state.items = server.state.items.map((i) => ({ ...i, ticked: true }));
+    await open(server);
+    await screen.findByText("3 ticked items");
+    await total("184,50");
+    await press("Review");
+    expect(
+      screen.getByLabelText(plain(`Check before recording: ${R(18450)} for Milk × 2, Eggs, Bread. Split equally between you and Bob. `
+        + `${UNCOUNTED} You paid. Everyone else owes you an equal share.`)),
+    ).toBeTruthy();
+    expect(screen.queryByText(/unticked/)).toBeNull();
+    const amount = screen.getByText(R(18450));
+    expect([amount.props.numberOfLines, amount.props.maxFontSizeMultiplier, amount.props.adjustsFontSizeToFit]).toEqual([undefined, undefined, undefined]);
+    expect(server.checkouts()).toHaveLength(0);
   });
 
   test("back from the review keeps what was typed, and nothing is sent", async () => {
@@ -668,7 +685,7 @@ describe("a budget", () => {
     expect(await screen.findByText("Budget: Groceries")).toBeTruthy();
     expect(
       screen.getByLabelText(plain(`Check before recording: ${R(18450)} for Milk × 2, Eggs. Split equally between you and Bob. Budget: Groceries. `
-        + "Counts against Groceries only, as Groceries spending. You paid. Everyone else owes you an equal share.")),
+        + "Counts against Groceries only, as Groceries spending. You paid. Everyone else owes you an equal share. 1 unticked item stays on the list.")),
     ).toBeTruthy();
     expect(server.checkouts()).toHaveLength(0);
 
@@ -743,7 +760,7 @@ describe("a household's split", () => {
     expect(screen.getByText("You paid. Everyone else owes you their share.")).toBeTruthy();
     expect(
       screen.getByLabelText(plain(`Check before recording: ${R(10001)} for Milk × 2, Eggs. Split by shares between you and Bob. `
-        + `You: ${R(6668)} · 2 shares. Bob: ${R(3333)} · 1 share. ${UNCOUNTED} You paid. Everyone else owes you their share.`)),
+        + `You: ${R(6668)} · 2 shares. Bob: ${R(3333)} · 1 share. ${UNCOUNTED} You paid. Everyone else owes you their share. 1 unticked item stays on the list.`)),
     ).toBeTruthy();
     expect(server.checkouts()).toHaveLength(0);
 

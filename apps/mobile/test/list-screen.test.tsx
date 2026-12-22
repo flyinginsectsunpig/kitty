@@ -117,6 +117,24 @@ jest.mock("../modules/kitty-slip", () => ({ canReadSlips: jest.fn(), recogniseSl
 jest.mock("../modules/kitty-moment", () => ({ lightTap: jest.fn() }));
 const tap = (jest.requireMock("../modules/kitty-moment") as { lightTap: jest.Mock }).lightTap;
 const hidden = { includeHiddenElements: true };
+// Whether the list is the screen in view, as the navigator says it: useFocusEffect runs while focused, cleans up on blur.
+jest.mock("expo-router", () => {
+  const { useEffect, useSyncExternalStore } = require("react");
+  let focused = true;
+  const heard = new Set<() => void>();
+  const subscribe = (l: () => void) => (heard.add(l), () => void heard.delete(l));
+  return {
+    ...jest.requireActual("expo-router"),
+    mockFocus: (on: boolean) => ((focused = on), heard.forEach((l) => l())),
+    useFocusEffect: (effect: () => void | (() => void)) => {
+      const on = useSyncExternalStore(subscribe, () => focused);
+      useEffect(() => (on ? effect() : undefined), [on, effect]);
+    },
+  };
+});
+const { mockFocus: focus } = jest.requireMock<{ mockFocus(on: boolean): void }>("expo-router");
+/** What screen readers were told, in order. */
+let announced: string[] = [];
 
 const hub = jest.requireMock("@microsoft/signalr") as {
   connections: { url: string; options: { accessTokenFactory: () => Promise<string> }; stopped: boolean; invoked: { method: string; args: unknown[] }[];
@@ -132,6 +150,9 @@ beforeEach(() => {
   hub.settings.holdStart = false;
   hub.settings.failStart = false;
   tap.mockReset();
+  focus(true);
+  announced = [];
+  jest.spyOn(AccessibilityInfo, "announceForAccessibility").mockImplementation((m) => void announced.push(m));
   networkListeners = [];
   network.addNetworkStateListener.mockImplementation((cb: (typeof networkListeners)[number]) => {
     networkListeners.push(cb);
@@ -1152,6 +1173,242 @@ describe("done shopping", () => {
     expect(await screen.findByText("This list is no longer available.")).toBeTruthy();
     expect(checkouts(server)).toHaveLength(0);
     await waitFor(async () => expect(await readCache("alice", listCacheName(G, P))).toBeNull());
+  });
+});
+
+describe("Kitty's list moments, only for the list in front of the person", () => {
+  const R = (minor: number) => formatMoney(minor, "ZAR");
+  const NOTE = `Shop recorded: ${R(18450)} · Split equally between you and Bob.`;
+  const checkouts = (s: ReturnType<typeof listServer>) => s.calls.filter((c) => c.method === "POST" && c.path === `${base}/checkout`);
+  const done = () => screen.getByRole("button", { name: "Done shopping" });
+  const strike = () => screen.queryByTestId("paw-strike", hidden);
+  const slips = () => [...screen.queryAllByTestId("slip-crumple", hidden), ...screen.queryAllByTestId("slip-caught", hidden)];
+  let op = 0;
+  /** The ledger applied this account's tick on Milk (or `itemId`), as OfflineProvider reports it: a new operation each time. */
+  const ticked = (itemId = MILK) =>
+    act(async () => void tickMoments.confirm({ user: "alice", groupId: G, planId: P, itemId, operationId: `77777777-7777-4777-8777-${String(++op).padStart(12, "0")}`, ticked: true }));
+  /** Every AppState listener registered since `from` (the mock's call count then) hears the app is now `state`. */
+  const appIs = (from: number, state: string) =>
+    act(async () => (AppState.addEventListener as jest.Mock).mock.calls.slice(from).filter(([type]) => type === "change").forEach(([, l]) => l(state)));
+
+  /** Opens Done shopping and confirms R 184,50 split by the group's default. */
+  async function shop() {
+    await waitFor(() => expect(done()).not.toBeDisabled());
+    await fireEvent.press(done());
+    await fireEvent.changeText(await screen.findByLabelText("Total paid"), "184,50");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    await fireEvent.press(await screen.findByRole("button", { name: `Record the shop: ${R(18450)}` }));
+  }
+
+  /** The phone's "remove animations" setting: unanswered until `say`, with `turn` as a change heard; put back by `restore`. */
+  function motionSetting() {
+    const ask = jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled");
+    const listen = jest.spyOn(AccessibilityInfo, "addEventListener");
+    const listening = listen.getMockImplementation();
+    let say!: (on: boolean) => void;
+    const answer = new Promise<boolean>((r) => (say = r));
+    let heard: ((on: boolean) => void)[] = [];
+    ask.mockImplementation(() => answer);
+    listen.mockImplementation(((event: string, handler: (on: boolean) => void) => {
+      if (event === "reduceMotionChanged") heard.push(handler);
+      return { remove: () => void (heard = heard.filter((h) => h !== handler)) };
+    }) as never);
+    return {
+      say: (on: boolean) => act(async () => say(on)),
+      turn: (on: boolean) => act(async () => heard.forEach((h) => h(on))),
+      restore: () => {
+        ask.mockResolvedValue(false); // React Native's own mock: restoring it would leave it answering nothing
+        listen.mockImplementation(listening ?? ((() => ({ remove: () => {} })) as never));
+      },
+    };
+  }
+
+  test("a tick confirmed while the list is out of view strikes nothing and is felt by no one, then or on coming back", async () => {
+    await mount(listServer());
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await act(async () => focus(false));
+    await ticked();
+    expect(strike()).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+    await act(async () => focus(true));
+    expect(strike()).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+    await ticked(); // back in view: the next one strikes, once
+    expect(strike()).toBeTruthy();
+    expect(tap).toHaveBeenCalledTimes(1);
+  });
+
+  test("left mid-strike: it ends at once, and coming back never plays the rest", async () => {
+    await mount(listServer());
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await ticked();
+    expect(strike()).toBeTruthy();
+    await act(async () => focus(false));
+    expect(strike()).toBeNull();
+    await act(async () => focus(true));
+    expect(strike()).toBeNull();
+    expect(tap).toHaveBeenCalledTimes(1);
+  });
+
+  test("the app covered or in the background: what plays ends, nothing new strikes or is felt, and nothing replays on return", async () => {
+    const from = (AppState.addEventListener as jest.Mock).mock.calls.length;
+    await mount(listServer());
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await ticked();
+    expect(strike()).toBeTruthy();
+    await appIs(from, "inactive"); // a system sheet over the app
+    expect(strike()).toBeNull();
+    await ticked();
+    await appIs(from, "background");
+    await ticked();
+    expect(tap).toHaveBeenCalledTimes(1);
+    await appIs(from, "active");
+    expect(strike()).toBeNull();
+    expect(tap).toHaveBeenCalledTimes(1);
+    await ticked();
+    expect(strike()).toBeTruthy();
+    expect(tap).toHaveBeenCalledTimes(2);
+  });
+
+  test("the checkout open over the list: no strike or haptic under it, and nothing replays once it's closed", async () => {
+    await mount(listServer());
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(done()).not.toBeDisabled());
+    await fireEvent.press(done());
+    await screen.findByLabelText("Total paid");
+    await ticked();
+    expect(strike()).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(strike()).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+    await ticked();
+    expect(strike()).toBeTruthy();
+  });
+
+  test("an item gone from the list takes its strike with it, and it never comes back with the item", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(server.gets()).toBe(2)); // the load, then the hub's catch-up
+    const milk = server.state.items[0]!;
+    await ticked();
+    expect(strike()).toBeTruthy();
+    server.state.items = server.state.items.filter((i) => i.id !== MILK);
+    server.state.version = 8;
+    await act(async () => hub.connections[0]!.emit("PlanChanged", { groupId: G, version: 8 }));
+    await waitFor(() => expect(screen.queryByRole("checkbox", { name: "Milk" })).toBeNull());
+    expect(strike()).toBeNull();
+    server.state.items = [milk, ...server.state.items];
+    server.state.version = 9;
+    await act(async () => hub.connections[0]!.emit("PlanChanged", { groupId: G, version: 9 }));
+    expect(await screen.findByRole("checkbox", { name: "Milk" })).toBeTruthy();
+    expect(strike()).toBeNull();
+    expect(tap).toHaveBeenCalledTimes(1);
+  });
+
+  test("recorded in view: said once, in the note's words, beside a slip that's only a picture; the note isn't a live region to say it twice", async () => {
+    await mount(listServer());
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await shop();
+    const note = await screen.findByText(NOTE);
+    expect(announced).toEqual([NOTE]);
+    expect(note.props.accessibilityLiveRegion).toBeUndefined();
+    expect(screen.getByTestId("slip-crumple", hidden)).toBeTruthy();
+    expect(screen.queryByTestId("slip-crumple")).toBeNull();
+    expect(tap).toHaveBeenCalledTimes(1);
+
+    await act(async () => focus(false)); // left mid-slip: it ends, and coming back neither replays nor says it again
+    expect(slips()).toHaveLength(0);
+    await act(async () => focus(true));
+    expect(slips()).toHaveLength(0);
+    expect(screen.getByText(NOTE)).toBeTruthy(); // what was recorded stays said on screen
+    expect(announced).toEqual([NOTE]);
+    expect(tap).toHaveBeenCalledTimes(1);
+  });
+
+  test("recorded while the list is out of view: the note is kept, with no slip, haptic or announcement then or on return", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await shop();
+    await waitFor(() => expect(checkouts(server)).toHaveLength(1));
+    await act(async () => focus(false));
+    await act(async () => release());
+    expect(await screen.findByText(NOTE)).toBeTruthy();
+    expect([slips().length, tap.mock.calls.length, announced.length]).toEqual([0, 0, 0]);
+    await act(async () => focus(true));
+    expect(screen.getByText(NOTE)).toBeTruthy();
+    expect(names()).toEqual(["Milk"]); // the ledger's answer, shown as ever
+    expect([slips().length, tap.mock.calls.length, announced.length]).toEqual([0, 0, 0]);
+  });
+
+  test("a shop answered after another account signed in: nothing recorded, said, felt or drawn on the next account's screen", async () => {
+    const server = listServer();
+    const { switchTo } = await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await shop();
+    await waitFor(() => expect(checkouts(server)).toHaveLength(1));
+    await switchTo("bob");
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await act(async () => release());
+    await waitFor(() => expect(server.state.answered).toBeGreaterThan(0)); // recorded, and the reply read
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(screen.queryByText(/^Shop recorded/)).toBeNull();
+    expect([slips().length, tap.mock.calls.length, announced.length]).toEqual([0, 0, 0]);
+  });
+
+  test("the phone yet to say whether animations are removed: a tick is felt with no paw, the slip is held still, and its answer never starts either moving", async () => {
+    const motion = motionSetting();
+    try {
+      await mount(listServer());
+      await screen.findByRole("checkbox", { name: "Milk" });
+      await ticked();
+      expect(strike()).toBeNull();
+      expect(tap).toHaveBeenCalledTimes(1);
+      await shop();
+      expect(await screen.findByTestId("slip-caught", hidden)).toBeTruthy();
+      expect(screen.queryByTestId("slip-crumple", hidden)).toBeNull();
+      await motion.say(false);
+      expect(screen.getByTestId("slip-caught", hidden)).toBeTruthy();
+      expect(screen.queryByTestId("slip-crumple", hidden)).toBeNull();
+      expect(strike()).toBeNull();
+      expect([tap.mock.calls.length, announced]).toEqual([2, [NOTE]]);
+    } finally {
+      motion.restore();
+    }
+  });
+
+  test("animations removed mid-moment: the paw goes and the slip is caught at once; turned back on, neither moves again", async () => {
+    const motion = motionSetting();
+    try {
+      await mount(listServer());
+      await screen.findByRole("checkbox", { name: "Milk" });
+      await motion.say(false);
+      await ticked();
+      expect(strike()).toBeTruthy();
+      await motion.turn(true);
+      expect(strike()).toBeNull();
+      await motion.turn(false);
+      expect(strike()).toBeNull();
+
+      await shop();
+      expect(await screen.findByTestId("slip-crumple", hidden)).toBeTruthy();
+      await motion.turn(true);
+      expect(screen.getByTestId("slip-caught", hidden)).toBeTruthy();
+      expect(screen.queryByTestId("slip-crumple", hidden)).toBeNull();
+      await motion.turn(false);
+      expect(screen.getByTestId("slip-caught", hidden)).toBeTruthy();
+      expect(screen.queryByTestId("slip-crumple", hidden)).toBeNull();
+      expect(screen.getByText(NOTE)).toBeTruthy();
+      expect([tap.mock.calls.length, announced]).toEqual([2, [NOTE]]);
+    } finally {
+      motion.restore();
+    }
   });
 });
 
