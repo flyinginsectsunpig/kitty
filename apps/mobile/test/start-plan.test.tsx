@@ -453,6 +453,11 @@ describe("a pot's ask of each person", () => {
     expect(server.state.applied).toHaveLength(1);
     // The plan as the ledger made it: asked of each person, nothing counted in, kept by its creator.
     for (const fact of [`Asked of each person: ${R(300000)}`, `Your part left: ${R(300000)}`, "Kept by: You"]) expect(screen.getByLabelText(plain(fact))).toBeTruthy();
+    // Who put in what, from that same answer: nothing in yet, and all of the ask left for the one person in the group.
+    expect(screen.getByRole("header", { name: "Who put in what" })).toBeTruthy();
+    expect(screen.getByText("Nothing put in yet.")).toBeTruthy();
+    expect(screen.getByLabelText(plain(`You: Holds the pot's money: none in it now. ${R(300000)} of the ${R(300000)} asked still to put in.`))).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
   }, slow);
 
   test("an ask that isn't an amount is said before anything is read or sent; blank sends none; a bill never takes it", async () => {

@@ -10,6 +10,7 @@ import { CLAIM_MESSAGES } from "../src/plans/billClaims";
 import { FINALISE_MESSAGES } from "../src/plans/billFinalise";
 import { MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
+import { POT_PEOPLE_MESSAGES } from "../src/plans/potPeopleModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
 import { fakeAccessToken } from "./support/token";
@@ -1616,6 +1617,128 @@ describe("confirming one month of a monthly estimated bill", () => {
     expect(screen.queryByText(/^Saved: /)).toBeNull();
     expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
     expect(server.posts()).toHaveLength(1);
+  });
+});
+
+describe("who put in what on a pot", () => {
+  const people = () => screen.queryAllByTestId("pot-person").map((e) => e.props.accessibilityLabel as string);
+  const heading = () => screen.queryByRole("header", { name: POT_PEOPLE_MESSAGES.heading });
+
+  test("a pot Bob keeps: the ledger's headline stays; the sums down to what Bob holds; each person's net in, refunds to whom, pledges apart, asks left", async () => {
+    // I put in R2000; Bob R300; someone since removed R1000, R300 of it refunded by Bob; Bob spent R500. 3300 - 300 - 500 = 2500.
+    const server = planServer(pot({ custody: "holder", holderId: BOB, usedMinor: 250000, remainingMinor: 900000, pledgedMinor: 20000,
+      askPerMemberMinor: 200000, askLeftMinor: 0, dueOn: "2099-03-01" }));
+    server.state.activity = [
+      event({ action: "pledge", actorId: ME, amountMinor: 20000 }),
+      event({ action: "spend", actorId: BOB, amountMinor: 50000 }),
+      event({ action: "refund", actorId: BOB, amountMinor: 30000, memberId: CAT }),
+      event({ action: "deposit", actorId: CAT, amountMinor: 100000, memberId: BOB }),
+      event({ action: "deposit", actorId: BOB, amountMinor: 30000, memberId: BOB }),
+      event({ action: "deposit", actorId: ME, amountMinor: 200000, memberId: BOB }),
+    ];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    expect(headline(`Cape Town trip, Open, ${R(250000)} of ${R(1200000)}, 20% funded`)).toBeTruthy();
+    for (const fact of [`In the pot: ${R(250000)}`, `To go: ${R(900000)}`, "Needed by: 1 Mar 2099", `Pledged, not yet in: ${R(20000)}`,
+      `Your part left: All in`, "Kept by: Bob"]) {
+      expect(screen.getByLabelText(fact)).toBeTruthy();
+    }
+    expect(heading()).toBeTruthy();
+    for (const line of [`Put in by everyone: ${R(330000)}`, `Refunded: ${R(30000)}`, `Spent from it: ${R(50000)}`, `Held now, by Bob: ${R(250000)}`]) {
+      expect(screen.getByLabelText(line)).toBeTruthy();
+    }
+    expect(people()).toEqual([
+      `You: Put in ${R(200000)}. Pledged ${R(20000)}: a promise, not money in the pot. All of the ${R(200000)} asked is in.`,
+      `Bob: Put in ${R(30000)}. Spent ${R(50000)} from it. Holds the ${R(250000)} in the pot. ${R(170000)} of the ${R(200000)} asked still to put in.`,
+      `A former member: Put in ${R(100000)}, ${R(30000)} refunded: ${R(70000)} net.`,
+    ]);
+    // The history is as it was: none of this reads as an entry.
+    expect(history()).toEqual([`You pledged ${R(20000)}, 5 Dec 2026`, `Bob added ${R(30000)}, 5 Dec 2026`, `You added ${R(200000)}, 5 Dec 2026`]);
+    expect(server.calls.filter((c) => c.method === "GET" && c.path !== server.base && c.path !== `/groups/${G}`)).toEqual([]); // nothing more read
+  });
+
+  test("each person keeps their own: exact parts, then the ledger's answer to adding money, never a guess before it", async () => {
+    const server = planServer(pot());
+    server.state.activity = [
+      event({ action: "withdraw", actorId: ME, amountMinor: 50000 }),
+      event({ action: "contribute", actorId: ME, amountMinor: 470000 }),
+      event({ action: "contribute", actorId: BOB, amountMinor: 300000 }),
+    ];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    expect(screen.getByLabelText(`Taken out: ${R(50000)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`Held now, by whoever put it in: ${R(720000)}`)).toBeTruthy();
+    expect(people()).toEqual([
+      `You: Put in ${R(470000)}, took out ${R(50000)}: ${R(420000)} net. Holds ${R(420000)} of the pot's money.`,
+      `Bob: Put in ${R(300000)}. Holds ${R(300000)} of the pot's money.`,
+    ]);
+
+    await reviewing("Add money", "Amount to add", "10");
+    expect(people()[0]).toBe(`You: Put in ${R(470000)}, took out ${R(50000)}: ${R(420000)} net. Holds ${R(420000)} of the pot's money.`);
+    await fireEvent.press(confirmButton(`Add ${R(1000)} to Cape Town trip`));
+    expect(await screen.findByText(`Saved: Add ${R(1000)} to Cape Town trip.`)).toBeTruthy();
+    expect(screen.getByLabelText(`Put in by everyone: ${R(771000)}`)).toBeTruthy();
+    expect(people()).toEqual([
+      `You: Put in ${R(471000)}, took out ${R(50000)}: ${R(421000)} net. Holds ${R(421000)} of the pot's money.`,
+      `Bob: Put in ${R(300000)}. Holds ${R(300000)} of the pot's money.`,
+    ]);
+  });
+
+  test("a history that doesn't reach the ledger's figures withholds the breakdown, never the headline; each newer read decides afresh", async () => {
+    const server = planServer(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    expect(headline(`Cape Town trip, Open, ${R(720000)} of ${R(1200000)}, 60% funded`)).toBeTruthy();
+    expect(screen.getByText(POT_PEOPLE_MESSAGES.withheld)).toBeTruthy();
+    expect(people()).toEqual([]);
+    expect(screen.queryByLabelText(/^Put in by everyone: /)).toBeNull();
+
+    const refresh = () => act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    server.state.version = 8;
+    server.state.activity = [event({ action: "contribute", actorId: BOB, amountMinor: 720000 })];
+    await refresh();
+    expect(await screen.findByLabelText(`Bob: Put in ${R(720000)}. Holds ${R(720000)} of the pot's money.`)).toBeTruthy();
+    expect(screen.queryByText(POT_PEOPLE_MESSAGES.withheld)).toBeNull();
+
+    // Money in that the history doesn't show: the last breakdown goes rather than stand beside figures it no longer matches.
+    server.state.version = 9;
+    server.state.plan = { ...server.state.plan, usedMinor: 730000, remainingMinor: 470000 };
+    await refresh();
+    expect(await screen.findByLabelText(`Cape Town trip, Open, ${R(730000)} of ${R(1200000)}, 60% funded`)).toBeTruthy();
+    expect(screen.getByText(POT_PEOPLE_MESSAGES.withheld)).toBeTruthy();
+    expect(people()).toEqual([]);
+  });
+
+  test("closed with nothing in: said so, nobody listed, nothing offered", async () => {
+    const server = planServer(pot({ custody: "holder", holderId: ME, usedMinor: 0, remainingMinor: 1200000, closed: true, askPerMemberMinor: 100000, askLeftMinor: 100000 }));
+    server.state.activity = [event({ action: "cancel", actorId: ME, amountMinor: 0 })];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    expect(heading()).toBeTruthy();
+    expect(screen.getByText(POT_PEOPLE_MESSAGES.empty)).toBeTruthy();
+    expect(screen.getByText("This plan is closed.")).toBeTruthy();
+    expect(people()).toEqual([]);
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  test("a long name is kept whole, never cut to fit a narrow phone", async () => {
+    const long = "Bartholomew Fitzgerald-Montgomery the Third of Upper Walmer";
+    const server = planServer(pot({ usedMinor: 1000, remainingMinor: 1199000 }));
+    server.state.members = [member(ME, "Alice"), member(BOB, long)];
+    server.state.activity = [event({ action: "contribute", actorId: BOB, amountMinor: 1000 })];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    expect(people()).toEqual(["You: Nothing put in yet.", `${long}: Put in ${R(1000)}. Holds ${R(1000)} of the pot's money.`]);
+    expect(screen.getByText(long).props.numberOfLines).toBeUndefined();
+  });
+
+  test.each([["a bill", bill(), "Electricity"], ["a budget", budget(), "Groceries"]])("%s has no breakdown", async (_, plan, title) => {
+    await mount(planServer(plan));
+    expect(await screen.findByRole("header", { name: title })).toBeTruthy();
+    expect(heading()).toBeNull();
+    expect(screen.queryByText(POT_PEOPLE_MESSAGES.withheld)).toBeNull();
+    expect(screen.queryByLabelText(/^Needed by: /)).toBeNull();
+    expect(people()).toEqual([]);
   });
 });
 

@@ -207,6 +207,9 @@ export function detailView(ctx: DetailContext, money: ActionMoney, today: string
     const toGo = target === null ? null : Math.max(0, minor(p.remainingMinor) ? p.remainingMinor : target - p.usedMinor);
     const facts: Fact[] = [{ label: "In the pot", value: show(p.usedMinor) }];
     if (target !== null) facts.push({ label: "Goal", value: show(target) }, { label: "To go", value: toGo! > 0 ? show(toGo!) : "Goal reached" });
+    // The date it was started for, as given; a pot is never due, so a date gone by is only said as passed while it's short.
+    const by = dayText(p.dueOn);
+    if (by !== null) facts.push({ label: "Needed by", value: !p.closed && toGo !== 0 && p.dueOn! < today ? `${by}, passed` : by });
     if (minor(p.pledgedMinor) && p.pledgedMinor > 0) facts.push({ label: "Pledged, not yet in", value: show(p.pledgedMinor) });
     if (minor(p.askPerMemberMinor)) facts.push({ label: "Asked of each person", value: show(p.askPerMemberMinor) });
     if (minor(p.askLeftMinor)) facts.push({ label: "Your part left", value: p.askLeftMinor > 0 ? show(p.askLeftMinor) : "All in" });

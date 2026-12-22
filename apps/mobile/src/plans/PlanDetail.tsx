@@ -66,6 +66,8 @@ import { BillInvoices, EntryProof } from "./PlanEvidence";
 import { localDay, type PlanReactions } from "./planFeed";
 import { planReactions, PotBar } from "./PlannerKitty";
 import { PlanPeople } from "./PlanPeople";
+import { PotPeople } from "./PotPeople";
+import { potPeople } from "./potPeopleModel";
 
 const money: ActionMoney = {
   parse: parseMoney,
@@ -109,7 +111,7 @@ export type PlanDetailProps = {
  * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
  * pledging, spending what the caller holds or paying, claiming or releasing a bill, and confirming an estimated bill's total,
  * where the ledger allows it. A bill's invoices, and proof for the caller's own payments in its history, are a tap away
- * (PlanEvidence). Online only: nothing is kept on the phone or queued. It stays live
+ * (PlanEvidence). A pot says who put in what and who holds it, from the same read (PotPeople). Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed. With `onPeople`, it says who's in the group, from the group it already read,
  * and leads to the group's People page.
@@ -484,6 +486,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   }
 
   const view = detailView(ctx, money, localDay(new Date()));
+  const potView = potPeople(ctx, money);
   const can = actionsFor(ctx);
   const waiting = submitter?.pending ?? null;
   const claimable = claimFor(ctx);
@@ -520,6 +523,8 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
         <Text key={n} style={styles.small}>{n}</Text>
       ))}
       {finaliseWithheld(ctx) && <Text style={styles.small}>{FINALISE_MESSAGES.monthly}</Text>}
+
+      {potView && <PotPeople view={potView} />}
 
       {onPeople && (
         <PlanPeople
