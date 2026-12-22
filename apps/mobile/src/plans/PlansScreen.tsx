@@ -221,6 +221,15 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
     [router],
   );
 
+  // The open plan's own group's Activity, on its Plans filter and narrowed to this plan, by the IDs its details were read with.
+  const history = useCallback(
+    (target: Open) => {
+      if (!isUuid(target.groupId) || !isUuid(target.planId)) return;
+      router.push(`/groups/${target.groupId}/activity?show=plans&plan=${target.planId}`);
+    },
+    [router],
+  );
+
   // Only while the Plans screen is the one in view: on a page opened over it, Android's back is that page's.
   useFocusEffect(
     useCallback(() => {
@@ -257,6 +266,18 @@ function PlansView({ groupId, planId, onOpenPlan, inlineDetails = false, onStart
           <Pressable accessibilityRole="button" accessibilityLabel="Back to Plans" onPress={close} hitSlop={12} style={styles.back}>
             <Icon name="back" color={c.text} size={22} />
             <Text style={styles.backText}>Plans</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="History"
+            accessibilityHint={online ? `Opens this plan's history in ${open.groupName}'s Activity` : "Needs a connection"}
+            accessibilityState={{ disabled: !online }}
+            disabled={!online}
+            onPress={() => history(open)}
+            hitSlop={12}
+            style={[styles.back, !online && styles.off]}
+          >
+            <Text style={styles.backText}>History</Text>
           </Pressable>
         </View>
         {open.kind === "list" ? (
@@ -418,7 +439,8 @@ function PlanRow({ row, last, playing, onPress }: { row: FeedRow; last: boolean;
 
 const useStyles = makeStyles((c) => ({
   page: { flex: 1, backgroundColor: c.bg },
-  backBar: { paddingHorizontal: space.lg, paddingBottom: space.xs, backgroundColor: c.bg },
+  backBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: space.md, paddingHorizontal: space.lg, paddingBottom: space.xs, backgroundColor: c.bg },
+  off: { opacity: 0.4 },
   back: { flexDirection: "row", alignItems: "center", gap: space.xs, minHeight: 44, alignSelf: "flex-start" },
   backText: { fontSize: font.base, fontWeight: "600", color: c.text },
   header: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-between", gap: space.sm, flexWrap: "wrap" },

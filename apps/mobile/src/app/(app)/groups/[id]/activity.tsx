@@ -1,7 +1,9 @@
-import { activityLine, loadActivity, type ActivityIcon, type ActivityLine, byDay, clockTime, localToday } from "@kitty/core";
+import { activityLine, isUuid, loadActivity, type ActivityIcon, type ActivityLine, byDay, clockTime, localToday } from "@kitty/core";
+import { useLocalSearchParams } from "expo-router";
 import { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Avatar } from "../../../../components/Avatar";
+import { Button } from "../../../../components/Button";
 import { ErrorBanner } from "../../../../components/ErrorBanner";
 import { Icon, type IconName } from "../../../../components/Icon";
 import { Card, LoadState } from "../../../../components/Screen";
@@ -36,21 +38,42 @@ const SHOWS: { key: Show; label: string }[] = [
   { key: "plans", label: "Plans" },
 ];
 
+/** `?show=plans` opens the Plans filter; `?plan=<id>` narrows it to that plan's own history. A plan that isn't an ID is never guessed at. */
+function useHistoryTarget() {
+  const params = useLocalSearchParams<{ show?: string | string[]; plan?: string | string[] }>();
+  const asked = params.plan === undefined ? null : Array.isArray(params.plan) ? params.plan.join(",") : params.plan;
+  const plans = asked !== null || params.show === "plans";
+  const link = `${plans ? "plans" : "all"}|${asked ?? ""}`;
+  const [seen, setSeen] = useState(link);
+  const [show, setShow] = useState<Show>(plans ? "plans" : "all");
+  const [target, setTarget] = useState<string | null>(asked);
+  // A new link (another plan, say) replaces what was chosen here before anything is read for it.
+  if (seen !== link) {
+    setSeen(link);
+    setShow(plans ? "plans" : "all");
+    setTarget(asked);
+  }
+  return { show, target, choose: (next: Show) => { setShow(next); setTarget(null); } };
+}
+
 export default function ActivityScreen() {
   const styles = useStyles();
   const ledger = useLedger();
   const { group, me } = useGroup();
   const { userKey } = useOffline();
-  const [show, setShow] = useState<Show>("all");
+  const { show, target, choose } = useHistoryTarget();
+  const valid = target !== null && isUuid(target);
+  const invalid = target !== null && !valid;
   const people = { meUserId: me.userId, members: group.members };
   const feed = useLoad(
     () => loadActivity((before) => ledger.GET("/groups/{groupId}/activity", { params: { path: { groupId: group.id }, query: { limit: 100, before } } }), people),
     [ledger, group.id],
   );
   // Plans keep their own history, read only when it's asked for: each time the filter opens, and on coming back to it.
-  const history = usePlanHistory(group.id, group, show === "plans");
-  useReloadOnReturn(() => (show === "plans" ? history.reload() : Promise.resolve()));
-  const pull = usePullToRefresh(() => (show === "plans" ? history.reload() : feed.reload()));
+  const plansWanted = show === "plans" && !invalid;
+  const history = usePlanHistory(group.id, group, plansWanted, valid ? target : null);
+  useReloadOnReturn(() => (plansWanted ? history.reload() : Promise.resolve()));
+  const pull = usePullToRefresh(() => (show === "plans" ? (plansWanted ? history.reload() : Promise.resolve()) : feed.reload()));
   const lines = (feed.data ?? []).flatMap((a) => {
     const line = activityLine(a, people);
     return line ? [{ id: a.id, at: new Date(a.at), line }] : [];
@@ -99,7 +122,7 @@ export default function ActivityScreen() {
               key={s.key}
               accessibilityRole="radio"
               accessibilityState={{ checked }}
-              onPress={() => setShow(s.key)}
+              onPress={() => choose(s.key)}
               style={[styles.filter, checked && styles.chosen]}
             >
               <Text maxFontSizeMultiplier={SNUG} style={[styles.filterText, checked && styles.chosenText]} numberOfLines={1}>
@@ -109,14 +132,32 @@ export default function ActivityScreen() {
           );
         })}
       </View>
-      {show === "plans" ? (
+      {show === "plans" && target !== null && (
+        <Card>
+          <Text accessibilityRole="header" style={styles.scopeTitle}>
+            {history.data?.scope ? `History of ${history.data.scope.title}` : "One plan's history"}
+          </Text>
+          {history.data?.scope && <Text testID="plan-scope-detail" style={styles.small}>{history.data.scope.detail}</Text>}
+          <Button title="Show all plans" variant="secondary" onPress={() => choose("plans")} />
+        </Card>
+      )}
+      {invalid && show === "plans" ? (
+        <Card>
+          <Text accessibilityRole="alert" style={styles.nothing}>{HISTORY_MESSAGES.invalid}</Text>
+        </Card>
+      ) : show === "plans" ? (
         <LoadState state={history}>
-          {({ entries, missing }) => (
+          {({ entries, missing, absent }) => (
             <>
               <ErrorBanner message={missing > 0 ? HISTORY_MESSAGES.partial(missing) : null} />
-              {entries.length === 0 && (
+              {absent && (
                 <Card>
-                  <Text style={styles.nothing}>No plan history in this group yet.</Text>
+                  <Text accessibilityRole="alert" style={styles.nothing}>{HISTORY_MESSAGES.absent}</Text>
+                </Card>
+              )}
+              {!absent && entries.length === 0 && (
+                <Card>
+                  <Text style={styles.nothing}>{target !== null ? HISTORY_MESSAGES.none : "No plan history in this group yet."}</Text>
                 </Card>
               )}
             </>
@@ -189,4 +230,5 @@ const useStyles = makeStyles((c) => ({
   strong: { fontWeight: "600" },
   small: { fontSize: 13, color: c.muted },
   nothing: { fontSize: font.base, color: c.muted, textAlign: "center" },
+  scopeTitle: { fontSize: font.base, fontWeight: "700", color: c.text },
 }));

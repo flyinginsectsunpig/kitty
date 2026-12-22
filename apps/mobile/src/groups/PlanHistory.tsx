@@ -7,6 +7,7 @@ import type { Loaded } from "../hooks/useLoad";
 import { useLedger } from "../ledger";
 import { useOffline } from "../offline/OfflineProvider";
 import { entryProof } from "../plans/PlanEvidence";
+import { dayText } from "../plans/planActions";
 
 /**
  * A group's plan history for Activity's Plans filter, read from the typed plan routes: the group's plans (GET /plans,
@@ -22,18 +23,57 @@ export type HistoryPeople = { members: readonly { id: string; displayName: strin
 
 /** `proof`: the caller may see and attach this entry's private proof (entryProof). */
 export type PlanHistoryEntry = { id: string; planId: string; date: string; line: ActivityLine; proof: boolean };
+/** Which plan a targeted history is of: its title, and what tells it from a namesake (kind, period, closed). */
+export type PlanScope = { planId: string; title: string; detail: string };
 /**
  * Newest day first; `missing` plans whose history couldn't be read this time. `groupId` and `user` are whose it was read
- * for, so nothing in it is acted on for another group or account.
+ * for, so nothing in it is acted on for another group or account. `plan` is the one plan it was asked for (null: all);
+ * for one, `scope` says which it is, and `absent` that the group has no such plan, so there is nothing to show.
  */
-export type PlanHistory = { groupId: string; user: string | null; entries: PlanHistoryEntry[]; missing: number };
+export type PlanHistory = {
+  groupId: string;
+  user: string | null;
+  plan: string | null;
+  scope: PlanScope | null;
+  absent: boolean;
+  entries: PlanHistoryEntry[];
+  missing: number;
+};
 
 export const HISTORY_MESSAGES = {
   failed: "Couldn't load the plans' history. Try again in a moment.",
   partial: (n: number) => `${n === 1 ? "One plan's" : `${n} plans'`} history couldn't be loaded. Pull down to try again.`,
+  invalid: "That link doesn't point to a plan, so there's no history to show. Choose what to see instead.",
+  absent: "This plan isn't in this group, or it's no longer available, so there's no history to show. Choose what to see instead.",
+  none: "No history for this plan yet.",
 } as const;
 
 const KIND: Record<string, string> = { bill: "Bill", budget: "Budget", list: "List", pot: "Pot" };
+const FULL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** "December 2026" for 2026-12, or null. */
+function monthName(month: string): string | null {
+  const m = /^(\d{4})-(\d{2})$/.exec(month);
+  const name = m ? FULL_MONTHS[Number(m[2]) - 1] : undefined;
+  return m && name ? `${name} ${m[1]}` : null;
+}
+
+/** What a plan is, with the period or due date that tells one month's namesake from another's. */
+export function planScope(plan: PlanResource, month: string): PlanScope {
+  const due = dayText(plan.dueOn);
+  const period =
+    plan.kind === "bill" || plan.kind === "pot" ? (due ? `Due ${due}` : null)
+    : plan.kind === "budget"
+      ? plan.budgetPeriod === "until"
+        ? due && dayText(plan.budgetEndsOn) ? `${due} to ${dayText(plan.budgetEndsOn)}` : "Until its end date"
+        : monthName(month)
+      : null;
+  return {
+    planId: plan.id,
+    title: plan.title.trim() || "Untitled plan",
+    detail: [KIND[plan.kind] ?? "Plan", period, plan.closed ? "Closed" : null].filter(Boolean).join(" · "),
+  };
+}
 const STARTED = new Set(["bill", "collection", "budget", "goal", "list"]);
 
 /** One entry of a plan's history as a line: who did what to which plan, and what kind of plan it is. */
@@ -91,11 +131,17 @@ export const HISTORY_READS = 4;
  * Reads the group's plans, then each one's history, a few at a time; one that can't be read is counted, not guessed at.
  * Once `current` says the read is no longer wanted, no further history is asked for and the answer is null.
  */
-export async function readPlanHistory(ledger: LedgerClient, groupId: string, people: HistoryPeople, current: () => boolean = () => true): Promise<Omit<PlanHistory, "user"> | null> {
+export async function readPlanHistory(
+  ledger: LedgerClient,
+  groupId: string,
+  people: HistoryPeople,
+  current: () => boolean = () => true,
+  only: string | null = null,
+): Promise<Omit<PlanHistory, "user"> | null> {
   const plans = planResources(ledger, groupId, randomUUID);
-  const board = await plans.list();
+  // One plan asked for: only its own read, with no list and no other plan's history.
+  const ids = only !== null ? [only] : [...new Set((await plans.list()).plans.map((p) => p.id))];
   if (!current()) return null;
-  const ids = [...new Set(board.plans.map((p) => p.id))];
   // Each answer keeps its plan's place in the list, whichever comes back first.
   const reads: PromiseSettledResult<PlanResourceDetail>[] = [];
   let next = 0;
@@ -111,6 +157,15 @@ export async function readPlanHistory(ledger: LedgerClient, groupId: string, peo
   };
   await Promise.all(Array.from({ length: Math.min(HISTORY_READS, ids.length) }, () => reader()));
   if (!current()) return null;
+  if (only !== null) {
+    const r = reads[0]!;
+    if (r.status === "rejected") {
+      if (r.reason instanceof PlanRequestError && r.reason.kind === "not-found") return { groupId, plan: only, scope: null, absent: true, entries: [], missing: 0 };
+      throw r.reason;
+    }
+    // The ledger answers for this group's plans only; anything else is not the plan that was asked for.
+    if (r.value.plan.id !== only) return { groupId, plan: only, scope: null, absent: true, entries: [], missing: 0 };
+  }
   const seen = new Set<string>();
   const entries: PlanHistoryEntry[] = [];
   let missing = 0;
@@ -130,14 +185,24 @@ export async function readPlanHistory(ledger: LedgerClient, groupId: string, peo
   });
   // The ledger lists each plan's newest first; across plans, by day (a stable sort keeps each plan's own order).
   entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  return { groupId, entries, missing };
+  const first = reads[0];
+  const target = only !== null && first?.status === "fulfilled" ? first.value : null;
+  return { groupId, plan: only, scope: target ? planScope(target.plan, target.month) : null, absent: false, entries, missing };
 }
 
-/** The history, read each time `wanted` turns true and again on `reload`; only the newest read lands. */
-export function usePlanHistory(groupId: string, people: HistoryPeople, wanted: boolean): Loaded<PlanHistory> {
+type HistoryState = Omit<Loaded<PlanHistory>, "reload">;
+const NO_STATE: HistoryState = { data: null, error: null, notFound: false, loading: false };
+
+/**
+ * The history, read each time `wanted` turns true and again on `reload`; only the newest read lands. With `plan`, only
+ * that plan's own history is read. What was read for another group or plan is never shown for this one.
+ */
+export function usePlanHistory(groupId: string, people: HistoryPeople, wanted: boolean, plan: string | null = null): Loaded<PlanHistory> {
   const ledger = useLedger();
   const { userKey } = useOffline();
-  const [state, setState] = useState<Omit<Loaded<PlanHistory>, "reload">>({ data: null, error: null, notFound: false, loading: false });
+  const key = JSON.stringify([userKey, groupId, plan]);
+  const [kept, setState] = useState<HistoryState & { key: string }>({ ...NO_STATE, key });
+  const state: HistoryState = wanted && kept.key === key ? kept : { ...NO_STATE, loading: wanted };
   const latest = useRef(0); // a newer read, or none being wanted any more, stops the one before from asking for more
   useEffect(
     () => () => {
@@ -151,16 +216,17 @@ export function usePlanHistory(groupId: string, people: HistoryPeople, wanted: b
   const reload = useCallback(async () => {
     const request = ++latest.current;
     const current = () => request === latest.current;
-    setState((s) => ({ ...s, loading: true, error: null }));
+    const same = (s: HistoryState & { key: string }) => (s.key === key ? s : { ...NO_STATE, key });
+    setState((s) => ({ ...same(s), loading: true, error: null }));
     try {
-      const data = await readPlanHistory(ledger, groupId, peopleNow.current, current);
-      if (data && current()) setState({ data: { ...data, user: userKey }, error: null, notFound: false, loading: false });
+      const data = await readPlanHistory(ledger, groupId, peopleNow.current, current, plan);
+      if (data && current()) setState({ key, data: { ...data, user: userKey }, error: null, notFound: false, loading: false });
     } catch (e) {
       if (!current()) return;
-      if (e instanceof PlanRequestError && e.kind === "not-found") setState((s) => ({ ...s, notFound: true, loading: false }));
-      else setState((s) => ({ ...s, error: e instanceof PlanRequestError ? e.message : HISTORY_MESSAGES.failed, loading: false }));
+      if (e instanceof PlanRequestError && e.kind === "not-found") setState((s) => ({ ...same(s), notFound: true, loading: false }));
+      else setState((s) => ({ ...same(s), error: e instanceof PlanRequestError ? e.message : HISTORY_MESSAGES.failed, loading: false }));
     }
-  }, [ledger, groupId, userKey]);
+  }, [ledger, groupId, userKey, plan, key]);
 
   // Opening the filter reads it afresh (again after Group activity); closing it, another group or leaving the screen
   // supersedes whatever was still being read.

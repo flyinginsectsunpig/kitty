@@ -1,5 +1,6 @@
 import type { PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
+import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AccessibilityInfo, BackHandler, Text } from "react-native";
 import Plans from "../src/app/(app)/(tabs)/plans";
@@ -95,6 +96,12 @@ function plansServer(plans: unknown[] = design()) {
   return { ...ledger, state, reads: () => ledger.calls.filter((c) => c.method === "GET" && c.path === "/me/plans").length };
 }
 
+/** Where History was sent: the group, and what Activity was asked to show. */
+function ActivityStub() {
+  const { id, show, plan } = useLocalSearchParams<{ id: string; show?: string; plan?: string }>();
+  return <Text>{`Activity ${id} ${show ?? "-"} ${plan ?? "-"}`}</Text>;
+}
+
 const queue = createPlanReactions({ money: { format: formatMoney } });
 const opened = jest.fn();
 const started = jest.fn();
@@ -105,6 +112,7 @@ const routes = {
   "(app)/callbacks": () => <PlansScreen onOpenPlan={opened} onStartPlan={started} />,
   "(app)/board": () => <PlansScreen />,
   "(app)/groups/[id]/planning": () => <Text>Planning board</Text>,
+  "(app)/groups/[id]/activity": ActivityStub,
 };
 
 let announced: string[];
@@ -273,6 +281,26 @@ describe("opening plans", () => {
     expect(await screen.findByRole("button", { name: LABELS.cape })).toBeTruthy();
     expect(screen.queryByRole("header", { name: "Cape Town trip" })).toBeNull();
     expect(app.getPathname()).toBe("/plans");
+  });
+
+  test.each([
+    ["a pot", LABELS.cape, TRIP, CAPE, () => screen.findByRole("header", { name: "Cape Town trip" })],
+    ["a list", LABELS.shop, FLAT, SHOP, () => screen.findByRole("checkbox", { name: "Milk" })],
+  ] as const)("History on %s opens that group's Activity on its Plans filter for that plan, and back is the same open plan", async (_, label, group, plan, inPlan) => {
+    const server = plansServer();
+    const { app } = await renderApp(routes, server.client, "/plans");
+    expect(screen.queryByRole("button", { name: "History" })).toBeNull(); // not on the feed
+    await fireEvent.press(await screen.findByRole("button", { name: label }));
+    await inPlan();
+    expect(screen.getByRole("button", { name: "Back to Plans" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "History" }));
+    expect(await screen.findByText(`Activity ${group} plans ${plan}`)).toBeTruthy();
+    expect(app.getPathname()).toBe(`/groups/${group}/activity`);
+    await act(async () => router.back());
+    expect(await inPlan()).toBeTruthy();
+    expect(app.getPathname()).toBe("/plans");
+    expect(screen.getByRole("button", { name: "Back to Plans" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "History" })).toBeTruthy();
   });
 
   test("without details here, any other plan opens its group's planning board", async () => {
