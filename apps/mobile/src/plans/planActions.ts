@@ -1,6 +1,7 @@
 import type { GroupDto } from "@kitty/api-client";
 import type {
-  PlanContribution, PlanFailure, PlanPayment, PlanPledge, PlanRefund, PlanResource, PlanResourceDetail, planResources, PlanSpend, PlanWithdrawal, PlanWrite,
+  PlanContribution, PlanFailure, PlanPayment, PlanPledge, PlanRefund, PlanResource, PlanResourceDetail, planResources, PlanReversal, PlanSpend, PlanWithdrawal,
+  PlanWrite,
 } from "@kitty/core";
 import type { SaveSignal } from "./planFeed";
 
@@ -18,8 +19,9 @@ import type { SaveSignal } from "./planFeed";
  * instead (billClaims.ts, billFinalise.ts). Not offered, because the typed plan routes don't take them: recording spending against a budget
  * (that's an expense tagged to it). Money back out of a pot (a holder giving it back, and a person taking out or spending
  * what they hold of a pot each keeps their own part of) is reviewed by potReturnModel.ts, against what the pot's history says
- * each person has, and sent by the same submitter, so it's one write at a time with everything else. Linked spends and
- * reversals are on the routes but outside this screen.
+ * each person has, and sent by the same submitter, so it's one write at a time with everything else. Reversing one of the
+ * caller's own pot entries is reviewed by potCorrectionModel.ts and sent by it too. Linked spends are on the routes but
+ * outside this screen.
  */
 
 /**
@@ -58,7 +60,7 @@ export type DetailContext = {
 export const MAX_SHARES = 1000;
 
 export const MESSAGES = {
-  offline: "Adding, pledging, spending, paying, giving back and taking out need a connection.",
+  offline: "Adding, pledging, spending, paying, giving back, taking out and correcting need a connection.",
   gone: "This plan is no longer available.",
   currency: "This group's currency changed. Go back to Plans and open it again.",
   amount: "Enter an amount more than zero.",
@@ -354,7 +356,8 @@ export type ActionRequest =
   | { kind: "spend"; body: Omit<PlanSpend, "id"> }
   | { kind: "pay"; body: Omit<PlanPayment, "id"> }
   | { kind: "refund"; body: Omit<PlanRefund, "id"> }
-  | { kind: "withdraw"; body: Omit<PlanWithdrawal, "id"> };
+  | { kind: "withdraw"; body: Omit<PlanWithdrawal, "id"> }
+  | { kind: "reverse"; body: Omit<PlanReversal, "id"> };
 
 /** One person's exact part of a split payment, as the ledger will round it, and their shares in a household (null: equal). */
 export type ShareLine = { id: string; name: string; weight: number | null; minor: number; amountText: string };
@@ -371,7 +374,10 @@ export type ActionReview = {
   /** What it does, to the plan and to who owes whom. */
   consequences: string[];
   shares: ShareLine[] | null;
-  /** Who money given back goes to, as the group named them on screen (potReturnModel.ts); absent for everything else. */
+  /**
+   * Who money given back goes to (potReturnModel.ts), or whose refund a reversal takes back (potCorrectionModel.ts), as the
+   * group named them on screen; absent for everything else.
+   */
   recipient?: PlanPerson;
   /** All of it, read out as one. */
   summary: string;
@@ -539,7 +545,8 @@ export function recipientStale(action: ActionReview, members: PlanPerson[]): boo
 
 /**
  * What Kitty reacts to once the ledger confirmed `action`: a pot's pencil, a bill's check. A pledge moves no money, and
- * spending, giving back and taking out take money out, which no reaction draws: none gets one.
+ * spending, giving back and taking out take money out, which no reaction draws, and a reversal only corrects the history:
+ * none gets one.
  */
 export function actionSignal(action: ActionReview, detail: PlanResourceDetail, operationId: string, user: string, groupId: string): SaveSignal | null {
   switch (action.request.kind) {
@@ -551,6 +558,7 @@ export function actionSignal(action: ActionReview, detail: PlanResourceDetail, o
     case "spend":
     case "refund":
     case "withdraw":
+    case "reverse":
       return null;
   }
 }
@@ -597,7 +605,7 @@ function outcome(e: unknown): Extract<ActionOutcome, { kind: "uncertain" | "stal
   }
 }
 
-type PlanClient = Pick<ReturnType<typeof planResources>, "contribute" | "pledge" | "spend" | "pay" | "refund" | "withdraw">;
+type PlanClient = Pick<ReturnType<typeof planResources>, "contribute" | "pledge" | "spend" | "pay" | "refund" | "withdraw" | "reverse">;
 
 /** A deep, frozen copy of a confirmed review: whoever made it can't change what's kept, shown, sent again or signalled. */
 function kept(action: ActionReview): ActionReview {
@@ -625,7 +633,8 @@ export function createActionSubmitter(deps: {
   confirm(signal: SaveSignal): unknown;
 }) {
   if (typeof deps?.plans?.contribute !== "function" || typeof deps.plans.pledge !== "function" || typeof deps.plans.spend !== "function" ||
-    typeof deps.plans.pay !== "function" || typeof deps.plans.refund !== "function" || typeof deps.plans.withdraw !== "function") {
+    typeof deps.plans.pay !== "function" || typeof deps.plans.refund !== "function" || typeof deps.plans.withdraw !== "function" ||
+    typeof deps.plans.reverse !== "function") {
     throw new TypeError("Plan actions need the typed plan client.");
   }
   if (typeof deps.online !== "function" || typeof deps.confirm !== "function") throw new TypeError("Plan actions need to know they're online and where saves go.");
@@ -644,6 +653,7 @@ export function createActionSubmitter(deps: {
       case "pay": return deps.plans.pay(deps.planId, request.body);
       case "refund": return deps.plans.refund(deps.planId, request.body);
       case "withdraw": return deps.plans.withdraw(deps.planId, request.body);
+      case "reverse": return deps.plans.reverse(deps.planId, request.body);
     }
   };
 

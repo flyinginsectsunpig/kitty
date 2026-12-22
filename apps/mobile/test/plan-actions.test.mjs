@@ -11,6 +11,7 @@ import {
 import { createPlanReactions } from "../src/plans/planFeed.ts";
 import { potFunds } from "../src/plans/potPeopleModel.ts";
 import { newReturnDraft, returnReview } from "../src/plans/potReturnModel.ts";
+import { correctionReview } from "../src/plans/potCorrectionModel.ts";
 import { CLAIM_MESSAGES, CLAIM_NAMES, claimCommand, claimFor, claimReview, claimStale, createClaimSubmitter } from "../src/plans/billClaims.ts";
 import {
   createFinaliseSubmitter, dueText, FINALISE_MESSAGES, finaliseCommand, finaliseFor, finaliseReview, finaliseScope, finaliseStale, finaliseWithheld, MAX_TOTAL,
@@ -85,19 +86,29 @@ const facts = (view) => view.facts.map((f) => [f.label, f.value]);
  * what's in it, which it takes out without touching the goal or what's to go; anything else is 400 (from a pot each person
  * keeps, anyone's new purchase, which puts it back to go). A refund is only
  * its holder's (ME), to someone named, up to what's in it; a withdrawal only from a pot each person keeps, up to what's in
- * it; both take it out and put it back to go (what each person has in is the screen tests' to check). `script` queues
+ * it; both take it out and put it back to go (what each person has in is the screen tests' to check). A reversal names one
+ * of `entries` still standing, recorded by ME, on an open plan (anything else is 400; what depends on it is the screen
+ * tests' to check): it flags that entry reversed and undoes its figures. `script` queues
  * one-off behaviour for the next calls: { before: "network" } fails before the ledger sees it, { after: "network" }
  * commits and loses the reply, { hold } waits for that promise, { status, error } answers so.
  */
 function fakeLedger(plan = resource()) {
-  const state = { version: V, plan: { ...plan }, applied: [], calls: [], script: [], replies: new Map() };
+  const state = { version: V, plan: { ...plan }, applied: [], calls: [], script: [], replies: new Map(), entries: [] };
   const reply = (status, data, error) => {
     const response = new Response(null, { status });
     return response.ok ? { data, response } : { error, response };
   };
+  const standing = (entryId) => state.entries.find((e) => e.id === entryId && !e.reversed && e.actorId === ME && e.amountMinor > 0);
   const apply = (path, body) => {
     const p = state.plan;
-    if (path.endsWith("/pledges")) p.pledgedMinor = body.amountMinor;
+    if (path.endsWith("/reversals")) {
+      const e = standing(body.entryId);
+      e.reversed = true;
+      // Money in comes back out; money out goes back in. A holder's spending never touched what's to go.
+      const sign = e.action === "deposit" || e.action === "contribute" ? -1 : 1;
+      p.usedMinor += sign * e.amountMinor;
+      if (p.remainingMinor !== null && !(e.action === "spend" && p.custody === "holder")) p.remainingMinor -= sign * e.amountMinor;
+    } else if (path.endsWith("/pledges")) p.pledgedMinor = body.amountMinor;
     else if (path.endsWith("/spends") && p.custody === "holder") p.usedMinor -= body.amountMinor;
     else if (path.endsWith("/spends") || path.endsWith("/refunds") || path.endsWith("/withdrawals")) {
       p.usedMinor -= body.amountMinor;
@@ -129,6 +140,8 @@ function fakeLedger(plan = resource()) {
       result = { status: 400, error: problem(400, "validation_failed", "The collector can refund only available contributor credit.") };
     } else if (path.endsWith("/withdrawals") && !(p.custody === "members" && !p.closed && init.body.amountMinor > 0 && init.body.amountMinor <= p.usedMinor)) {
       result = { status: 400, error: problem(400, "validation_failed", "Only withdraw funds you hold.") };
+    } else if (path.endsWith("/reversals") && (p.closed || !standing(init.body.entryId))) {
+      result = { status: 400, error: problem(400, "validation_failed", "Only the recorder can reverse an active payment.") };
     } else {
       state.version += 1;
       state.applied.push({ path, body: init.body });
@@ -181,6 +194,7 @@ describe("the module", () => {
     const money = { contribute: plans.contribute, pledge: plans.pledge, pay: plans.pay, spend: plans.spend };
     assert.throws(() => createActionSubmitter({ ...deps, plans: { ...money, withdraw: plans.withdraw } }), TypeError, "no refund");
     assert.throws(() => createActionSubmitter({ ...deps, plans: { ...money, refund: plans.refund } }), TypeError, "no withdrawal");
+    assert.throws(() => createActionSubmitter({ ...deps, plans: { ...money, refund: plans.refund, withdraw: plans.withdraw } }), TypeError, "no reversal");
     assert.throws(() => createActionSubmitter({ ...deps, confirm: undefined }), TypeError);
     assert.throws(() => createActionSubmitter({ ...deps, online: undefined }), TypeError);
     for (const key of ["groupId", "planId", "user"]) assert.throws(() => createActionSubmitter({ ...deps, [key]: " " }), TypeError, key);
@@ -1224,6 +1238,86 @@ describe("money back out: sending", () => {
     const { ledger, net, submitter } = setup({ plan });
     net.online = false;
     assert.deepEqual(await submitter.submit(returnOf(withHistory(plan, savingsHistory()), { kind: "withdraw", amount: "10" })), { kind: "offline", message: MESSAGES.offline });
+    assert.equal(ledger.state.calls.length, 0);
+    assert.equal(submitter.pending, null);
+  });
+});
+
+// Correcting an entry ----------------------------------------------------------------------------------------------------
+
+/** A reversal of `entry` (one of `history`), reviewed against `plan` as the screen shows it, with `history` on the ledger. */
+function correcting(plan, history, entry) {
+  const s = setup({ plan });
+  s.ledger.state.entries = history.map((e) => ({ ...e }));
+  const r = correctionReview(withHistory(plan, history), potFunds(withHistory(plan, history)), entry.id, money);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return { ...s, action: r };
+}
+
+describe("correcting an entry: sending", () => {
+  test("a reversal: one request to its route, keyed by its operation ID, naming exactly the entry at the version on screen; the ledger's figures back, no reaction", async () => {
+    const history = keptHistory();
+    const { ledger, made, submitter, signals, reactions, action } = correcting(keptPot(), history, history[1]);
+    assert.equal(ledger.state.calls.length, 0, "reviewing sends nothing");
+    const result = await submitter.submit(action);
+    assert.equal(result.kind, "done");
+    assert.deepEqual(result.review, action);
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, "/groups/{groupId}/plans/{planId}/reversals");
+    assert.deepEqual(call.params, { path: { groupId: G, planId: POT } });
+    assert.deepEqual(call.body, { version: V, entryId: history[1].id, note: null, id: made[0] });
+    assert.deepEqual(call.headers, { "Idempotency-Key": made[0] });
+    assert.deepEqual([result.detail.plan.usedMinor, result.detail.plan.remainingMinor], [20000, 30000]);
+    assert.equal(ledger.state.entries[1].reversed, true, "flagged, never removed");
+    assert.equal(ledger.state.entries.length, 2);
+    assert.equal(submitter.pending, null);
+    assert.deepEqual(signals, []);
+    assert.equal(reactions.take(USER), null);
+    assert.equal(actionSignal(action, result.detail, made[0], USER, G), null);
+  });
+
+  test("a reversal whose reply was lost: kept as it was; nothing else starts; the retry is the very same request, reversed once", async () => {
+    const history = savingsHistory();
+    const plan = resource();
+    const out = event({ action: "withdraw", actorId: ME, amountMinor: 20000 });
+    const { ledger, made, submitter, ctx, action } = correcting({ ...plan, usedMinor: 700000, remainingMinor: 500000 }, [...history, out], out);
+    ledger.state.script.push({ after: "network" });
+    assert.deepEqual(await submitter.submit(action), { kind: "uncertain", message: MESSAGES.uncertain });
+    assert.equal(ledger.state.applied.length, 1, "it landed");
+    assert.deepEqual(submitter.pending, action);
+    assert.ok(Object.isFrozen(submitter.pending.request.body), "the entry it names can't be changed");
+    assert.throws(() => submitter.submit(actionOf(ctx, { kind: "pledge", amount: "10" })), /still waiting/, "one write at a time");
+
+    const again = await submitter.retry();
+    assert.equal(again.kind, "done");
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual(b.body, a.body);
+    assert.deepEqual(b.headers, a.headers);
+    assert.equal(made.length, 1, "no new operation ID");
+    assert.equal(ledger.state.applied.length, 1);
+    assert.equal(ledger.state.plan.usedMinor, 720000, "reversed once");
+  });
+
+  test("the pot changed first: not saved, nothing kept; refused by the ledger (already reversed there): its reason, nothing kept or reversed", async () => {
+    const history = keptHistory();
+    const moved = correcting(keptPot(), history, history[1]);
+    moved.ledger.state.version += 1;
+    assert.deepEqual(await moved.submitter.submit(moved.action), { kind: "stale", message: MESSAGES.stale });
+    assert.equal(moved.submitter.pending, null);
+    assert.equal(moved.ledger.state.applied.length, 0);
+
+    const done = correcting(keptPot(), history, history[1]);
+    done.ledger.state.entries[1].reversed = true;
+    assert.deepEqual(await done.submitter.submit(done.action), { kind: "refused", message: "Only the recorder can reverse an active payment." });
+    assert.equal(done.submitter.pending, null);
+    assert.equal(done.ledger.state.plan.usedMinor, 30000);
+  });
+
+  test("offline: nothing is sent or kept", async () => {
+    const history = keptHistory();
+    const { ledger, net, submitter, action } = correcting(keptPot(), history, history[1]);
+    net.online = false;
+    assert.deepEqual(await submitter.submit(action), { kind: "offline", message: MESSAGES.offline });
     assert.equal(ledger.state.calls.length, 0);
     assert.equal(submitter.pending, null);
   });

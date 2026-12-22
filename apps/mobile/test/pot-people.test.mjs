@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
 import { detailContext, detailView, recipientStale } from "../src/plans/planActions.ts";
+import { CORRECTION_MESSAGES, correctionReview, correctionsFor, correctionsWithheld } from "../src/plans/potCorrectionModel.ts";
 import { POT_PEOPLE_MESSAGES, potFunds, potPeople } from "../src/plans/potPeopleModel.ts";
 import {
   newReturnDraft, RETURN_MESSAGES, RETURN_NAMES, recipientsFor, returnForm, returnReview, returnsFor, returnsWithheld,
@@ -555,10 +556,259 @@ describe("money back out: the review", () => {
   });
 });
 
+// Correcting an entry -----------------------------------------------------------------------------------------------------
+
+const fixesOf = (ctx) => correctionsFor(ctx, potFunds(ctx), money).map((c) => [c.id, c.kind, c.amountMinor, c.date, c.label, c.blocked]);
+const fixOf = (ctx, entryId) => {
+  const r = correctionReview(ctx, potFunds(ctx), entryId, money);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+const fixErrorOf = (ctx, entryId) => correctionReview(ctx, potFunds(ctx), entryId, money);
+const HELD_BACK = "Reversing it would leave less than nothing in the pot: money spent or given back since depends on it. Reverse that first.";
+const SPENT_SINCE = "You've taken out or spent some of it since. Reverse that first.";
+
+describe("correcting an entry: which", () => {
+  test("a pot I keep: my own deposit and spending, newest first; nobody else's, no pledge, nothing reversed or reversing", () => {
+    const history = kept();
+    const undone = event({ action: "deposit", actorId: ME, amountMinor: 40000, memberId: ME, reversed: true });
+    const ctx = context(mine({ pledgedMinor: 20000 }), [
+      ...history, undone, event({ action: "reverse", actorId: ME, amountMinor: 0, sourceId: undone.id }), event({ action: "pledge", actorId: ME, amountMinor: 20000 }),
+    ]);
+    assert.deepEqual(fixesOf(ctx), [
+      [history[4].id, "spend", 30000, "2026-12-05", "You spent R 300,00 from it · 5 Dec 2026", null],
+      [history[0].id, "deposit", 100000, "2026-12-05", "You added R 1000,00 · 5 Dec 2026", null],
+    ]);
+    assert.equal(correctionsWithheld(ctx, potFunds(ctx)), false);
+  });
+
+  test("a pot Bob keeps: only my deposit; Cat's deposit and Bob's spending are theirs to reverse", () => {
+    const mineIn = event({ action: "deposit", actorId: ME, amountMinor: 10000, memberId: BOB });
+    const ctx = context(held({ usedMinor: 13000, remainingMinor: 1185000, askLeftMinor: 290000 }), [
+      mineIn, event({ action: "deposit", actorId: CAT, amountMinor: 5000, memberId: BOB }), event({ action: "spend", actorId: BOB, amountMinor: 2000 }),
+    ]);
+    assert.deepEqual(fixesOf(ctx), [[mineIn.id, "deposit", 10000, "2026-12-05", "You added R 100,00 · 5 Dec 2026", null]]);
+  });
+
+  test("a pot each keeps: my own contribution, withdrawal and spending, each with what depends on it", () => {
+    const history = savings();
+    assert.deepEqual(fixesOf(context(saved(), history)), [
+      [history[3].id, "spend", 60000, "2026-12-05", "You spent R 600,00 from it · 5 Dec 2026", null],
+      [history[0].id, "contribute", 500000, "2026-12-05", "You added R 5000,00 · 5 Dec 2026", SPENT_SINCE],
+    ]);
+  });
+
+  test("closed, a history that doesn't add up, or funds read for another version: nothing, and only a history that doesn't add up says so", () => {
+    const closed = context(mine({ closed: true }), kept());
+    assert.deepEqual([fixesOf(closed), correctionsWithheld(closed, potFunds(closed))], [[], false]);
+    assert.deepEqual(fixErrorOf(closed, closed.activity[0].id), { error: CORRECTION_MESSAGES.closed });
+
+    const off = context(mine({ usedMinor: 350001 }), kept());
+    assert.deepEqual([fixesOf(off), correctionsWithheld(off, potFunds(off))], [[], true]);
+    assert.deepEqual(fixErrorOf(off, off.activity[0].id), { error: CORRECTION_MESSAGES.unavailable });
+    const notMine = context(held({ usedMinor: 5000 }), [event({ action: "deposit", actorId: BOB, amountMinor: 1000, memberId: BOB })]);
+    assert.equal(correctionsWithheld(notMine, potFunds(notMine)), false, "nothing of mine to correct");
+
+    const older = potFunds(context(mine(), kept()));
+    const newer = detailContext(G, { version: 8, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [...kept()].reverse(), plan: mine(), items: null }, group());
+    assert.deepEqual(correctionsFor(newer, older, money), [], "read against another version");
+    assert.deepEqual(correctionReview(newer, older, newer.activity[0].id, money), { error: CORRECTION_MESSAGES.unavailable });
+  });
+
+  test("anything that can't be named or accounted for exactly isn't listed: an ID seen twice, a date that isn't real, an expense on a deposit, a refund to someone gone, savings with no goal", () => {
+    const twice = event({ action: "deposit", actorId: ME, amountMinor: 1000, memberId: ME });
+    const dup = context(mine({ usedMinor: 2000, remainingMinor: 1198000, askLeftMinor: 199000, askPerMemberMinor: 200000 }),
+      [twice, { ...twice, actorId: BOB }]);
+    assert.deepEqual(fixesOf(dup), []);
+    const plain = (over) => context(mine({ usedMinor: 1000, remainingMinor: 1199000, askLeftMinor: 199000 }), [event({ action: "deposit", actorId: ME, amountMinor: 1000, memberId: ME, ...over })]);
+    assert.equal(fixesOf(plain({})).length, 1, "the case it's checked against is listed");
+    assert.deepEqual(fixesOf(plain({ date: "2026-02-30" })), [], "not a real date");
+    assert.deepEqual(fixesOf(plain({ sourceId: id(0xe1) })), [], "a deposit naming an expense");
+    const gone = context(mine({ usedMinor: 340000, remainingMinor: 830000 }), [...kept(), event({ action: "refund", actorId: ME, amountMinor: 10000, memberId: GONE })]);
+    assert.ok(!fixesOf(gone).some(([, kind]) => kind === "refund"), "a refund to someone no longer in the group");
+    const goalless = context(pot({ targetMinor: null, remainingMinor: null, usedMinor: 1000 }), [event({ amountMinor: 1000 })]);
+    assert.notEqual(potFunds(goalless).withheld, POT_PEOPLE_MESSAGES.withheld);
+    assert.deepEqual(fixesOf(goalless), [], "savings with no goal to hold a reversal to");
+  });
+
+  test("only what's listed can be reviewed: nothing picked, someone else's, or an ID that isn't there", () => {
+    const ctx = context(mine(), kept());
+    assert.deepEqual(fixErrorOf(ctx, null), { error: CORRECTION_MESSAGES.pick });
+    assert.deepEqual(fixErrorOf(ctx, ctx.activity.find((e) => e.actorId === BOB).id), { error: CORRECTION_MESSAGES.unavailable });
+    assert.deepEqual(fixErrorOf(ctx, id(0xfff)), { error: CORRECTION_MESSAGES.unavailable });
+  });
+});
+
+describe("correcting an entry: a pot one holder keeps", () => {
+  test("my own deposit to a pot I keep: the entry, who it affects, and my money in, the pot, to go and my ask after, exactly", () => {
+    const history = kept();
+    const ctx = context(mine(), history);
+    const r = fixOf(ctx, history[0].id);
+    assert.deepEqual(r.request, { kind: "reverse", body: { version: 7, entryId: history[0].id, note: null } });
+    assert.deepEqual([r.planId, r.currency, r.amountMinor, r.amountText, r.shares, "recipient" in r], [POT, "ZAR", 100000, "R 1000,00", null, false]);
+    assert.equal(r.heading, "Reverse the R 1000,00 you added on 5 Dec 2026");
+    assert.deepEqual(r.consequences, [
+      "On 5 Dec 2026 you recorded adding R 1000,00 to Cape Town trip, which you hold.",
+      "It affects only you.",
+      "Your money in goes from R 1000,00 to R 0,00.",
+      "In the pot goes from R 3500,00 to R 2500,00.",
+      "To go for the goal of R 12000,00 goes from R 8200,00 to R 9200,00.",
+      "You will have R 2000,00 of the R 2000,00 asked still to put in.",
+      CORRECTION_MESSAGES.kept,
+    ]);
+    assert.equal(r.summary, `Check before saving: ${r.heading}. Amount: R 1000,00 (ZAR). ${r.consequences.join(" ")}`);
+  });
+
+  test("my spending from a pot I keep: back in the pot, what's to go untouched", () => {
+    const history = kept();
+    const r = fixOf(context(mine(), history), history[4].id);
+    assert.equal(r.heading, "Reverse the R 300,00 you spent on 5 Dec 2026");
+    assert.deepEqual(r.consequences, [
+      "On 5 Dec 2026 you recorded spending R 300,00 from the money you hold for Cape Town trip.",
+      "It affects only you.",
+      "In the pot goes from R 3500,00 to R 3800,00.",
+      CORRECTION_MESSAGES.kept,
+    ]);
+  });
+
+  test("a refund I gave Bob: his money in back up, said to affect him, and confirmed again if he leaves or is renamed", () => {
+    const refund = event({ action: "refund", actorId: ME, amountMinor: 50000, memberId: BOB });
+    const ctx = context(mine({ usedMinor: 300000, remainingMinor: 870000 }), [...kept(), refund]);
+    assert.deepEqual(fixesOf(ctx)[0], [refund.id, "refund", 50000, "2026-12-05", "You gave R 500,00 back to Bob · 5 Dec 2026", null]);
+    const r = fixOf(ctx, refund.id);
+    assert.equal(r.heading, "Reverse the R 500,00 you gave back to Bob on 5 Dec 2026");
+    assert.deepEqual(r.consequences, [
+      "On 5 Dec 2026 you recorded giving R 500,00 back to Bob from the money you hold for Cape Town trip.",
+      "It affects you and Bob.",
+      "Bob's money in goes from R 1500,00 to R 2000,00.",
+      "In the pot goes from R 3000,00 to R 3500,00.",
+      "To go for the goal of R 12000,00 goes from R 8700,00 to R 8200,00.",
+      "All of the R 2000,00 asked stays in.",
+      CORRECTION_MESSAGES.kept,
+    ]);
+    assert.deepEqual(r.recipient, { id: BOB, name: "Bob" });
+    assert.equal(recipientStale(r, ctx.members), false);
+    assert.equal(recipientStale(r, ctx.members.filter((m) => m.id !== BOB)), true, "left");
+    assert.equal(recipientStale(r, ctx.members.map((m) => (m.id === BOB ? { ...m, name: "Robert" } : m))), true, "renamed");
+  });
+
+  test("my deposit to a pot Bob keeps: said to affect him as its holder", () => {
+    const mineIn = event({ action: "deposit", actorId: ME, amountMinor: 10000, memberId: BOB });
+    const r = fixOf(context(held({ usedMinor: 10000, remainingMinor: 1190000, askLeftMinor: 290000 }), [mineIn]), mineIn.id);
+    assert.deepEqual(r.consequences.slice(0, 4), [
+      "On 5 Dec 2026 you recorded adding R 100,00 to Cape Town trip, for Bob to hold.",
+      "It affects you and Bob, who holds the pot.",
+      "Your money in goes from R 100,00 to R 0,00.",
+      "In the pot goes from R 100,00 to R 0,00.",
+    ]);
+  });
+
+  test("depended on: a refund to me since, money spent since, or a reversed refund that would take the pot past its goal", () => {
+    const given = event({ action: "deposit", actorId: ME, amountMinor: 10000, memberId: BOB });
+    const refunded = context(held({ usedMinor: 4000, remainingMinor: 1196000, askLeftMinor: 296000 }),
+      [given, event({ action: "refund", actorId: BOB, amountMinor: 6000, memberId: ME })]);
+    const BACK = "Money was given back to you from it since. Reverse that refund first.";
+    assert.deepEqual(fixesOf(refunded).map((f) => f[5]), [BACK]);
+    assert.deepEqual(fixErrorOf(refunded, given.id), { error: BACK });
+
+    const putIn = event({ action: "deposit", actorId: ME, amountMinor: 10000, memberId: ME });
+    const spent = context(mine({ usedMinor: 2000, remainingMinor: 1190000, askPerMemberMinor: null, askLeftMinor: null }),
+      [putIn, event({ action: "spend", actorId: ME, amountMinor: 8000 })]);
+    assert.deepEqual(fixesOf(spent).map((f) => [f[1], f[5]]), [["spend", null], ["deposit", HELD_BACK]]);
+    assert.deepEqual(fixErrorOf(spent, putIn.id), { error: HELD_BACK });
+
+    const refund = event({ action: "refund", actorId: ME, amountMinor: 4000, memberId: BOB });
+    const full = context(mine({ targetMinor: 10000, usedMinor: 10000, remainingMinor: 0, askPerMemberMinor: null, askLeftMinor: null }), [
+      event({ action: "deposit", actorId: BOB, amountMinor: 10000, memberId: ME }), refund, event({ action: "deposit", actorId: BOB, amountMinor: 4000, memberId: ME }),
+    ]);
+    assert.deepEqual(fixErrorOf(full, refund.id), { error: "Reversing it would put more in the pot than its goal of R 100,00." });
+  });
+});
+
+describe("correcting an entry: a pot each person keeps their own part of", () => {
+  test("my spending: back into what I hold and the pot, to go down by as much", () => {
+    const history = savings();
+    const r = fixOf(context(saved(), history), history[3].id);
+    assert.equal(r.heading, "Reverse the R 600,00 you spent on 5 Dec 2026");
+    assert.deepEqual(r.request.body, { version: 7, entryId: history[3].id, note: null });
+    assert.deepEqual(r.consequences, [
+      "On 5 Dec 2026 you recorded spending R 600,00 from your part of Cape Town trip.",
+      "It affects only you.",
+      "What you hold goes from R 4400,00 to R 5000,00.",
+      "In the pot goes from R 6400,00 to R 7000,00.",
+      "To go for the goal of R 12000,00 goes from R 5600,00 to R 5000,00.",
+      CORRECTION_MESSAGES.kept,
+    ]);
+  });
+
+  test("my withdrawal reversed, then my contribution once nothing's taken out of it", () => {
+    const putIn = event({ action: "contribute", actorId: ME, amountMinor: 5000 });
+    const out = event({ action: "withdraw", actorId: ME, amountMinor: 2000 });
+    const ctx = context(pot({ usedMinor: 3000, remainingMinor: 1197000 }), [putIn, out]);
+    assert.deepEqual(fixesOf(ctx).map((f) => [f[1], f[5]]), [["withdraw", null], ["contribute", SPENT_SINCE]]);
+    assert.deepEqual(fixOf(ctx, out.id).consequences, [
+      "On 5 Dec 2026 you recorded taking R 20,00 out of Cape Town trip.",
+      "It affects only you.",
+      "What you hold goes from R 30,00 to R 50,00.",
+      "In the pot goes from R 30,00 to R 50,00.",
+      "To go for the goal of R 12000,00 goes from R 11970,00 to R 11950,00.",
+      CORRECTION_MESSAGES.kept,
+    ]);
+    // As the ledger answers once the withdrawal is reversed.
+    const after = context(pot({ usedMinor: 5000, remainingMinor: 1195000 }), [putIn, { ...out, reversed: true }, event({ action: "reverse", actorId: ME, amountMinor: 0, sourceId: out.id })]);
+    assert.deepEqual(fixesOf(after).map((f) => [f[0], f[5]]), [[putIn.id, null]]);
+    assert.deepEqual(fixOf(after, putIn.id).consequences.slice(0, 4), [
+      "On 5 Dec 2026 you recorded adding R 50,00 of your own to Cape Town trip.",
+      "It affects only you.",
+      "What you hold goes from R 50,00 to R 0,00.",
+      "In the pot goes from R 50,00 to R 0,00.",
+    ]);
+  });
+
+  test("a reversal that would take the pot past its goal, and a contribution spent since, are held back", () => {
+    const out = event({ action: "withdraw", actorId: ME, amountMinor: 3000 });
+    const ctx = context(pot({ targetMinor: 10000, usedMinor: 10000, remainingMinor: 0 }), [
+      event({ action: "contribute", actorId: ME, amountMinor: 10000 }), out, event({ action: "contribute", actorId: BOB, amountMinor: 3000 }),
+    ]);
+    assert.deepEqual(fixesOf(ctx).map((f) => [f[1], f[5]]), [
+      ["withdraw", "Reversing it would put more in the pot than its goal of R 100,00."], ["contribute", SPENT_SINCE],
+    ]);
+    assert.deepEqual(fixErrorOf(ctx, out.id), { error: "Reversing it would put more in the pot than its goal of R 100,00." });
+  });
+
+  test("spending linked to an expense: said so, and that the expense stays as it is", () => {
+    const linked = event({ action: "spend", actorId: ME, amountMinor: 1000, sourceId: id(0xe1) });
+    const ctx = context(pot({ usedMinor: 4000, remainingMinor: 1196000 }), [event({ amountMinor: 5000 }), linked]);
+    assert.equal(fixesOf(ctx)[0][4], "You spent R 10,00 from it, linked to an expense · 5 Dec 2026");
+    const r = fixOf(ctx, linked.id);
+    assert.ok(r.consequences.includes(CORRECTION_MESSAGES.linked));
+    assert.deepEqual(r.request.body, { version: 7, entryId: linked.id, note: null }, "only the entry: nothing about the expense is sent");
+  });
+});
+
+describe("correcting an entry: nothing changes", () => {
+  test("listing and reviewing leave the pot's figures and history as they were", () => {
+    const ctx = context(mine(), kept());
+    const before = JSON.stringify(ctx);
+    correctionsFor(ctx, potFunds(ctx), money);
+    fixOf(ctx, ctx.activity.at(-1).id);
+    assert.equal(JSON.stringify(ctx), before);
+  });
+
+  test("a currency the app can't show is said in minor units, never guessed at", () => {
+    const putIn = event({ amountMinor: 700 });
+    const ctx = context(pot({ usedMinor: 700, remainingMinor: 1199300 }), [putIn], { currency: "XTS" });
+    assert.equal(fixesOf(ctx)[0][4], "You added 700 XTS minor units · 5 Dec 2026");
+    assert.equal(fixOf(ctx, putIn.id).heading, "Reverse the 700 XTS minor units you added on 5 Dec 2026");
+  });
+});
+
 test("plain Node loads the model: nothing but types imported", () => {
   const source = readFileSync(new URL("../src/plans/potPeopleModel.ts", import.meta.url), "utf8");
   assert.deepEqual(source.match(/^import .*$/gm), ['import type { DetailContext, Fact } from "./planActions";']);
-  const returns = readFileSync(new URL("../src/plans/potReturnModel.ts", import.meta.url), "utf8");
-  assert.doesNotMatch(returns, /^\s*import\s+(?!type\b)/m);
-  assert.doesNotMatch(returns, /\brequire\(|\bimport\(/);
+  for (const file of ["potReturnModel.ts", "potCorrectionModel.ts"]) {
+    const code = readFileSync(new URL(`../src/plans/${file}`, import.meta.url), "utf8");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m, file);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/, file);
+  }
 });

@@ -10,6 +10,7 @@ import { CLAIM_MESSAGES } from "../src/plans/billClaims";
 import { FINALISE_MESSAGES } from "../src/plans/billFinalise";
 import { MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
+import { CORRECTION_MESSAGES, CORRECTION_NAME } from "../src/plans/potCorrectionModel";
 import { POT_PEOPLE_MESSAGES } from "../src/plans/potPeopleModel";
 import { RETURN_MESSAGES } from "../src/plans/potReturnModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
@@ -109,7 +110,7 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     return res;
   };
   const stored = new Map<string, { request: string; reply: Reply }>();
-  const write = (action: string, apply: (amountMinor: number) => void, refuse?: (body: Record<string, unknown>) => Reply | null,
+  const write = (action: string, apply: (amountMinor: number, body: Record<string, unknown>) => void, refuse?: (body: Record<string, unknown>) => Reply | null,
     entry: (body: Record<string, unknown>) => Record<string, unknown> = () => ({})): Handler => async (req) => {
     await state.holdWrites;
     const refused = reach();
@@ -131,7 +132,7 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
       } else if (body.version !== state.version) reply = { status: 409, body: { code: "plan_changed" } };
       else if (refuse?.(body)) reply = refuse(body)!;
       else {
-        apply(body.amountMinor);
+        apply(body.amountMinor, body);
         state.activity.unshift(event({ id: body.id, itemId: start.id, action, amountMinor: body.amountMinor, date: body.date ?? null, ...entry(body) }));
         state.version += 1;
         reply = { status: 200, body: detail() };
@@ -156,6 +157,23 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
   const heldBy = (id: string) => sum((e) => e.actorId === id && e.action === "contribute") - sum((e) => e.actorId === id && (e.action === "withdraw" || e.action === "spend"));
   const credited = (id: unknown) => sum((e) => e.actorId === id && e.action === "deposit") - sum((e) => e.memberId === id && e.action === "refund");
   const bad = (detail: string): Reply => ({ status: 400, body: { title: "validation_failed", code: "validation_failed", detail } });
+  /**
+   * PlanWriter.ReverseAsync: only the recorder's own standing entry of an amount, on an open plan, and only when nothing
+   * depends on it: a pot each keeps leaves the recorder holding something and everything within the goal; a pot one holder
+   * keeps stays within its goal (or the limit), covers what was spent, and leaves the recorder's credit whole.
+   */
+  const reversal = (body: Record<string, unknown>): Reply | null => {
+    const p = state.plan;
+    const original = state.activity.find((e) => e.id === body.entryId && e.itemId === start.id && !e.reversed && e.actorId === ME && (e.amountMinor as number) > 0);
+    if (!original || p.closed) return bad("Only the recorder can reverse an active payment.");
+    original.reversed = true; // as it would be, then put back
+    const net = sum((e) => e.action === "deposit") - sum((e) => e.action === "refund");
+    const ok = p.custody === "members"
+      ? heldBy(ME) >= 0 && sum((e) => e.action === "contribute") - sum((e) => e.action === "withdraw" || e.action === "spend") <= (p.targetMinor ?? 0)
+      : net <= (p.targetMinor ?? 10_000_000_000) && credited(ME) >= 0 && net >= sum((e) => e.action === "spend");
+    original.reversed = false;
+    return ok ? null : bad("Reverse dependent transactions first.");
+  };
   /** The month's PlanDto, as POST /planning answers. */
   const board = () => {
     const p = state.plan;
@@ -253,6 +271,17 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
       const n = typeof body.amountMinor === "number" ? body.amountMinor : 0;
       return p.custody === "members" && !p.closed && n > 0 && n <= heldBy(ME) ? null : bad("Only withdraw funds you hold.");
     }),
+    // The entry is flagged reversed, never removed, and the reversal is an entry of its own naming it, with no amount.
+    [`POST ${base}/reversals`]: write("reverse", (_, body) => {
+      const p = state.plan;
+      const original = state.activity.find((e) => e.id === body.entryId)!;
+      original.reversed = true;
+      const n = original.amountMinor as number;
+      if (original.action === "deposit" || original.action === "contribute") out(n);
+      else if (original.action === "refund" || p.custody === "members") spend(n);
+      else p.usedMinor += n; // a holder's spending back in: the goal and what's to go as they were
+      if (p.askPerMemberMinor !== null) p.askLeftMinor = Math.max(0, p.askPerMemberMinor - credited(ME));
+    }, reversal, (body) => ({ amountMinor: 0, sourceId: body.entryId })),
     [`POST /groups/${G}/planning`]: planning,
   };
   const ledger = fakeLedger(routes);
@@ -1019,6 +1048,266 @@ describe("giving money back and taking it out", () => {
     expect(screen.getByLabelText(`In the pot: ${R(690000)}`)).toBeTruthy();
     expect(people()[0]).toBe(`You: Put in ${R(470000)}, took out ${R(70000)}: ${R(400000)} net. Spent ${R(10000)} from it. Holds ${R(390000)} of the pot's money.`);
     expect(queue.has("alice")).toBe(false);
+  });
+});
+
+describe("correcting an entry", () => {
+  const REVIEW = "Review the reversal";
+  const entry = (text: string) => screen.getByRole("radio", { name: `${text} · 5 Dec 2026` });
+  const blocked = (text: string, reason: string) => screen.getByLabelText(`${text} · 5 Dec 2026. ${reason}`);
+  const people = () => screen.queryAllByTestId("pot-person").map((e) => e.props.accessibilityLabel as string);
+  const reversals = (server: Server) => server.state.activity.filter((e) => e.action === "reverse");
+
+  /**
+   * Alice keeps this pot, asking R 2000,00 of each person: R 1000,00 of hers, R 2000,00 of Bob's and R 500,00 of Cat's
+   * in, and she spent R 300,00. In: 3500 - 300; to go: 12000 - 3500; her ask left: 2000 - 1000.
+   */
+  function kept() {
+    const server = planServer(pot({ custody: "holder", holderId: ME, usedMinor: 320000, remainingMinor: 850000, askPerMemberMinor: 200000, askLeftMinor: 100000 }));
+    server.state.members = [member(ME, "Alice"), member(BOB, "Bob"), member(CAT, "Cat")];
+    const mine = event({ action: "deposit", actorId: ME, amountMinor: 100000, memberId: ME });
+    server.state.activity = [
+      event({ action: "spend", actorId: ME, amountMinor: 30000 }),
+      event({ action: "deposit", actorId: CAT, amountMinor: 50000, memberId: ME }),
+      event({ action: "deposit", actorId: BOB, amountMinor: 200000, memberId: ME }),
+      mine,
+    ];
+    return { server, deposit: mine.id };
+  }
+  const HEADING = `Reverse the ${R(100000)} you added on 5 Dec 2026`;
+
+  /** Opens the picker, picks `text` and opens its review. */
+  async function correcting(text: string) {
+    await fireEvent.press(screen.getByRole("button", { name: CORRECTION_NAME }));
+    expect(await screen.findByRole("header", { name: CORRECTION_NAME })).toBeTruthy();
+    await fireEvent.press(entry(text));
+    await fireEvent.press(screen.getByRole("button", { name: REVIEW }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+  }
+
+  test("the holder: only my own entries, picked, never assumed; the entry and the figures after confirmed first; one reversal by its ID; kept in the history as reversed", async () => {
+    const { server, deposit } = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: CORRECTION_NAME }));
+    expect(await screen.findByRole("header", { name: CORRECTION_NAME })).toBeTruthy();
+    expect(screen.getByText(CORRECTION_MESSAGES.intro)).toBeTruthy();
+    for (const text of [`You spent ${R(30000)} from it`, `You added ${R(100000)}`]) expect(entry(text)).not.toBeSelected();
+    expect(screen.getAllByRole("radio")).toHaveLength(2); // Bob's and Cat's aren't mine to reverse
+    await fireEvent.press(screen.getByRole("button", { name: REVIEW }));
+    expect(await screen.findByText(CORRECTION_MESSAGES.pick)).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+
+    await fireEvent.press(entry(`You added ${R(100000)}`));
+    expect(entry(`You added ${R(100000)}`)).toBeSelected();
+    await fireEvent.press(screen.getByRole("button", { name: REVIEW }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+    expect(screen.getByText(HEADING)).toBeTruthy();
+    for (const line of [
+      `On 5 Dec 2026 you recorded adding ${R(100000)} to Cape Town trip, which you hold.`,
+      "It affects only you.",
+      `Your money in goes from ${R(100000)} to ${R(0)}.`,
+      `In the pot goes from ${R(320000)} to ${R(220000)}.`,
+      `To go for the goal of ${R(1200000)} goes from ${R(850000)} to ${R(950000)}.`,
+      `You will have ${R(200000)} of the ${R(200000)} asked still to put in.`,
+      CORRECTION_MESSAGES.kept,
+    ]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(screen.getByRole("button", { name: `Confirm: ${HEADING}` })).toBeTruthy();
+    expect(screen.getByText("Confirm the reversal")).toBeTruthy();
+    expect(server.posts()).toHaveLength(0); // nothing goes on the review
+
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(`Saved: ${HEADING}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    const [call] = server.posts();
+    expect(call!.path).toBe(`${server.base}/reversals`);
+    expect(call!.body).toEqual({ id: expect.any(String), version: 7, entryId: deposit, note: null });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    // The ledger's figures straight away; the entry stays, marked reversed, with the reversal beside it.
+    for (const fact of [`In the pot: ${R(220000)}`, `To go: ${R(950000)}`, `Your part left: ${R(200000)}`]) expect(screen.getByLabelText(fact)).toBeTruthy();
+    expect(screen.getByLabelText(`You added ${R(100000)}, 5 Dec 2026, reversed`)).toBeTruthy();
+    expect(screen.getByLabelText("You reversed an entry")).toBeTruthy();
+    expect(people()[0]).toBe(`You: Spent ${R(30000)} from it. Holds the ${R(220000)} in the pot. ${R(200000)} of the ${R(200000)} asked still to put in.`);
+    expect(queue.has("alice")).toBe(false); // a correction earns no reaction
+
+    // Only the spend is left to reverse.
+    await fireEvent.press(screen.getByRole("button", { name: CORRECTION_NAME }));
+    expect(entry(`You spent ${R(30000)} from it`)).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: `You added ${R(100000)} · 5 Dec 2026` })).toBeNull();
+  });
+
+  test("an entry something later depends on: listed with what to reverse first, never offered; once that's reversed, it can be", async () => {
+    const server = planServer(pot({ custody: "holder", holderId: ME, usedMinor: 2000, remainingMinor: 1190000 }));
+    server.state.activity = [event({ action: "spend", actorId: ME, amountMinor: 8000 }), event({ action: "deposit", actorId: ME, amountMinor: 10000, memberId: ME })];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: CORRECTION_NAME }));
+    expect(screen.getByText(CORRECTION_MESSAGES.blockedHeading)).toBeTruthy();
+    const reason = "Reversing it would leave less than nothing in the pot: money spent or given back since depends on it. Reverse that first.";
+    expect(blocked(`You added ${R(10000)}`, reason)).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: `You added ${R(10000)} · 5 Dec 2026` })).toBeNull();
+
+    await fireEvent.press(entry(`You spent ${R(8000)} from it`));
+    await fireEvent.press(screen.getByRole("button", { name: REVIEW }));
+    const heading = `Reverse the ${R(8000)} you spent on 5 Dec 2026`;
+    expect(await screen.findByText(heading)).toBeTruthy();
+    for (const line of [`On 5 Dec 2026 you recorded spending ${R(8000)} from the money you hold for Cape Town trip.`, `In the pot goes from ${R(2000)} to ${R(10000)}.`]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(screen.getByLabelText(`In the pot: ${R(10000)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`To go: ${R(1190000)}`)).toBeTruthy(); // a holder's spending never touched what's to go
+
+    await fireEvent.press(screen.getByRole("button", { name: CORRECTION_NAME }));
+    expect(entry(`You added ${R(10000)}`)).toBeTruthy();
+    expect(screen.queryByText(CORRECTION_MESSAGES.blockedHeading)).toBeNull();
+  });
+
+  test("each person keeps their own: my withdrawal reversed back into what I hold; my contribution held back until then", async () => {
+    const server = planServer(pot({ usedMinor: 330000, remainingMinor: 870000 }));
+    server.state.activity = [
+      event({ action: "withdraw", actorId: ME, amountMinor: 20000 }),
+      event({ action: "contribute", actorId: BOB, amountMinor: 300000 }),
+      event({ action: "contribute", actorId: ME, amountMinor: 50000 }),
+    ];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: CORRECTION_NAME }));
+    expect(blocked(`You added ${R(50000)}`, "You've taken out or spent some of it since. Reverse that first.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+
+    await correcting(`You took out ${R(20000)}`);
+    const heading = `Reverse the ${R(20000)} you took out on 5 Dec 2026`;
+    for (const line of [
+      `On 5 Dec 2026 you recorded taking ${R(20000)} out of Cape Town trip.`, "It affects only you.",
+      `What you hold goes from ${R(30000)} to ${R(50000)}.`, `In the pot goes from ${R(330000)} to ${R(350000)}.`,
+      `To go for the goal of ${R(1200000)} goes from ${R(870000)} to ${R(850000)}.`, CORRECTION_MESSAGES.kept,
+    ]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(server.posts()[0]!.body).toEqual({ id: expect.any(String), version: 7, entryId: server.state.activity[1]!.id, note: null });
+    expect(screen.getByLabelText(`In the pot: ${R(350000)}`)).toBeTruthy();
+    expect(people()[0]).toBe(`You: Put in ${R(50000)}. Holds ${R(50000)} of the pot's money.`);
+
+    await fireEvent.press(screen.getByRole("button", { name: CORRECTION_NAME }));
+    expect(entry(`You added ${R(50000)}`)).toBeTruthy();
+  });
+
+  test("a lost reply: only the very same reversal goes again, nothing else can start meanwhile, and it's reversed once", async () => {
+    const { server, deposit } = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await correcting(`You added ${R(100000)}`);
+    server.state.loseNextReply = true; // it lands; the answer never comes
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(server.state.plan.usedMinor).toBe(220000);
+    expect(screen.getByText(HEADING)).toBeTruthy(); // what goes again, as it was
+
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByText("Your last one is waiting for an answer.")).toBeTruthy();
+    for (const name of [CORRECTION_NAME, "Give money back", "Spend from the pot", "Add money", "Pledge"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Check the one waiting for an answer" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same again" }));
+    expect(await screen.findByText(`Saved: ${HEADING}.`)).toBeTruthy();
+    const [first, second] = server.posts();
+    expect(server.posts()).toHaveLength(2);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.body.entryId).toBe(deposit);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(reversals(server)).toHaveLength(1); // reversed once
+    expect(server.state.plan.usedMinor).toBe(220000);
+    expect(screen.getByLabelText(`In the pot: ${R(220000)}`)).toBeTruthy();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+  });
+
+  test("the pot changed first: not saved, the new figures shown, and confirmed again against them as a new operation", async () => {
+    const { server, deposit } = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await correcting(`You added ${R(100000)}`);
+    // Cat's pledge, with no live event about it yet.
+    server.state.version = 8;
+    server.state.plan = { ...server.state.plan, pledgedMinor: 10000 };
+    server.state.activity.unshift(event({ action: "pledge", actorId: CAT, amountMinor: 10000 }));
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    expect(await screen.findByLabelText(`Pledged, not yet in: ${R(10000)}`)).toBeTruthy();
+    expect(entry(`You added ${R(100000)}`)).toBeSelected(); // the pick stays; only its review goes
+
+    await fireEvent.press(screen.getByRole("button", { name: REVIEW }));
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(`Saved: ${HEADING}.`)).toBeTruthy();
+    const [first, second] = server.posts();
+    expect([first!.body.version, second!.body.version]).toEqual([7, 8]);
+    expect([first!.body.entryId, second!.body.entryId]).toEqual([deposit, deposit]);
+    expect(second!.body.id).not.toBe(first!.body.id);
+    expect(reversals(server)).toHaveLength(1);
+  });
+
+  test("the ledger knows of spending the screen doesn't: its reason, nothing kept, and the history read again shows what depends on it", async () => {
+    const server = planServer(pot({ custody: "holder", holderId: ME, usedMinor: 10000, remainingMinor: 1190000 }));
+    server.state.activity = [event({ action: "deposit", actorId: ME, amountMinor: 10000, memberId: ME })];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    // Spending at the same version, so nothing on screen knows yet.
+    server.state.activity.unshift(event({ action: "spend", actorId: ME, amountMinor: 8000 }));
+    server.state.plan.usedMinor = 2000;
+    await correcting(`You added ${R(10000)}`);
+    await fireEvent.press(confirmButton(`Reverse the ${R(10000)} you added on 5 Dec 2026`));
+    expect(await screen.findByText("Reverse dependent transactions first.")).toBeTruthy();
+    expect(await screen.findByText(CORRECTION_MESSAGES.blockedHeading)).toBeTruthy();
+    expect(entry(`You spent ${R(8000)} from it`)).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: `You added ${R(10000)} · 5 Dec 2026` })).toBeNull();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+    expect(server.posts()).toHaveLength(1);
+    expect(reversals(server)).toHaveLength(0);
+    expect(server.state.plan.usedMinor).toBe(2000);
+  });
+
+  test("offline: nothing is sent, and nothing new starts", async () => {
+    const { server } = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await correcting(`You added ${R(100000)}`);
+    await connection(false);
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.offline)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: CORRECTION_NAME })).toBeDisabled();
+    expect(screen.getByText(MESSAGES.offline)).toBeTruthy();
+  });
+
+  test.each([
+    ["a closed pot", () => {
+      const server = planServer(pot({ closed: true, usedMinor: 0, remainingMinor: 1200000 }));
+      server.state.activity = [event({ action: "withdraw", amountMinor: 1000 }), event({ amountMinor: 1000 })];
+      return server;
+    }, false],
+    ["a pot whose history doesn't add up to its figures", () => {
+      const server = planServer(pot());
+      server.state.activity = [event({ amountMinor: 1000 })];
+      return server;
+    }, true],
+    ["a pot with only someone else's entries", () => {
+      const server = planServer(pot({ custody: "holder", holderId: BOB, usedMinor: 1000, remainingMinor: 1199000 }));
+      server.state.activity = [event({ action: "deposit", actorId: BOB, amountMinor: 1000, memberId: BOB })];
+      return server;
+    }, false],
+  ])("%s: nothing to correct", async (_, make, said) => {
+    const server = make();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    expect(screen.queryByRole("button", { name: CORRECTION_NAME })).toBeNull();
+    expect(screen.queryByText(CORRECTION_MESSAGES.withheld) !== null).toBe(said);
   });
 });
 
