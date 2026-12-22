@@ -4,6 +4,7 @@ import { describe, test } from "node:test";
 
 import { detailContext, detailView, recipientStale } from "../src/plans/planActions.ts";
 import { CORRECTION_MESSAGES, correctionReview, correctionsFor, correctionsWithheld } from "../src/plans/potCorrectionModel.ts";
+import { LINK_MESSAGES, linkReview, linkScope, linkWithheld, purchaseList } from "../src/plans/linkedPurchaseModel.ts";
 import { POT_PEOPLE_MESSAGES, potFunds, potPeople } from "../src/plans/potPeopleModel.ts";
 import {
   newReturnDraft, RETURN_MESSAGES, RETURN_NAMES, recipientsFor, returnForm, returnReview, returnsFor, returnsWithheld,
@@ -803,10 +804,78 @@ describe("correcting an entry: nothing changes", () => {
   });
 });
 
+describe("linking a purchase to a pot each person keeps", () => {
+  const E = id(0xe30);
+  /** One of the group's expenses: R 100,00 I paid, for me alone, on the 3rd. */
+  const bought = (over = {}) => ({
+    id: E, description: "Tent pegs", category: "travel", currency: "ZAR", amountMinor: 10000, occurredOn: "2026-12-03",
+    payers: [{ memberId: ME, amountMinor: 10000 }], split: { method: "equal", participants: [] }, shares: [{ memberId: ME, amountMinor: 10000 }],
+    version: 2, createdBy: ME, createdAt: "2026-12-03T10:00:00Z", updatedAt: "2026-12-03T10:00:00Z", fxRate: null, fxRateDate: null,
+    fxRateSource: null, convertedAmountMinor: null, planId: null, ...over,
+  });
+
+  test("up to what the history says I hold (PlanWriter.HeldBy), and nothing once I hold none", () => {
+    const ctx = context(saved(), savings());
+    assert.deepEqual(linkScope(ctx, potFunds(ctx)), { kind: "spend", limit: 440000 });
+    assert.equal(linkWithheld(ctx, potFunds(ctx)), false);
+    const none = context(pot({ usedMinor: 300000, remainingMinor: 900000 }), [event({ action: "contribute", actorId: BOB, amountMinor: 300000 })]);
+    assert.equal(linkScope(none, potFunds(none)), null);
+    assert.equal(linkWithheld(none, potFunds(none)), false, "it adds up: I just hold none");
+  });
+
+  test("a history that doesn't add up, or funds read for another version: nothing offered, and said so; closed says nothing", () => {
+    const off = context(saved({ usedMinor: 640001 }), savings());
+    assert.equal(linkScope(off, potFunds(off)), null);
+    assert.equal(linkWithheld(off, potFunds(off)), true);
+    assert.deepEqual(linkReview(off, potFunds(off), bought(), money), { error: LINK_MESSAGES.unavailable });
+    const older = potFunds(context(saved(), savings()));
+    const newer = detailContext(G, { version: 8, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [...savings()].reverse(), plan: saved(), items: null }, group());
+    assert.equal(linkScope(newer, older), null, "read against another version");
+    const closed = context(saved({ closed: true, usedMinor: 640001 }), savings());
+    assert.equal(linkScope(closed, potFunds(closed)), null);
+    assert.equal(linkWithheld(closed, potFunds(closed)), false);
+  });
+
+  test("the review: what I hold and keep, what's to go after, no new expense, nobody owing", () => {
+    const ctx = context(saved(), savings());
+    const r = linkReview(ctx, potFunds(ctx), bought(), money);
+    assert.equal(r.heading, "Spend R 100,00 from Cape Town trip");
+    assert.deepEqual(r.consequences, [
+      "\"Tent pegs\", 3 Dec 2026: paid by you.",
+      "You hold R 4400,00 of the pot's money: R 4300,00 of it will be left yours.",
+      "To go for the goal of R 12000,00 will be R 5700,00.",
+      "No new expense is recorded: the purchase already in the group's expenses is paid from the money you hold. It was yours alone, so nobody owes anything for it.",
+    ]);
+    assert.deepEqual(r.request, { kind: "spend", body: { version: 7, amountMinor: 10000, date: "2026-12-03", note: null, expenseId: E, pooled: false } });
+    const all = bought({ amountMinor: 440000, payers: [{ memberId: ME, amountMinor: 440000 }], shares: [{ memberId: ME, amountMinor: 440000 }] });
+    assert.equal(linkReview(ctx, potFunds(ctx), all, money).consequences[1], "You hold R 4400,00 of the pot's money: this spends all of it.");
+    const over = bought({ amountMinor: 440001, payers: [{ memberId: ME, amountMinor: 440001 }], shares: [{ memberId: ME, amountMinor: 440001 }] });
+    assert.deepEqual(linkReview(ctx, potFunds(ctx), over, money), { error: "You hold R 4400,00. Pick a purchase up to that." });
+  });
+
+  test("a purchase a spend here already counts isn't offered; once that spend is reversed it is", () => {
+    const linked = event({ action: "spend", actorId: ME, amountMinor: 10000, sourceId: E });
+    const ctx = context(saved({ usedMinor: 630000, remainingMinor: 570000 }), [...savings(), linked]);
+    const list = purchaseList(ctx, potFunds(ctx), [bought()], new Set(), money);
+    assert.deepEqual([list.options, list.notShown], [[], "Not shown: 1 already counted here."]);
+    const undone = context(saved(), [...savings(), { ...linked, reversed: true }, event({ action: "reverse", actorId: ME, amountMinor: 0, sourceId: linked.id })]);
+    assert.deepEqual(purchaseList(undone, potFunds(undone), [bought()], new Set(), money).options.map((o) => o.id), [E]);
+  });
+
+  test("nothing in the pot's figures or funds changes", () => {
+    const ctx = context(saved(), savings());
+    const funds = potFunds(ctx);
+    const before = JSON.stringify([ctx, [...funds.people]]);
+    purchaseList(ctx, funds, [bought()], new Set(), money);
+    linkReview(ctx, funds, bought(), money);
+    assert.equal(JSON.stringify([ctx, [...funds.people]]), before);
+  });
+});
+
 test("plain Node loads the model: nothing but types imported", () => {
   const source = readFileSync(new URL("../src/plans/potPeopleModel.ts", import.meta.url), "utf8");
   assert.deepEqual(source.match(/^import .*$/gm), ['import type { DetailContext, Fact } from "./planActions";']);
-  for (const file of ["potReturnModel.ts", "potCorrectionModel.ts"]) {
+  for (const file of ["potReturnModel.ts", "potCorrectionModel.ts", "linkedPurchaseModel.ts"]) {
     const code = readFileSync(new URL(`../src/plans/${file}`, import.meta.url), "utf8");
     assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m, file);
     assert.doesNotMatch(code, /\brequire\(|\bimport\(/, file);

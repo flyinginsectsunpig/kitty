@@ -9,6 +9,9 @@ import {
   PAID_AS_NAMES, paidAsName, paidAsOptions, review, shareLine, sharePreview, sharesText, splitStale, stale,
 } from "../src/plans/planActions.ts";
 import { BILL_PAYMENT_MESSAGES, billPayments } from "../src/plans/billPaymentModel.ts";
+import {
+  LINK_MESSAGES, linkReview, linkScope, purchaseCheck, purchaseList, PURCHASE_PAGE, readPurchase, readPurchasePage,
+} from "../src/plans/linkedPurchaseModel.ts";
 import { createPlanReactions } from "../src/plans/planFeed.ts";
 import { potFunds } from "../src/plans/potPeopleModel.ts";
 import { newReturnDraft, returnReview } from "../src/plans/potReturnModel.ts";
@@ -93,12 +96,21 @@ const facts = (view) => view.facts.map((f) => [f.label, f.value]);
  * its holder's (ME), to someone named, up to what's in it; a withdrawal only from a pot each person keeps, up to what's in
  * it; both take it out and put it back to go (what each person has in is the screen tests' to check). A reversal names one
  * of `entries` still standing, recorded by ME, on an open plan (anything else is 400; what depends on it is the screen
- * tests' to check): it flags that entry reversed and undoes its figures. `script` queues
+ * tests' to check): it flags that entry reversed and undoes its figures. A payment or spend naming an `expenseId` links one
+ * of `expenses` by PlanWriter.LinkAsync: this group's, the same full amount and currency, paid by ME, counted by nothing
+ * yet (`linked`), and for a spend ME the only payer with nobody else's share; anything else is 422. `script` queues
  * one-off behaviour for the next calls: { before: "network" } fails before the ledger sees it, { after: "network" }
  * commits and loses the reply, { hold } waits for that promise, { status, error } answers so.
  */
 function fakeLedger(plan = resource()) {
-  const state = { version: V, plan: { ...plan }, applied: [], calls: [], script: [], replies: new Map(), entries: [] };
+  const state = { version: V, plan: { ...plan }, applied: [], calls: [], script: [], replies: new Map(), entries: [], expenses: [], linked: new Set() };
+  /** PlanWriter.LinkAsync, for the purchase a body names. */
+  const linkable = (body, spend) => {
+    const e = state.expenses.find((x) => x.id === body.expenseId);
+    return e !== undefined && e.amountMinor === body.amountMinor && e.currency.trim() === "ZAR" && e.payers.some((p) => p.memberId === ME) &&
+      !state.linked.has(e.id) && (!spend || (e.payers.length === 1 && e.shares.every((s) => s.memberId === ME || s.amountMinor === 0)));
+  };
+  const unlinkable = { status: 422, error: problem(422, "validation_failed", "Link an unallocated purchase you paid, for the same full amount and currency.") };
   const reply = (status, data, error) => {
     const response = new Response(null, { status });
     return response.ok ? { data, response } : { error, response };
@@ -137,9 +149,13 @@ function fakeLedger(plan = resource()) {
     let result;
     const p = state.plan;
     if (init.body.version !== state.version) result = { status: 409, error: problem(409, "plan_changed") };
-    else if (path.endsWith("/spends") && !((p.custody === "holder" && p.holderId === ME || p.custody === "members") && !p.closed && init.body.pooled === true &&
-      init.body.expenseId == null && init.body.amountMinor > 0 && init.body.amountMinor <= p.usedMinor)) {
+    else if (path.endsWith("/spends") && !((p.custody === "holder" && p.holderId === ME || p.custody === "members") && !p.closed &&
+      (init.body.pooled === true ? init.body.expenseId == null : typeof init.body.expenseId === "string") && init.body.amountMinor > 0 && init.body.amountMinor <= p.usedMinor)) {
       result = { status: 400, error: problem(400, "validation_failed", "Only allocate funds you hold.") };
+    } else if (path.endsWith("/payments") && init.body.expenseId != null && (init.body.pooled || init.body.weights != null)) {
+      result = { status: 422, error: problem(422, "validation_failed", "Link an existing purchase or record a new payment, not both.") };
+    } else if ((path.endsWith("/payments") || path.endsWith("/spends")) && init.body.expenseId != null && !linkable(init.body, path.endsWith("/spends"))) {
+      result = unlinkable;
     } else if (path.endsWith("/refunds") && !(p.custody === "holder" && p.holderId === ME && !p.closed && typeof init.body.memberId === "string" &&
       init.body.amountMinor > 0 && init.body.amountMinor <= p.usedMinor)) {
       result = { status: 400, error: problem(400, "validation_failed", "The collector can refund only available contributor credit.") };
@@ -151,6 +167,7 @@ function fakeLedger(plan = resource()) {
       state.version += 1;
       state.applied.push({ path, body: init.body });
       apply(path, init.body);
+      if (init.body.expenseId != null) state.linked.add(init.body.expenseId);
       result = { status: 200, data: detail({ ...state.plan }, { version: state.version }) };
     }
     state.replies.set(key, { request, ...result });
@@ -2849,5 +2866,301 @@ describe("who paid what on a bill", () => {
     assert.doesNotMatch(code, /\b(fetch|GET|POST|submit|send)\(/);
     const BillPaymentsUi = source("../src/plans/BillPayments.tsx");
     assert.doesNotMatch(BillPaymentsUi, /useLedger|Button|Documents|EntryProof/);
+  });
+});
+
+// Linking a purchase already recorded ------------------------------------------------------------------------------------
+
+const [E1, E2, E3, E4] = [0xe01, 0xe02, 0xe03, 0xe04].map(id);
+/** One of the group's expenses as GET /groups/{groupId}/expenses lists it: R 500,00 I paid on the 3rd, split with Bob. */
+const purchase = (over = {}) => ({
+  id: E1, description: "Eskom prepaid", category: "utilities", currency: "ZAR", amountMinor: 50000, occurredOn: "2026-12-03",
+  payers: [{ memberId: ME, amountMinor: 50000 }], split: { method: "equal", participants: [] },
+  shares: [{ memberId: ME, amountMinor: 25000 }, { memberId: BOB, amountMinor: 25000 }], version: 3, createdBy: ME,
+  createdAt: "2026-12-03T10:00:00Z", updatedAt: "2026-12-03T10:00:00Z", fxRate: null, fxRateDate: null, fxRateSource: null, convertedAmountMinor: null,
+  planId: null, ...over,
+});
+/** Mine alone, for me alone: the only kind money held for a pot may pay for. */
+const mineAlone = (over = {}) => purchase({ id: E2, description: "Braai wood", amountMinor: 12000, shares: [{ memberId: ME, amountMinor: 12000 }],
+  payers: [{ memberId: ME, amountMinor: 12000 }], ...over });
+const linkOf = (ctx, e) => {
+  const r = linkReview(ctx, potFunds(ctx), e, money);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+const listOf = (ctx, purchases, refused = new Set()) => purchaseList(ctx, potFunds(ctx), purchases, refused, money);
+/** A stub ledger client's GET: each call recorded, each answer scripted, a throw for a dropped connection. */
+function reader(...answers) {
+  const calls = [];
+  return {
+    calls,
+    client: {
+      async GET(path, init) {
+        calls.push({ path, params: init.params });
+        const next = answers.shift();
+        if (next === "network") throw new TypeError("fetch failed");
+        const response = new Response(null, { status: next.status });
+        return response.ok ? { data: next.data, response } : { error: next.data, response };
+      },
+    },
+  };
+}
+
+describe("linking a purchase: the module", () => {
+  test("imports only types, so Node and the app load it as is, and sends nothing itself", () => {
+    const code = source("../src/plans/linkedPurchaseModel.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
+    assert.doesNotMatch(code, /\b(POST|PUT|PATCH|DELETE|submit|send)\(/);
+  });
+});
+
+describe("linking a purchase: who may, and up to what", () => {
+  test("an open bill with something left, up to that; an estimate, any amount; nothing on a paid or closed bill or a budget", () => {
+    assert.deepEqual(linkScope(context(bill()), null), { kind: "pay", limit: 124000 });
+    assert.deepEqual(linkScope(context(bill({ estimated: true, usedMinor: 130000, remainingMinor: -6000 })), null), { kind: "pay", limit: null });
+    assert.equal(linkScope(context(bill({ usedMinor: 124000, remainingMinor: 0, closed: true })), null), null);
+    assert.equal(linkScope(context(bill({ closed: true })), null), null);
+    assert.equal(linkScope(context(budget()), null), null);
+  });
+
+  test("a pot I hold, up to the ledger's figure; never one someone else holds, an empty one or a closed one", () => {
+    assert.deepEqual(linkScope(context(heldPot()), null), { kind: "spend", limit: 30000 });
+    for (const over of [{ holderId: BOB }, { usedMinor: 0, remainingMinor: 50000 }, { closed: true }]) {
+      assert.equal(linkScope(context(heldPot(over)), null), null, JSON.stringify(over));
+    }
+  });
+});
+
+describe("linking a purchase: what's offered", () => {
+  test("by LinkAsync's rules: mine, in the group's currency, for no more than is left, and nothing already counted here", () => {
+    const plan = bill({ usedMinor: 40000, remainingMinor: 84000 });
+    const counted = event({ itemId: BILL, action: "pay", amountMinor: 40000, sourceId: E3 });
+    const undone = event({ itemId: BILL, action: "link", amountMinor: 30000, sourceId: E4, reversed: true });
+    const ctx = withHistory(plan, [counted, undone]);
+    const read = [
+      purchase(),
+      purchase({ id: id(0xe10), payers: [{ memberId: BOB, amountMinor: 50000 }] }),
+      purchase({ id: id(0xe11), currency: "EUR" }),
+      purchase({ id: E3, amountMinor: 40000, payers: [{ memberId: ME, amountMinor: 40000 }], shares: [{ memberId: ME, amountMinor: 40000 }] }),
+      purchase({ id: E4, amountMinor: 30000, payers: [{ memberId: ME, amountMinor: 30000 }], shares: [{ memberId: ME, amountMinor: 30000 }] }),
+      purchase({ id: id(0xe12), amountMinor: 84001, payers: [{ memberId: ME, amountMinor: 84001 }], shares: [{ memberId: ME, amountMinor: 84001 }] }),
+      purchase({ id: id(0xe13), payers: [{ memberId: ME, amountMinor: 30000 }, { memberId: BOB, amountMinor: 20000 }] }),
+      purchase(), // the same one on a later page: listed once
+    ];
+    const list = listOf(ctx, read);
+    assert.deepEqual(list.options.map((o) => o.id), [E1, E4, id(0xe13)], "a reversed link no longer counts it");
+    assert.deepEqual(list.options[0], {
+      id: E1, title: "Eskom prepaid", amountText: "R 500,00", dateText: "3 Dec 2026", paidBy: "Paid by you",
+      label: "Eskom prepaid, R 500,00, 3 Dec 2026. Paid by you.",
+    });
+    assert.equal(list.options[2].paidBy, "Paid by you (R 300,00) and Bob (R 200,00)");
+    assert.equal(list.read, 7);
+    assert.equal(list.notShown, "Not shown: 1 you didn't pay, 1 in another currency, 1 already counted here and 1 over the R 840,00 left to pay.");
+  });
+
+  test("anything that can't be checked for certain is never offered", () => {
+    const ctx = context(bill());
+    const cases = [
+      ["no amount", purchase({ amountMinor: 0 })],
+      ["not whole minor units", purchase({ amountMinor: 500.5 })],
+      ["payers that don't add up to it", purchase({ payers: [{ memberId: ME, amountMinor: 49999 }] })],
+      ["shares that don't add up to it", purchase({ shares: [{ memberId: ME, amountMinor: 25000 }] })],
+      ["no payers", purchase({ payers: [] })],
+      ["a payer with no member", purchase({ payers: [{ memberId: "", amountMinor: 50000 }] })],
+      ["no real date", purchase({ occurredOn: "2026-02-30" })],
+      ["no version", purchase({ version: null })],
+      ["no ID", purchase({ id: "" })],
+      ["not a purchase at all", null],
+    ];
+    for (const [why, e] of cases) {
+      const list = listOf(ctx, [e]);
+      assert.deepEqual(list.options, [], why);
+      assert.equal(list.notShown, "Not shown: 1 that couldn't be checked.", why);
+      assert.deepEqual(linkReview(ctx, null, e, money), { error: LINK_MESSAGES.unavailable }, why);
+    }
+  });
+
+  test("from a pot: only what I paid alone, for myself alone, up to what I hold; one the ledger refused isn't offered again", () => {
+    const ctx = context(heldPot());
+    const read = [
+      mineAlone(),
+      purchase({ id: id(0xe20), amountMinor: 20000, payers: [{ memberId: ME, amountMinor: 20000 }], shares: [{ memberId: ME, amountMinor: 10000 }, { memberId: BOB, amountMinor: 10000 }] }),
+      purchase({ id: id(0xe21), amountMinor: 20000, payers: [{ memberId: ME, amountMinor: 10000 }, { memberId: BOB, amountMinor: 10000 }], shares: [{ memberId: ME, amountMinor: 20000 }] }),
+      mineAlone({ id: id(0xe22), amountMinor: 30001, payers: [{ memberId: ME, amountMinor: 30001 }], shares: [{ memberId: ME, amountMinor: 30001 }] }),
+      mineAlone({ id: id(0xe23), shares: [{ memberId: ME, amountMinor: 12000 }, { memberId: BOB, amountMinor: 0 }] }),
+      mineAlone({ id: id(0xe24) }),
+    ];
+    const list = listOf(ctx, read, new Set([id(0xe24)]));
+    assert.deepEqual(list.options.map((o) => o.id), [E2, id(0xe23)], "a share of nothing puts nobody in debt");
+    assert.equal(list.notShown, "Not shown: 1 Kitty wouldn't link, 2 paid with or for others and 1 over the R 300,00 you hold.");
+  });
+
+  test("nothing to link here: no list at all", () => {
+    assert.equal(listOf(context(budget()), [purchase()]), null);
+    assert.equal(listOf(context(heldPot({ holderId: BOB })), [mineAlone()]), null);
+  });
+});
+
+describe("linking a purchase: the review", () => {
+  test("to a bill: its full amount and currency, who paid, its date, what's left, no new expense, and who owes whom as it was", () => {
+    const r = linkOf(context(bill()), purchase());
+    assert.equal(r.heading, "Link R 500,00 to Electricity");
+    assert.deepEqual([r.amountMinor, r.amountText, r.currency, r.shares], [50000, "R 500,00", "ZAR", null]);
+    assert.deepEqual(r.consequences, [
+      "\"Eskom prepaid\", 3 Dec 2026: paid by you.",
+      "R 740,00 will be left to pay.",
+      "No new expense is recorded: the purchase already in the group's expenses counts towards the bill.",
+      "Who owes whom stays as the purchase has it: you R 250,00, Bob R 250,00.",
+    ]);
+    // Its own date, never today's, and no split or household money: the ledger refuses a link with either.
+    assert.deepEqual(r.request, { kind: "pay", body: { version: V, amountMinor: 50000, date: "2026-12-03", note: null, expenseId: E1, pooled: false, weights: null } });
+    assert.deepEqual(r.purchase, { id: E1, version: 3 });
+    assert.match(r.summary, /^Check before saving: Link R 500,00 to Electricity\. Amount: R 500,00 \(ZAR\)\. /);
+  });
+
+  test("paid with someone else, for me alone, all that's left, or towards an estimate", () => {
+    const both = linkOf(context(bill({ usedMinor: 74000, remainingMinor: 50000 })),
+      purchase({ payers: [{ memberId: ME, amountMinor: 30000 }, { memberId: BOB, amountMinor: 20000 }], shares: [{ memberId: ME, amountMinor: 50000 }] }));
+    assert.deepEqual(both.consequences.filter((c) => !c.startsWith("No new")), [
+      "\"Eskom prepaid\", 3 Dec 2026: paid by you (R 300,00) and Bob (R 200,00).",
+      "That pays the bill in full.",
+      "It was for you alone: nobody owes anything for it.",
+    ]);
+    const estimate = linkOf(context(bill({ estimated: true, targetMinor: 40000, usedMinor: 0, remainingMinor: 40000 })), purchase());
+    assert.equal(estimate.consequences[1], "Paid so far will be R 500,00 of an estimated R 400,00.");
+  });
+
+  test("more than is left, by a minor unit, is refused; so is anything on a closed bill", () => {
+    const over = purchase({ amountMinor: 124001, payers: [{ memberId: ME, amountMinor: 124001 }], shares: [{ memberId: ME, amountMinor: 124001 }] });
+    assert.deepEqual(linkReview(context(bill()), null, over, money), { error: "Only R 1240,00 is left to pay. Pick a purchase up to that." });
+    assert.deepEqual(linkReview(context(bill({ closed: true })), null, purchase(), money), { error: LINK_MESSAGES.closed });
+    assert.deepEqual(linkReview(context(bill()), null, purchase({ currency: "EUR" }), money), { error: LINK_MESSAGES.unavailable });
+  });
+
+  test("from a pot I hold: what's held and left, the goal as it was, no new expense, nobody owing", () => {
+    const r = linkOf(context(heldPot({ pledgedMinor: 5000 })), mineAlone());
+    assert.equal(r.heading, "Spend R 120,00 from Cape Town trip");
+    assert.deepEqual(r.consequences, [
+      "\"Braai wood\", 3 Dec 2026: paid by you.",
+      "You hold R 300,00: R 180,00 will be left in the pot.",
+      "The goal stays R 500,00.",
+      "No new expense is recorded: the purchase already in the group's expenses is paid from the money you hold. It was yours alone, so nobody owes anything for it.",
+      "Pledges (R 50,00) aren't money in the pot, so they can't be spent.",
+    ]);
+    assert.deepEqual(r.request, { kind: "spend", body: { version: V, amountMinor: 12000, date: "2026-12-03", note: null, expenseId: E2, pooled: false } });
+    assert.deepEqual(linkReview(context(heldPot()), null, purchase(), money), { error: LINK_MESSAGES.unavailable }, "Bob has a share");
+    const tooMuch = mineAlone({ amountMinor: 30001, payers: [{ memberId: ME, amountMinor: 30001 }], shares: [{ memberId: ME, amountMinor: 30001 }] });
+    assert.deepEqual(linkReview(context(heldPot()), null, tooMuch, money), { error: "You hold R 300,00. Pick a purchase up to that." });
+  });
+});
+
+describe("linking a purchase: sending", () => {
+  test("to a bill: one payment keyed by its operation ID, exactly as confirmed; the ledger's figures back, and the bill's check once it's paid", async () => {
+    const plan = bill({ usedMinor: 74000, remainingMinor: 50000 });
+    const { ledger, made, submitter, signals, reactions, ctx } = setup({ plan });
+    ledger.state.expenses.push(purchase());
+    const action = linkOf(ctx, purchase());
+    const result = await submitter.submit(action);
+    assert.equal(result.kind, "done");
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, "/groups/{groupId}/plans/{planId}/payments");
+    assert.deepEqual(call.params, { path: { groupId: G, planId: BILL } });
+    assert.deepEqual(call.body, { version: V, amountMinor: 50000, date: "2026-12-03", note: null, expenseId: E1, pooled: false, weights: null, id: made[0] });
+    assert.deepEqual(call.headers, { "Idempotency-Key": made[0] });
+    assert.deepEqual([result.detail.plan.usedMinor, result.detail.plan.remainingMinor], [124000, 0]);
+    assert.deepEqual(signals.map((s) => s.action), ["payment"]);
+    assert.equal(reactions.take(USER).kind, "check");
+  });
+
+  test("from a pot: one spend naming the purchase, no new purchase, and no reaction", async () => {
+    const { ledger, made, submitter, signals, ctx } = setup({ plan: heldPot() });
+    ledger.state.expenses.push(mineAlone());
+    const result = await submitter.submit(linkOf(ctx, mineAlone()));
+    assert.equal(result.kind, "done");
+    assert.deepEqual(ledger.state.calls[0].body, { version: V, amountMinor: 12000, date: "2026-12-03", note: null, expenseId: E2, pooled: false, id: made[0] });
+    assert.equal(ledger.state.plan.usedMinor, 18000);
+    assert.deepEqual(signals, []);
+  });
+
+  test("a lost reply: kept as it was, nothing else starts, and the retry is the very same request, linked once", async () => {
+    const { ledger, made, submitter, ctx } = setup({ plan: bill() });
+    ledger.state.expenses.push(purchase());
+    const action = linkOf(ctx, purchase());
+    ledger.state.script.push({ after: "network" });
+    assert.deepEqual(await submitter.submit(action), { kind: "uncertain", message: MESSAGES.uncertain });
+    assert.deepEqual(submitter.pending, action);
+    assert.ok(Object.isFrozen(submitter.pending.purchase), "the purchase it names can't change before it goes again");
+    assert.throws(() => submitter.submit(linkOf(ctx, purchase())), /still waiting/, "one write at a time");
+
+    assert.equal((await submitter.retry()).kind, "done");
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual(b.body, a.body);
+    assert.deepEqual(b.headers, a.headers);
+    assert.equal(made.length, 1, "no new operation ID");
+    assert.equal(ledger.state.applied.length, 1);
+    assert.equal(ledger.state.plan.usedMinor, 50000, "paid once");
+  });
+
+  test("already counted by another plan, or changed, as only the ledger knows: refused with its reason, nothing kept", async () => {
+    for (const change of [(s) => s.linked.add(E1), (s) => (s.expenses[0].amountMinor = 49000), (s) => (s.expenses[0].payers = [{ memberId: BOB, amountMinor: 50000 }])]) {
+      const { ledger, submitter, signals, ctx } = setup({ plan: bill() });
+      ledger.state.expenses.push(purchase());
+      change(ledger.state);
+      const result = await submitter.submit(linkOf(ctx, purchase()));
+      assert.deepEqual(result, { kind: "refused", message: "Link an unallocated purchase you paid, for the same full amount and currency." });
+      assert.equal(submitter.pending, null);
+      assert.equal(ledger.state.applied.length, 0);
+      assert.deepEqual(signals, []);
+    }
+  });
+
+  test("a pot purchase someone else shares in, as the ledger has it now: refused", async () => {
+    const { ledger, submitter, ctx } = setup({ plan: heldPot() });
+    ledger.state.expenses.push(mineAlone({ shares: [{ memberId: ME, amountMinor: 6000 }, { memberId: BOB, amountMinor: 6000 }] }));
+    assert.equal((await submitter.submit(linkOf(ctx, mineAlone()))).kind, "refused");
+    assert.equal(ledger.state.applied.length, 0);
+  });
+});
+
+describe("linking a purchase: reading", () => {
+  test("a page at a time, this group's only, the next from the last page's cursor", async () => {
+    const r = reader({ status: 200, data: { items: [purchase()], nextCursor: "c1" } }, { status: 200, data: { items: [mineAlone()], nextCursor: null } });
+    assert.deepEqual(await readPurchasePage(r.client, G, null), { kind: "ok", value: { items: [purchase()], nextCursor: "c1" } });
+    assert.deepEqual(await readPurchasePage(r.client, G, "c1"), { kind: "ok", value: { items: [mineAlone()], nextCursor: null } });
+    assert.deepEqual(r.calls, [
+      { path: "/groups/{groupId}/expenses", params: { path: { groupId: G }, query: { limit: PURCHASE_PAGE } } },
+      { path: "/groups/{groupId}/expenses", params: { path: { groupId: G }, query: { cursor: "c1", limit: PURCHASE_PAGE } } },
+    ]);
+    await assert.rejects(() => readPurchasePage(r.client, " ", null), TypeError);
+  });
+
+  test("the group gone for the caller, no connection, or an answer that can't be read", async () => {
+    const r = reader({ status: 403 }, { status: 404 }, "network", { status: 500 }, { status: 200, data: { items: null, nextCursor: null } },
+      { status: 200, data: { items: [], nextCursor: "" } });
+    assert.deepEqual(await readPurchasePage(r.client, G, null), { kind: "gone" });
+    assert.deepEqual(await readPurchasePage(r.client, G, null), { kind: "gone" });
+    assert.deepEqual(await readPurchasePage(r.client, G, null), { kind: "failed", message: LINK_MESSAGES.network });
+    for (let i = 0; i < 3; i++) assert.deepEqual(await readPurchasePage(r.client, G, null), { kind: "failed", message: LINK_MESSAGES.unreadable });
+  });
+
+  test("one purchase read again: only the very one asked for", async () => {
+    const r = reader({ status: 200, data: purchase() }, { status: 200, data: purchase({ id: E2 }) }, { status: 404 }, { status: 403 }, "network");
+    assert.deepEqual(await readPurchase(r.client, G, E1), { kind: "ok", value: purchase() });
+    assert.deepEqual(r.calls[0], { path: "/groups/{groupId}/expenses/{expenseId}", params: { path: { groupId: G, expenseId: E1 } } });
+    assert.deepEqual(await readPurchase(r.client, G, E1), { kind: "failed", message: LINK_MESSAGES.unreadable });
+    assert.deepEqual(await readPurchase(r.client, G, E1), { kind: "missing" });
+    assert.deepEqual(await readPurchase(r.client, G, E1), { kind: "gone" });
+    assert.deepEqual(await readPurchase(r.client, G, E1), { kind: "failed", message: LINK_MESSAGES.network });
+  });
+
+  test("before a new link goes: unchanged goes; changed, gone or unread doesn't", () => {
+    const action = linkOf(context(bill()), purchase());
+    assert.equal(purchaseCheck(action, { kind: "ok", value: purchase() }), null);
+    assert.deepEqual(purchaseCheck(action, { kind: "ok", value: purchase({ version: 4 }) }), { kind: "changed", message: LINK_MESSAGES.changed });
+    assert.deepEqual(purchaseCheck(action, { kind: "ok", value: purchase({ id: E2 }) }), { kind: "changed", message: LINK_MESSAGES.changed });
+    assert.deepEqual(purchaseCheck(action, { kind: "missing" }), { kind: "missing", message: LINK_MESSAGES.missing });
+    assert.deepEqual(purchaseCheck(action, { kind: "failed", message: LINK_MESSAGES.network }), { kind: "failed", message: LINK_MESSAGES.network });
+    assert.equal(purchaseCheck(actionOf(context(bill()), { kind: "pay", amount: "10" }), { kind: "missing" }), null, "not a link: nothing to check");
   });
 });

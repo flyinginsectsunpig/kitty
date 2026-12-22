@@ -65,6 +65,8 @@ import {
 } from "./planActions";
 import { billPayments } from "./billPaymentModel";
 import { BillPayments } from "./BillPayments";
+import { LinkedPurchase, useLinkedPurchases } from "./LinkedPurchase";
+import { LINK_MESSAGES, LINK_NAMES, linkReview, linkScope, linkWithheld, purchaseCheck, purchaseList, readPurchase } from "./linkedPurchaseModel";
 import { BillInvoices, EntryProof } from "./PlanEvidence";
 import { localDay, type PlanReactions } from "./planFeed";
 import { PlanManagement, usePlanManagement } from "./PlanManagement";
@@ -133,7 +135,8 @@ export type PlanDetailProps = {
  * (PlanEvidence). A bill says who paid what, by date, from the same read (BillPayments). A pot says who put in what and who holds it, from the same read (PotPeople), and its holder can give
  * money back, or each person take out or spend what they hold, up to what that says (PotReturns), all only recorded. Each
  * person can reverse an entry of their own on a pot that nothing later depends on (PotCorrections), kept in the history as
- * reversed. Its creator or the group's coordinator can rename it or close it for good (PlanManagement), a pot only once it
+ * reversed. A purchase already in the group's expenses can be linked to a bill, or spent from a pot's money the caller holds,
+ * from a list read only when asked for (LinkedPurchase), with no new expense. Its creator or the group's coordinator can rename it or close it for good (PlanManagement), a pot only once it
  * holds nothing; every other action waits while that's out. Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed. With `onPeople`, it says who's in the group, from the group it already read,
@@ -166,6 +169,9 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState<string | null>(null);
   const shown = useRef(-1); // the version on screen: older answers never replace it
+  const onScreen = useRef<DetailContext | null>(null); // that version's context, for checks that finish after a read
+  // A linked purchase being read again for its review, before anything is confirmed.
+  const [checking, setChecking] = useState(false);
   const group = useRef<GroupDto | null>(null);
   const latest = useRef(0);
   const alive = useRef(true);
@@ -198,6 +204,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 
   const goneNow = useCallback(() => {
     shown.current = Number.MAX_SAFE_INTEGER; // nothing more of this plan shows
+    onScreen.current = null;
     setCtx(null);
     setGone(true);
     setDraft(null);
@@ -223,6 +230,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     }
     group.current = g;
     shown.current = detail.version;
+    onScreen.current = next;
     setCtx(next);
     setLoadError(null);
   }, [groupId, goneNow]);
@@ -242,6 +250,9 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     }
   }, [plans, planId, ledger, groupId, show, goneNow]);
 
+  // The group's purchases to link, read only once asked for; refused by the group, the plan is read again to see why.
+  const linker = useLinkedPurchases({ ledger, groupId, onGone: () => void load() });
+
   // Keyed by account, group and plan (PlanDetail), so this runs once per screen: it starts from nothing.
   useEffect(() => {
     alive.current = true;
@@ -254,6 +265,12 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Gone: nothing read for linking shows or answers.
+  useEffect(() => {
+    if (gone) linker.close();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gone]);
 
   useLivePlan(groupId, (version) => {
     if (version === null || version > shown.current) void load();
@@ -270,7 +287,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const pull = usePullToRefresh(load);
 
   // Renaming or closing: held back while any other write here is out or waiting, and holding every other one back in turn.
-  const othersOut = sending || claimSending || finaliseSending || submitter?.pending != null || claimer?.pending != null || finaliser?.pending != null;
+  const othersOut = sending || checking || claimSending || finaliseSending || submitter?.pending != null || claimer?.pending != null || finaliser?.pending != null;
   const manage = usePlanManagement({
     plans,
     planId,
@@ -285,6 +302,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
       setDraft(null);
       setBack(null);
       setFixing(null);
+      linker.close();
       setClaim(null);
       setTotal(null);
       setFinalise(null);
@@ -315,6 +333,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setFinalise(null);
     setBack(null);
     setFixing(null);
+    linker.close();
     setDraft(newDraft(kind));
   };
 
@@ -329,6 +348,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setFinalise(null);
     setDraft(null);
     setFixing(null);
+    linker.close();
     setBack(newReturnDraft(kind));
   };
 
@@ -343,7 +363,60 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setFinalise(null);
     setDraft(null);
     setBack(null);
+    linker.close();
     setFixing({ entryId: null });
+  };
+
+  const beginLink = () => {
+    if (!online || claimBusy() || finaliseBusy() || actionBusy()) return;
+    manage.reset();
+    setSaved(null);
+    setError(null);
+    setAction(null);
+    setClaim(null);
+    setTotal(null);
+    setFinalise(null);
+    setDraft(null);
+    setBack(null);
+    setFixing(null);
+    linker.open(); // read only now, and only this group's
+  };
+
+  const pickLink = (expenseId: string) => {
+    setError(null);
+    setAction(null);
+    linker.pick(expenseId);
+  };
+
+  /** The pick, read again as it is now, checked against the plan as it's on screen now, then shown to confirm. */
+  const toLinkReview = async () => {
+    const picked = linker.current()?.picked ?? null;
+    if (!ctx || checking || submitter?.pending || claimBusy() || finaliseBusy()) return;
+    if (picked === null) return setError(LINK_MESSAGES.pick);
+    if (!online) return setError(MESSAGES.offline);
+    setError(null);
+    setChecking(true);
+    try {
+      const fresh = await readPurchase(ledger, groupId, picked);
+      // Only for the pick that asked, on the screen that asked.
+      if (!alive.current || linker.current()?.picked !== picked) return;
+      if (fresh.kind === "missing") {
+        // Deleted, or the caller is out of the group: the plan read again says which.
+        linker.drop(picked);
+        setError(LINK_MESSAGES.missing);
+        return void load();
+      }
+      if (fresh.kind === "gone") return void load();
+      if (fresh.kind === "failed") return setError(fresh.message);
+      linker.update(fresh.value);
+      const now = onScreen.current;
+      if (now === null) return;
+      const checked = linkReview(now, potFunds(now), fresh.value, money);
+      if ("error" in checked) return setError(checked.error);
+      setAction(checked);
+    } finally {
+      if (alive.current) setChecking(false);
+    }
   };
 
   const beginClaim = (kind: ClaimKind) => {
@@ -354,6 +427,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setDraft(null);
     setBack(null);
     setFixing(null);
+    linker.close();
     setTotal(null);
     setFinalise(null);
     const checked = claimReview(ctx, kind);
@@ -415,6 +489,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setDraft(null);
     setBack(null);
     setFixing(null);
+    linker.close();
     setClaim(null);
     setFinalise(null);
     setTotal("");
@@ -545,6 +620,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
         setDraft(null);
         setBack(null);
         setFixing(null);
+        linker.close();
         setSaved(`Saved: ${result.review.heading}.`);
         return;
       case "gone":
@@ -554,6 +630,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
         setDraft(null);
         setBack(null);
         setFixing(null);
+        linker.close();
         if (submitter?.pending) setAction(submitter.pending);
         return setError(result.message);
       case "offline":
@@ -567,6 +644,12 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
         setError(result.message);
         // A reversal the ledger refused has something depending on it that the screen didn't know of: the history is read again.
         if (action?.request.kind === "reverse") void load();
+        // A purchase the ledger wouldn't link (counted elsewhere, or changed): it isn't offered again, and both are read again.
+        if (action?.purchase) {
+          linker.refuse(action.purchase.id);
+          linker.refresh();
+          void load();
+        }
         return;
       case "closed":
         return;
@@ -586,6 +669,21 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     }
     setSending(true);
     try {
+      if (!submitter.pending && action.purchase) {
+        // A new link: the purchase read again first, so only the very one confirmed goes. One waiting goes again as it was.
+        const problem = purchaseCheck(action, await readPurchase(ledger, groupId, action.purchase.id));
+        if (!alive.current) return;
+        if (problem !== null) {
+          setError(problem.message);
+          if (problem.kind === "failed") return; // nothing sent: the same review can be confirmed again
+          setAction(null);
+          if (problem.kind === "missing") linker.drop(action.purchase.id);
+          linker.refresh();
+          return void load();
+        }
+        // The plan moved on while it was read: confirmed again against the new figures.
+        if (stale(action, shown.current)) return settle({ kind: "stale", message: MESSAGES.stale });
+      }
       const result = await (submitter.pending ? submitter.retry() : submitter.submit(action));
       if (alive.current) settle(result);
     } finally {
@@ -628,6 +726,10 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const outsWithheld = returnsWithheld(ctx, funds);
   const fixes = correctionsFor(ctx, funds, money);
   const fixesWithheld = correctionsWithheld(ctx, funds);
+  const linkable = linkScope(ctx, funds);
+  const linkHeld = linkWithheld(ctx, funds);
+  // What's read so far, checked against the plan on screen now: a pick it no longer allows isn't offered.
+  const linkList = linker.state ? purchaseList(ctx, funds, linker.state.purchases, linker.state.refused, money) : null;
   const can = actionsFor(ctx);
   const waiting = submitter?.pending ?? null;
   const claimable = claimFor(ctx);
@@ -635,7 +737,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const finalisable = finaliseFor(ctx);
   const finaliseWaiting = finaliser?.pending ?? null;
   // Any write out or waiting holds every other one back.
-  const held = waiting !== null || claimWaiting !== null || finaliseWaiting !== null || sending || claimSending || finaliseSending || manage.busy;
+  const held = waiting !== null || claimWaiting !== null || finaliseWaiting !== null || sending || checking || claimSending || finaliseSending || manage.busy;
   const preview = draft ? sharePreview(ctx, draft, money) : null;
   const entries = new Map(ctx.activity.map((e) => [e.id, e]));
 
@@ -677,7 +779,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
         />
       )}
 
-      {(can.length > 0 || outs.length > 0 || outsWithheld || fixes.length > 0 || fixesWithheld || claimable !== null || finalisable || waiting !== null ||
+      {(can.length > 0 || outs.length > 0 || outsWithheld || fixes.length > 0 || fixesWithheld || linkable !== null || linkHeld || claimable !== null || finalisable || waiting !== null ||
         claimWaiting !== null || finaliseWaiting !== null || saved !== null) && (
         <Card>
           {saved && <Text style={styles.body} accessibilityLiveRegion="polite">{saved}</Text>}
@@ -786,6 +888,19 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
               <Button title="Review" onPress={toReview} />
               <Button title="Cancel" variant="secondary" onPress={() => { setDraft(null); setError(null); }} />
             </>
+          ) : linker.state !== null && linkList !== null ? (
+            <LinkedPurchase
+              kind={linkList.scope.kind}
+              state={linker.state}
+              list={linkList}
+              error={error}
+              checking={checking}
+              onPick={pickLink}
+              onMore={linker.more}
+              onRetry={linker.refresh}
+              onReview={() => void toLinkReview()}
+              onCancel={() => { linker.close(); setError(null); }}
+            />
           ) : back !== null && outs.includes(back.kind) ? (
             <PotReturns
               form={returnForm(ctx, funds, back, money)}
@@ -837,6 +952,8 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
               {outsWithheld && <Text style={styles.small}>{RETURN_MESSAGES.withheld}</Text>}
               {fixes.length > 0 && <Button title={CORRECTION_NAME} variant="secondary" onPress={beginFix} disabled={!online || held} />}
               {fixesWithheld && <Text style={styles.small}>{CORRECTION_MESSAGES.withheld}</Text>}
+              {linkable !== null && <Button title={LINK_NAMES[linkable.kind]} variant="secondary" onPress={beginLink} disabled={!online || held} />}
+              {linkHeld && <Text style={styles.small}>{LINK_MESSAGES.withheld}</Text>}
               {claimable !== null && (
                 <Button title={CLAIM_NAMES[claimable]} variant="secondary" onPress={() => beginClaim(claimable)} disabled={!online || held} />
               )}
@@ -859,7 +976,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
                   <Button title="Check it" accessibilityLabel="Check the total waiting for an answer" variant="secondary" onPress={() => setFinalise(finaliseWaiting)} />
                 </>
               )}
-              {!online && (can.length > 0 || outs.length > 0 || fixes.length > 0 || waiting !== null) && <Text style={styles.small}>{MESSAGES.offline}</Text>}
+              {!online && (can.length > 0 || outs.length > 0 || fixes.length > 0 || linkable !== null || waiting !== null) &&<Text style={styles.small}>{MESSAGES.offline}</Text>}
               {!online && (claimable !== null || claimWaiting !== null) && <Text style={styles.small}>{CLAIM_MESSAGES.offline}</Text>}
               {!online && (finalisable || finaliseWaiting !== null) && <Text style={styles.small}>{FINALISE_MESSAGES.offline}</Text>}
             </>

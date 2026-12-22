@@ -828,7 +828,7 @@ describe("the plan's people, on its group's real People page", () => {
     expect(share).not.toHaveBeenCalled();
   }, slow);
 
-  test("a new group's list: the same way there, without reading the group for it; back, Android's too, keeps the list open", async () => {
+  test("a new group's list: the same way there, only the coordinator lookup reads the group; back, Android's too, keeps the list open", async () => {
     const server = startServer();
     const { app } = await renderApp(peopleRoutes, server.client, "/plans");
     await openCards();
@@ -838,7 +838,7 @@ describe("the plan's people, on its group's real People page", () => {
     expect(await screen.findByText("Nothing on this list yet.", undefined, { timeout: 3000 })).toBeTruthy();
     const groupId = server.posts()[0]!.body.group.id;
     expect(screen.getByText(PEOPLE_MESSAGES.alone("Trip"))).toBeTruthy();
-    expect(server.reads(`/groups/${groupId}`)).toBe(0);
+    expect(server.reads(`/groups/${groupId}`)).toBe(1); // List management checks coordinator access. People reuses the existing group name.
 
     await fireEvent.press(screen.getByRole("button", { name: peopleLabel("Trip") }));
     expect(await screen.findByText("Invite someone")).toBeTruthy();

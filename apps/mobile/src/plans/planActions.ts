@@ -20,8 +20,8 @@ import type { SaveSignal } from "./planFeed";
  * (that's an expense tagged to it). Money back out of a pot (a holder giving it back, and a person taking out or spending
  * what they hold of a pot each keeps their own part of) is reviewed by potReturnModel.ts, against what the pot's history says
  * each person has, and sent by the same submitter, so it's one write at a time with everything else. Reversing one of the
- * caller's own pot entries is reviewed by potCorrectionModel.ts and sent by it too. Linked spends are on the routes but
- * outside this screen.
+ * caller's own pot entries is reviewed by potCorrectionModel.ts and sent by it too. A payment or spend linked to a purchase
+ * already in the group's expenses is reviewed by linkedPurchaseModel.ts and sent by it too.
  */
 
 /**
@@ -379,6 +379,8 @@ export type ActionReview = {
    * group named them on screen; absent for everything else.
    */
   recipient?: PlanPerson;
+  /** The group purchase a linked payment or spend counts, at the version it was read and confirmed (linkedPurchaseModel.ts); absent for everything else. */
+  purchase?: { id: string; version: number };
   /** All of it, read out as one. */
   summary: string;
 };

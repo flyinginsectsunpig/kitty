@@ -1,3 +1,4 @@
+import type { Schemas } from "@kitty/api-client";
 import type { PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
@@ -9,6 +10,7 @@ import { PlanDetail } from "../src/plans/PlanDetail";
 import { CLAIM_MESSAGES } from "../src/plans/billClaims";
 import { FINALISE_MESSAGES } from "../src/plans/billFinalise";
 import { BILL_PAYMENT_MESSAGES } from "../src/plans/billPaymentModel";
+import { LINK_MESSAGES } from "../src/plans/linkedPurchaseModel";
 import { dayText, MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
 import { MANAGE_MESSAGES } from "../src/plans/planManagementModel";
@@ -69,6 +71,19 @@ const event = (over: Record<string, unknown> = {}) => ({
 });
 const member = (id: string, displayName: string) => ({ id, displayName, userId: id, isPlaceholder: false, paymentDetails: null });
 
+type Expense = Schemas["ExpenseDto"];
+/** Expenses each readable on its own (GET /groups/{groupId}/expenses/{expenseId}). */
+const PURCHASES = ["44444444-4444-4444-8444-444444444441", "44444444-4444-4444-8444-444444444442", "44444444-4444-4444-8444-444444444443"] as const;
+const [E1, E2, E3] = PURCHASES;
+/** One of the group's expenses: R 500,00 Alice paid on 3 Dec 2026, split with Bob. */
+const expense = (over: Partial<Expense> = {}): Expense => ({
+  id: E1, description: "Eskom prepaid", category: "utilities", currency: "ZAR", amountMinor: 50000, occurredOn: "2026-12-03",
+  payers: [{ memberId: ME, amountMinor: 50000 }], split: { method: "equal", participants: [] } as unknown as Expense["split"],
+  shares: [{ memberId: ME, amountMinor: 25000 }, { memberId: BOB, amountMinor: 25000 }], version: 3, createdBy: ME,
+  createdAt: "2026-12-03T10:00:00Z", updatedAt: "2026-12-03T10:00:00Z", fxRate: null, fxRateDate: null, fxRateSource: null, convertedAmountMinor: null,
+  planId: null, ...over,
+});
+
 type Reply = { status: number; body: unknown };
 
 /**
@@ -94,6 +109,10 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     holdWrites: null as Promise<void> | null,
     gets: [] as (() => Promise<Response>)[],
     answered: 0,
+    /** The group's expenses, newest first, as GET /groups/{groupId}/expenses pages them. */
+    expenses: [] as Expense[],
+    /** Expenses a standing plan entry already counts, this plan's or any other's. */
+    linked: new Set<string>(),
   };
   const base = `/groups/${G}/plans/${start.id}`;
   const detail = () => ({
@@ -159,6 +178,20 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
   const heldBy = (id: string) => sum((e) => e.actorId === id && e.action === "contribute") - sum((e) => e.actorId === id && (e.action === "withdraw" || e.action === "spend"));
   const credited = (id: unknown) => sum((e) => e.actorId === id && e.action === "deposit") - sum((e) => e.memberId === id && e.action === "refund");
   const bad = (detail: string): Reply => ({ status: 400, body: { title: "validation_failed", code: "validation_failed", detail } });
+  /**
+   * PlanWriter.LinkAsync, for a body naming an expense: this group's, the same full amount and currency, paid by Alice, counted
+   * by nothing yet, and for a spend Alice the only payer with nobody else's share.
+   */
+  const link = (body: Record<string, unknown>, spend: boolean): Reply | null => {
+    if (body.expenseId == null) return null;
+    const e = state.expenses.find((x) => x.id === body.expenseId);
+    const ok = e !== undefined && e.amountMinor === body.amountMinor && e.currency === "ZAR" && e.payers.some((p) => p.memberId === ME) && !state.linked.has(e.id) &&
+      (!spend || (e.payers.length === 1 && e.shares.every((s) => s.memberId === ME || s.amountMinor === 0)));
+    return ok ? null : { status: 422, body: { title: "validation_failed", code: "validation_failed", detail: "Link an unallocated purchase you paid, for the same full amount and currency." } };
+  };
+  const counted = (body: Record<string, unknown>) => {
+    if (typeof body.expenseId === "string") state.linked.add(body.expenseId);
+  };
   /**
    * PlanWriter.ReverseAsync: only the recorder's own standing entry of an amount, on an open plan, and only when nothing
    * depends on it: a pot each keeps leaves the recorder holding something and everything within the goal; a pot one holder
@@ -249,17 +282,44 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     }),
     [`POST ${base}/contributions`]: write("contribute", spend),
     [`POST ${base}/pledges`]: write("pledge", (n) => void (state.plan.pledgedMinor = n)),
-    // As PlanWriter records it: a new expense the payer paid is the entry's source; household money has none.
-    [`POST ${base}/payments`]: write("pay", spend, undefined, (body) => ({ sourceId: body.pooled === true ? null : `expense-${body.id as string}` })),
-    // The ledger's rule for a pot one holder keeps: only its holder, a new purchase with no expense, up to what's in it.
-    // From a pot each person keeps: anyone's new purchase, up to what they hold, which puts it back to go.
-    [`POST ${base}/spends`]: write("spend", (n) => (state.plan.custody === "members" ? out(n) : void (state.plan.usedMinor -= n)), (body) => {
+    // As PlanWriter records it: a new expense the payer paid is the entry's source; household money has none. Naming an
+    // expense links it instead: a "link" entry whose source is that expense, and no new one.
+    [`POST ${base}/payments`]: write("pay", (n, body) => {
+      spend(n);
+      counted(body);
+    }, (body) => link(body, false), (body) => (body.expenseId != null
+      ? { action: "link", sourceId: body.expenseId }
+      : { sourceId: body.pooled === true ? null : `expense-${body.id as string}` })),
+    // The ledger's rule for a pot one holder keeps: only its holder, a new purchase with no expense or one linked, up to
+    // what's in it. From a pot each person keeps: anyone's, up to what they hold, which puts it back to go.
+    [`POST ${base}/spends`]: write("spend", (n, body) => {
+      if (state.plan.custody === "members") out(n);
+      else state.plan.usedMinor -= n;
+      counted(body);
+    }, (body) => {
       const p = state.plan;
       const n = typeof body.amountMinor === "number" ? body.amountMinor : 0;
       const mine = p.custody === "holder" ? p.holderId === ME && n <= p.usedMinor : p.custody === "members" && n <= heldBy(ME);
-      const ok = mine && !p.closed && body.pooled === true && body.expenseId == null && n > 0;
-      return ok ? null : bad("Only allocate funds you hold.");
-    }),
+      const ok = mine && !p.closed && (body.pooled === true ? body.expenseId == null : typeof body.expenseId === "string") && n > 0;
+      return ok ? link(body, true) : bad("Only allocate funds you hold.");
+    }, (body) => ({ sourceId: body.expenseId ?? null })),
+    // The group's expenses, newest first, a page at a time: the cursor is where the next page starts.
+    [`GET /groups/${G}/expenses`]: async (req) => {
+      const refused = reach();
+      if (refused) return refused;
+      const query = new URL(req.url).searchParams;
+      const limit = Number(query.get("limit") ?? 30);
+      const from = Number(query.get("cursor") ?? 0);
+      const next = from + limit < state.expenses.length ? String(from + limit) : null;
+      return json(200, { items: state.expenses.slice(from, from + limit).map((e) => ({ ...e })), nextCursor: next });
+    },
+    // One of them, as it is now.
+    ...Object.fromEntries(PURCHASES.map((expenseId): [string, Handler] => [`GET /groups/${G}/expenses/${expenseId}`, async () => {
+      const refused = reach();
+      if (refused) return refused;
+      const e = state.expenses.find((x) => x.id === expenseId);
+      return e ? json(200, { ...e }) : json(404, { code: "not_found" });
+    }])),
     // Only the holder gives back, to whoever it names, up to what they have in and what's in the pot.
     [`POST ${base}/refunds`]: write("refund", out, (body) => {
       const p = state.plan;
@@ -2739,5 +2799,210 @@ describe("switching accounts", () => {
     expect(queue.has("bob")).toBe(false);
     expect(screen.getByRole("button", { name: "Add money" })).not.toBeDisabled();
     expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+  });
+});
+
+describe("linking a purchase already recorded", () => {
+  const LINK = "Link a recorded purchase";
+  const SPEND = "Spend on a recorded purchase";
+  const HEADING = `Link ${R(50000)} to Electricity`;
+  const ESKOM = `Eskom prepaid, ${R(50000)}, 3 Dec 2026. Paid by you.`;
+  const REFUSED = "Link an unallocated purchase you paid, for the same full amount and currency.";
+  /** Every read of the group's expenses, as path and query. */
+  const reads = (server: Server) => server.calls.filter((c) => c.method === "GET" && c.path.startsWith(`/groups/${G}/expenses`)).map((c) => c.path + c.search);
+  const LIST = `/groups/${G}/expenses?limit=30`;
+  const ONE = `/groups/${G}/expenses/${E1}`;
+
+  /** Opens the list, picks `name` and opens its review. */
+  async function linking(action: string, name: string) {
+    await fireEvent.press(screen.getByRole("button", { name: action }));
+    await fireEvent.press(await screen.findByRole("radio", { name }));
+    await fireEvent.press(screen.getByRole("button", { name: "Review the linked purchase" }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+  }
+
+  test("to a bill: read only once asked; only what can be linked offered; read again, then its exact amount, currency, payer, date and what it does confirmed; one payment naming it", async () => {
+    const server = planServer(bill());
+    server.state.expenses = [
+      expense(),
+      expense({ id: E2, description: "Bob's lunch", payers: [{ memberId: BOB, amountMinor: 50000 }] }),
+      expense({ id: E3, currency: "EUR" }),
+    ];
+    await mount(server);
+    await opened(server, "Electricity");
+    expect(reads(server)).toEqual([]); // nothing read unasked
+
+    await fireEvent.press(screen.getByRole("button", { name: LINK }));
+    expect(await screen.findByRole("radio", { name: ESKOM })).toBeTruthy();
+    expect(screen.getAllByRole("radio")).toHaveLength(1);
+    expect(screen.getByText(LINK_MESSAGES.intro.pay)).toBeTruthy();
+    expect(screen.getByText("Checked the 3 newest of the group's expenses, which is all of them.")).toBeTruthy();
+    expect(screen.getByText("Not shown: 1 you didn't pay and 1 in another currency.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Review the linked purchase" })).toBeDisabled(); // nothing picked for them
+    expect(reads(server)).toEqual([LIST]); // this group's, and only now
+
+    await fireEvent.press(screen.getByRole("radio", { name: ESKOM }));
+    await fireEvent.press(screen.getByRole("button", { name: "Review the linked purchase" }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+    expect(screen.getByText(HEADING)).toBeTruthy();
+    expect(screen.getByText("ZAR")).toBeTruthy();
+    for (const line of ["\"Eskom prepaid\", 3 Dec 2026: paid by you.", `${R(74000)} will be left to pay.`,
+      "No new expense is recorded: the purchase already in the group's expenses counts towards the bill.",
+      `Who owes whom stays as the purchase has it: you ${R(25000)}, Bob ${R(25000)}.`]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(server.posts()).toHaveLength(0);
+    expect(reads(server)).toEqual([LIST, ONE]);
+
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(`Saved: ${HEADING}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    const [call] = server.posts();
+    expect(call!.path).toBe(`${server.base}/payments`);
+    expect(call!.body).toEqual({ id: expect.any(String), version: 7, amountMinor: 50000, date: "2026-12-03", note: null, expenseId: E1, pooled: false, weights: null });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    expect(reads(server)).toEqual([LIST, ONE, ONE]); // read once more right before it went
+    expect(screen.getByLabelText(`Paid so far: ${R(50000)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`You linked a payment of ${R(50000)}, 3 Dec 2026`)).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: ESKOM })).toBeNull();
+    expect(queue.has("alice")).toBe(false); // not paid in full: no check
+  });
+
+  test("from a pot I hold: only what I paid for myself alone; held and left confirmed; one spend naming it; the goal as it was; no reaction", async () => {
+    const server = planServer(pot({ custody: "holder", holderId: ME, targetMinor: 500000, usedMinor: 300000, remainingMinor: 200000 }));
+    const wood = expense({ id: E2, description: "Braai wood", amountMinor: 12000, payers: [{ memberId: ME, amountMinor: 12000 }], shares: [{ memberId: ME, amountMinor: 12000 }] });
+    server.state.expenses = [wood, expense()];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await linking(SPEND, `Braai wood, ${R(12000)}, 3 Dec 2026. Paid by you.`);
+    expect(screen.queryByRole("radio", { name: ESKOM })).toBeNull();
+    const heading = `Spend ${R(12000)} from Cape Town trip`;
+    for (const line of [heading, `You hold ${R(300000)}: ${R(288000)} will be left in the pot.`, `The goal stays ${R(500000)}.`,
+      "No new expense is recorded: the purchase already in the group's expenses is paid from the money you hold. It was yours alone, so nobody owes anything for it."]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    const [call] = server.posts();
+    expect(call!.path).toBe(`${server.base}/spends`);
+    expect(call!.body).toEqual({ id: expect.any(String), version: 7, amountMinor: 12000, date: "2026-12-03", note: null, expenseId: E2, pooled: false });
+    for (const fact of [`In the pot: ${R(288000)}`, `Goal: ${R(500000)}`, `To go: ${R(200000)}`]) expect(screen.getByLabelText(fact)).toBeTruthy();
+    expect(queue.has("alice")).toBe(false);
+  });
+
+  test("the list says why one shared with others isn't offered from a pot, and offers nothing to link when nothing can be", async () => {
+    const server = planServer(pot({ custody: "holder", holderId: ME, targetMinor: 500000, usedMinor: 300000, remainingMinor: 200000 }));
+    server.state.expenses = [expense()];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: SPEND }));
+    expect(await screen.findByText("Not shown: 1 paid with or for others.")).toBeTruthy();
+    expect(screen.getByText(LINK_MESSAGES.none)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Review the linked purchase" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: SPEND })).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+  });
+
+  test("already counted by another plan, as only the ledger knows: its reason, nothing kept, and it isn't offered again", async () => {
+    const server = planServer(bill());
+    server.state.expenses = [expense()];
+    server.state.linked.add(E1);
+    await mount(server);
+    await opened(server, "Electricity");
+    await linking(LINK, ESKOM);
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(REFUSED)).toBeTruthy();
+    expect(await screen.findByText("Not shown: 1 Kitty wouldn't link.")).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: ESKOM })).toBeNull();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.state.plan.usedMinor).toBe(0);
+    expect(queue.has("alice")).toBe(false);
+  });
+
+  test("a lost reply: only the very same link goes again, nothing else can start meanwhile, and it's counted once", async () => {
+    const server = planServer(bill());
+    server.state.expenses = [expense()];
+    await mount(server);
+    await opened(server, "Electricity");
+    await linking(LINK, ESKOM);
+    server.state.loseNextReply = true; // it lands; the answer never comes
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(server.state.plan.usedMinor).toBe(50000);
+    expect(screen.getByText(HEADING)).toBeTruthy(); // what goes again, as it was
+
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByText("Your last one is waiting for an answer.")).toBeTruthy();
+    for (const name of [LINK, "Record a payment"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Check the one waiting for an answer" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same again" }));
+    expect(await screen.findByText(`Saved: ${HEADING}.`)).toBeTruthy();
+    const [first, second] = server.posts();
+    expect(server.posts()).toHaveLength(2);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(reads(server)).toEqual([LIST, ONE, ONE]); // sent again as it was, never read or checked again
+    expect(server.state.plan.usedMinor).toBe(50000); // counted once
+    expect(screen.getByLabelText(`Paid so far: ${R(50000)}`)).toBeTruthy();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+  });
+
+  test("the purchase changed after its review: nothing sent, back to the list as it is now, and the new one confirmed", async () => {
+    const server = planServer(bill());
+    server.state.expenses = [expense()];
+    await mount(server);
+    await opened(server, "Electricity");
+    await linking(LINK, ESKOM);
+    server.state.expenses = [expense({ version: 4, description: "Eskom prepaid, December", amountMinor: 60000,
+      payers: [{ memberId: ME, amountMinor: 60000 }], shares: [{ memberId: ME, amountMinor: 60000 }] })];
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(LINK_MESSAGES.changed)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    const fresh = await screen.findByRole("radio", { name: `Eskom prepaid, December, ${R(60000)}, 3 Dec 2026. Paid by you.` });
+
+    await fireEvent.press(fresh);
+    await fireEvent.press(screen.getByRole("button", { name: "Review the linked purchase" }));
+    expect(await screen.findByText("It was for you alone: nobody owes anything for it.")).toBeTruthy();
+    await fireEvent.press(confirmButton(`Link ${R(60000)} to Electricity`));
+    expect(await screen.findByText(`Saved: Link ${R(60000)} to Electricity.`)).toBeTruthy();
+    expect(server.posts().map((c) => c.body.amountMinor)).toEqual([60000]);
+  });
+
+  test("offline: nothing is read or sent, and it can't start", async () => {
+    const server = planServer(bill());
+    server.state.expenses = [expense()];
+    await mount(server);
+    await opened(server, "Electricity");
+    await linking(LINK, ESKOM);
+    await connection(false);
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.offline)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    expect(reads(server)).toEqual([LIST, ONE]);
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: LINK })).toBeDisabled();
+  });
+
+  test("older purchases a page at a time, from where the last page ended", async () => {
+    const server = planServer(bill());
+    const theirs = Array.from({ length: 30 }, (_, i) =>
+      expense({ id: `44444444-4444-4444-8444-${String(0x900 + i).padStart(12, "0")}`, payers: [{ memberId: BOB, amountMinor: 50000 }] }));
+    server.state.expenses = [...theirs, expense()];
+    await mount(server);
+    await opened(server, "Electricity");
+    await fireEvent.press(screen.getByRole("button", { name: LINK }));
+    expect(await screen.findByText("Not shown: 30 you didn't pay.")).toBeTruthy();
+    expect(screen.getByText("Checked the 30 newest of the group's expenses.")).toBeTruthy();
+    expect(screen.getByText(LINK_MESSAGES.none)).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: LINK_MESSAGES.more }));
+    expect(await screen.findByRole("radio", { name: ESKOM })).toBeTruthy();
+    expect(screen.getByText("Checked the 31 newest of the group's expenses, which is all of them.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: LINK_MESSAGES.more })).toBeNull();
+    expect(reads(server)).toEqual([LIST, `/groups/${G}/expenses?cursor=30&limit=30`]);
   });
 });
