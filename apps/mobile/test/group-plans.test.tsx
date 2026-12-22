@@ -3,8 +3,8 @@ import { FEED_MESSAGES } from "../src/plans/planFeed";
 import { localToday, stagePlanDraft, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { router, useLocalSearchParams } from "expo-router";
-import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { Alert, Text } from "react-native";
+import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
+import { Alert, StyleSheet, Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
 import Overview from "../src/app/(app)/groups/[id]/index";
@@ -138,6 +138,51 @@ describe("the group's plans on its Overview", () => {
     expect(screen.getByTestId("fridge-kitty", hidden)).toBeTruthy();
     expect(screen.queryByTestId("fridge-kitty")).toBeNull();
     expect(screen.queryByTestId(/^budget-/, hidden)).toBeNull(); // 70% spent: Kitty stays on the fridge
+  });
+
+  test("a household's fridge: Kitty asleep on top, a magnet on every note, Start a plan its pill; one plan or none is still the fridge", async () => {
+    for (const plans of [[mine(power, true)], []]) {
+      await renderApp(routes, server("household", plans).client, `/groups/${G}`);
+      const fridge = await screen.findByTestId("household-fridge");
+      if (plans.length > 0) expect(await within(fridge).findByRole("button", { name: LABELS.power })).toBeTruthy();
+      else expect(await within(fridge).findByText("No open plans in this group yet.")).toBeTruthy();
+      expect(screen.queryAllByTestId("fridge-magnet", hidden)).toHaveLength(plans.length); // no made-up notes
+      expect(within(fridge).getAllByTestId("fridge-kitty", hidden)).toHaveLength(1);
+      // The only way to start one here, on the fridge, not a row as well.
+      expect(screen.getAllByRole("link", { name: /^Start a plan/ })).toHaveLength(1);
+      expect(within(fridge).getByRole("link", { name: "Start a plan" }).props.accessibilityHint).toBe("A pot, budget, bill or list in Flat 4B");
+      expect(screen.queryByText("Kitty")).toBeNull(); // its badge is a picture
+      await screen.unmount();
+    }
+  });
+
+  test("a household's fridge says when its plans can't be read, still offering Start a plan, and reloading fills it", async () => {
+    const s = server("household");
+    s.state.status = 500;
+    await renderApp(routes, s.client, `/groups/${G}`);
+    const fridge = await screen.findByTestId("household-fridge");
+    expect(await within(fridge).findByText("Couldn't load this group's plans.")).toBeTruthy();
+    expect(within(fridge).getByRole("link", { name: "Start a plan" })).toBeTruthy();
+    s.state.status = 200;
+    await fireEvent.press(within(fridge).getByRole("button", { name: "Reload plans" }));
+    expect(await screen.findByRole("button", { name: LABELS.power })).toBeTruthy();
+    expect(screen.getAllByTestId("fridge-magnet", hidden)).toHaveLength(4);
+  });
+
+  test("the fridge is drawn to its measured size, and only the paper tilts: what's written on it stays level", async () => {
+    await renderApp(routes, server("household").client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.power });
+    expect(screen.queryByTestId("fridge-art", hidden)).toBeNull(); // nothing drawn before it's measured
+    await fireEvent(screen.getByTestId("fridge-cabinet"), "layout", { nativeEvent: { layout: { x: 0, y: 0, width: 320, height: 560 } } });
+    await fireEvent(screen.getByTestId("fridge-freezer"), "layout", { nativeEvent: { layout: { x: 14, y: 24, width: 268, height: 150 } } });
+    expect(screen.getByTestId("fridge-art", hidden)).toBeTruthy();
+    const papers = screen.getAllByTestId("fridge-paper", hidden);
+    expect(papers).toHaveLength(4);
+    for (const paper of papers) expect(StyleSheet.flatten(paper.props.style).transform).toEqual([{ rotate: expect.stringMatching(/^-?\d+(\.\d+)?deg$/) }]);
+    const notes = screen.getAllByRole("button").filter((b) => LABELS.power === b.props.accessibilityLabel || /^(Groceries|Shopping|Holiday), /.test(String(b.props.accessibilityLabel)));
+    expect(notes).toHaveLength(4);
+    for (const note of notes) expect(StyleSheet.flatten(note.props.style)?.transform).toBeUndefined();
+    for (const text of [`Left of ${R(300000)}`, R(124000), "Bill · Needs you"]) expect(StyleSheet.flatten(screen.getByText(text).props.style).transform).toBeUndefined();
   });
 
   test("a casual group's rows have no fridge; a budget at 90% has Kitty peeking over its tin, over it covering its eyes, the same as on Plans", async () => {

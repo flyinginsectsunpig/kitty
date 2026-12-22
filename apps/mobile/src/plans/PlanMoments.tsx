@@ -30,7 +30,7 @@ export function momentTap(): void {
 }
 
 /** A drawing that's never read out or touched. */
-function Picture({ children, style, testID }: { children: ReactNode; style?: StyleProp<ViewStyle>; testID?: string }) {
+export function Picture({ children, style, testID }: { children: ReactNode; style?: StyleProp<ViewStyle>; testID?: string }) {
   return (
     <View testID={testID} style={style} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" pointerEvents="none">
       {children}
@@ -262,30 +262,6 @@ export function CrumpledSlip({ timing }: { timing: MomentTiming }) {
   );
 }
 
-// The household fridge --------------------------------------------------------------------------------------------------
-
-/** A round magnet holding up one plan on the household fridge. */
-export function FridgeMagnet({ kind }: { kind: string }) {
-  const styles = useStyles();
-  const c = useColors();
-  const colour = kind === "bill" ? c.brand500 : kind === "budget" ? "#339278" : kind === "list" ? "#ffd447" : FUR;
-  return (
-    <Picture testID="fridge-magnet" style={styles.magnetAt}>
-      <View style={[styles.magnet, { backgroundColor: colour, borderColor: c.card }]} />
-    </Picture>
-  );
-}
-
-/** The planner sitting on top of the household fridge. */
-export function FridgeKitty() {
-  const styles = useStyles();
-  return (
-    <Picture testID="fridge-kitty" style={styles.fridgeTop}>
-      <PlannerKitty size={46} />
-    </Picture>
-  );
-}
-
 const TILE = 40;
 
 const useStyles = makeStyles((c) => ({
@@ -306,7 +282,4 @@ const useStyles = makeStyles((c) => ({
   toss: { height: 52, justifyContent: "center", marginBottom: space.xs },
   catcher: { position: "absolute", left: TOSS + 4, top: 0 },
   ball: { position: "absolute", left: 0, top: 16 },
-  magnetAt: { position: "absolute", top: -5, left: 0, right: 0, alignItems: "center" },
-  magnet: { width: 12, height: 12, borderRadius: 6, borderWidth: 2 },
-  fridgeTop: { alignSelf: "flex-end", marginRight: space.md, marginBottom: -space.md - 4, zIndex: 1 },
 }));

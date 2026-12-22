@@ -7,15 +7,15 @@ import { useGroup } from "../group/GroupContext";
 import { PotBar } from "../plans/PlannerKitty";
 import { cleanPlans, feedRow, localDay, percentOf, type FeedRow } from "../plans/planFeed";
 import { PlanMark } from "../plans/PlanMark";
-import { BudgetPeek, FridgeKitty, FridgeMagnet } from "../plans/PlanMoments";
+import { BudgetPeek } from "../plans/PlanMoments";
 import { budgetMood, type BudgetMood } from "../plans/planMomentsModel";
 import { feedMoney, type PlanFeed } from "../plans/PlansScreen";
-import { font, makeStyles, radius, space, useColors } from "../theme";
+import { font, makeStyles, space, useColors } from "../theme";
+import { HouseholdFridge, KIND } from "./HouseholdFridge";
 import { LinkRow, ListCard, SectionTitle } from "./ListCard";
 
 /** On the fridge, a household's plans go by kind in this order; each kind keeps the ledger's order. */
 const FRIDGE = ["bill", "budget", "list", "pot"] as const;
-const KIND: Record<string, string> = { bill: "Bill", budget: "Budget", list: "List", pot: "Pot" };
 
 export type GroupPlanRow = FeedRow & {
   /** How full a pot is or how much of a budget is spent, from the ledger's own figures; null when there's no target. */
@@ -49,11 +49,11 @@ const hhmm = (at: number) => {
 };
 
 /**
- * The group's own plans, from the Plans tab's feed: on the Overview, a household's as a compact fridge at the top, a casual
- * group's as rows below the balances; on the group's plans page, first. Each has its kind's mark, as on Plans and Home;
- * the fridge holds each up with a magnet, with the planner sitting on top. Pressing one opens its details on the Plans tab,
- * and Start a plan deals Kitty's cards there with this group chosen. Read only: the plans' history is Activity's Plans
- * filter, and the group's type, coordinator and reminders are its plan settings (`settings` false: already on that page).
+ * The group's own plans, from the Plans tab's feed: on the Overview, a household's on its fridge at the top (HouseholdFridge),
+ * a casual group's as rows below the balances; on the group's plans page, first. Each has its kind's mark, as on Plans and
+ * Home. Pressing one opens its details on the Plans tab, and Start a plan (the fridge's pill, or a row) deals Kitty's cards
+ * there with this group chosen. Read only: the plans' history is Activity's Plans filter, and the group's type, coordinator
+ * and reminders are its plan settings (`settings` false: already on that page).
  */
 export function GroupPlans({ feed, online, settings = true }: { feed: PlanFeed; online: boolean; settings?: boolean }) {
   const styles = useStyles();
@@ -64,7 +64,16 @@ export function GroupPlans({ feed, online, settings = true }: { feed: PlanFeed; 
   const rows = useMemo(() => (feed.plans === null ? null : groupPlanRows(feed.plans, group.id, today)), [feed.plans, group.id, today]);
   const open = (r: GroupPlanRow) => router.navigate({ pathname: "/plans", params: { groupId: r.groupId, planId: r.planId } });
 
-  const body =
+  const body = household ? (
+    <HouseholdFridge
+      rows={rows && fridgeOrder(rows)}
+      failed={Boolean(feed.error) && !feed.loading}
+      onReload={() => void feed.reload()}
+      onOpen={open}
+      groupId={group.id}
+      groupName={group.name}
+    />
+  ) :
     rows === null ? (
       feed.error && !feed.loading ? (
         <View style={styles.state}>
@@ -78,15 +87,6 @@ export function GroupPlans({ feed, online, settings = true }: { feed: PlanFeed; 
       )
     ) : rows.length === 0 ? (
       <Text style={[styles.muted, styles.state]}>No open plans in this group yet.</Text>
-    ) : household ? (
-      <View>
-        <FridgeKitty />
-        <View style={styles.fridge}>
-          {fridgeOrder(rows).map((r) => (
-            <Magnet key={r.key} row={r} onPress={() => open(r)} />
-          ))}
-        </View>
-      </View>
     ) : (
       <ListCard>
         {rows.map((r) => (
@@ -101,12 +101,15 @@ export function GroupPlans({ feed, online, settings = true }: { feed: PlanFeed; 
     : rows !== null && feed.savedAt !== null ? <Text style={styles.muted}>{`Plans saved at ${hhmm(feed.savedAt)}, while offline`}</Text>
     : null;
 
-  // Activity and the settings read the ledger: offline, only what works from the phone's copy is offered.
+  // Activity and the settings read the ledger: offline, only what works from the phone's copy is offered. A household
+  // starts a plan from its fridge's pill.
   const links = (
     <ListCard>
-      <Link href={{ pathname: "/plans", params: { start: group.id } }} asChild>
-        <LinkRow title="Start a plan" under={`A pot, budget, bill or list in ${group.name}`} />
-      </Link>
+      {!household && (
+        <Link href={{ pathname: "/plans", params: { start: group.id } }} asChild>
+          <LinkRow title="Start a plan" under={`A pot, budget, bill or list in ${group.name}`} />
+        </Link>
+      )}
       {online && (
         <Link href={{ pathname: "/groups/[id]/activity", params: { id: group.id, show: "plans" } }} asChild>
           <LinkRow title="Plans history" under="Everything recorded on this group's plans" />
@@ -157,33 +160,6 @@ function Mark({ row }: { row: GroupPlanRow }) {
   );
 }
 
-/** One plan on the household fridge, held up by a magnet: its kind, title, the figure that matters, and a bar when it has a target. */
-function Magnet({ row, onPress }: { row: GroupPlanRow; onPress: () => void }) {
-  const styles = useStyles();
-  const c = useColors();
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={row.label}
-      accessibilityHint="Opens it on Plans"
-      onPress={onPress}
-      style={({ pressed }) => [styles.magnet, { backgroundColor: row.needsYou ? c.brand50 : c.inset }, pressed && styles.pressed]}
-    >
-      <FridgeMagnet kind={row.kind} />
-      <View style={styles.kindRow}>
-        <Mark row={row} />
-        <Text style={[styles.kind, row.needsYou && { color: c.brand700 }]}>{row.needsYou ? `${KIND[row.kind] ?? "Plan"} · Needs you` : (KIND[row.kind] ?? "Plan")}</Text>
-      </View>
-      <Text style={styles.title} numberOfLines={2}>
-        {row.title}
-      </Text>
-      {row.amount !== null && <Text style={styles.amount}>{row.amount}</Text>}
-      {row.note !== null && <Text style={styles.small}>{row.note}</Text>}
-      {row.bar !== null && <PotBar fraction={row.bar.fraction} pencil={null} timing={null} />}
-    </Pressable>
-  );
-}
-
 /** One plan in a casual group's list: what it is on the left, the figure on the right, a bar under both when it has one. */
 function PlanLine({ row, onPress }: { row: GroupPlanRow; onPress: () => void }) {
   const styles = useStyles();
@@ -218,11 +194,6 @@ const useStyles = makeStyles((c) => ({
   heading: { fontSize: font.lg, fontWeight: "700", color: c.text },
   state: { paddingVertical: space.sm, gap: space.sm },
   muted: { fontSize: font.sm, color: c.muted },
-  // Two across where they fit; one each on a narrow screen or with large text.
-  fridge: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
-  magnet: { flexGrow: 1, flexBasis: "45%", minWidth: 140, minHeight: 44, borderRadius: radius.field, padding: space.md, gap: 2 },
-  kind: { flexShrink: 1, fontSize: 12, fontWeight: "600", color: c.muted, textTransform: "uppercase", letterSpacing: 0.4 },
-  kindRow: { flexDirection: "row", alignItems: "center", gap: space.xs, marginTop: space.xs },
   mark: { width: 34, height: 34, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: c.card },
   line: { paddingVertical: space.md, paddingHorizontal: 14, minHeight: 64, gap: space.sm, justifyContent: "center" },
   lineTop: { flexDirection: "row", alignItems: "center", gap: space.md },
