@@ -26,6 +26,7 @@ import { PlanManagement, usePlanManagement } from "./PlanManagement";
 import { creationOf, listManageContext, MANAGE_MESSAGES } from "./planManagementModel";
 import { planReactions } from "./PlannerKitty";
 import { PlanPeople } from "./PlanPeople";
+import { readSlip, slipReading } from "./readSlip";
 
 /**
  * What the screen keeps of a list, on screen and on the phone: no prices, no activity, nothing about money. Who the caller
@@ -464,6 +465,7 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
           connected={connected}
           waitingTicks={pendingCount}
           shownVersion={list.version}
+          readSlip={slipReading() ? readSlip : undefined}
           onFresh={fresh}
           onDone={shopped}
           onGone={goneNow}

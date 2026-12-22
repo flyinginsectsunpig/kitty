@@ -12,6 +12,8 @@ import { ListScreen } from "../src/plans/ListScreen";
 import { MESSAGES } from "../src/plans/listCheckoutModel";
 import { ITEM_MESSAGES } from "../src/plans/listItemModel";
 import { MANAGE_MESSAGES } from "../src/plans/planManagementModel";
+import { readSlip } from "../src/plans/readSlip";
+import { SLIP_MESSAGES } from "../src/plans/slipTotal";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
 import { fakeAccessToken } from "./support/token";
@@ -70,6 +72,11 @@ jest.mock("@microsoft/signalr", () => {
   }
   return { HubConnectionBuilder, LogLevel: { Warning: 3 }, connections, settings };
 });
+
+// The slip reader's native edge: the image picker and the on-phone recogniser (modules/kitty-slip). Everything between
+// them and the ledger is the app's own.
+jest.mock("expo-image-picker", () => ({ requestCameraPermissionsAsync: jest.fn(), launchCameraAsync: jest.fn(), launchImageLibraryAsync: jest.fn() }));
+jest.mock("../modules/kitty-slip", () => ({ canReadSlips: jest.fn(), recogniseSlip: jest.fn() }));
 
 const hub = jest.requireMock("@microsoft/signalr") as {
   connections: { url: string; options: { accessTokenFactory: () => Promise<string> }; stopped: boolean; invoked: { method: string; args: unknown[] }[];
@@ -834,6 +841,192 @@ describe("done shopping", () => {
     expect(await screen.findByText("This list is no longer available.")).toBeTruthy();
     expect(checkouts(server)).toHaveLength(0);
     await waitFor(async () => expect(await readCache("alice", listCacheName(G, P))).toBeNull());
+  });
+});
+
+describe("reading the slip", () => {
+  const R = (minor: number) => formatMoney(minor, "ZAR");
+  const picker = jest.requireMock("expo-image-picker") as Record<"requestCameraPermissionsAsync" | "launchCameraAsync" | "launchImageLibraryAsync", jest.Mock>;
+  const native = jest.requireMock("../modules/kitty-slip") as Record<"canReadSlips" | "recogniseSlip", jest.Mock>;
+  const PHOTO = "file:///data/user/0/za.kitty.app/cache/ImagePicker/slip.jpeg";
+  const photo = (uri = PHOTO) => ({ canceled: false, assets: [{ uri, width: 3000, height: 4000 }] });
+  /** A slip as the recogniser gives it back: each row's label at the left and its amount, a little lower, at the right. */
+  const slip = (rows: [string, string?][]) => rows.flatMap(([label, amount], n) => [
+    { text: label, x: 0.05, y: 0.1 + n * 0.04, w: 0.4, h: 0.02 },
+    ...(amount ? [{ text: amount, x: 0.7, y: 0.1 + n * 0.04 + 0.004, w: 0.2, h: 0.02 }] : []),
+  ]);
+  const SHOP = slip([["PICK N PAY"], ["MILK 2L", "29.99"], ["EGGS 18", "130.44"], ["SUBTOTAL", "160.43"], ["VAT 15%", "24.07"], ["TOTAL", "R 184.50"],
+    ["CASH", "200.00"], ["CHANGE", "15.50"]]);
+  const checkouts = (s: ReturnType<typeof listServer>) => s.calls.filter((c) => c.method === "POST" && c.path === `${base}/checkout`);
+  const press = (name: string) => fireEvent.press(screen.getByRole("button", { name }));
+  const amount = () => screen.getByLabelText("Total paid");
+  const checked = () => screen.queryByRole("checkbox", { name: "I've checked this total against the slip" });
+
+  beforeEach(() => {
+    picker.requestCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: true });
+    picker.launchCameraAsync.mockReset().mockResolvedValue(photo());
+    picker.launchImageLibraryAsync.mockReset().mockResolvedValue(photo());
+    native.canReadSlips.mockReset().mockReturnValue(true);
+    native.recogniseSlip.mockReset().mockResolvedValue(SHOP);
+  });
+
+  async function openShop(server: ReturnType<typeof listServer>) {
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Done shopping" })).not.toBeDisabled());
+    await press("Done shopping");
+    await screen.findByLabelText("Total paid");
+  }
+
+  test("only once asked: the labelled total read on the phone, checked, corrected and recorded by the usual confirm, nothing else sent", async () => {
+    const server = listServer();
+    await openShop(server);
+    await press("Read the slip");
+    expect(screen.getByText(SLIP_MESSAGES.privacy)).toBeTruthy();
+    expect(picker.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+    await press("Take a photo of the slip");
+    await waitFor(() => expect(amount().props.value).toBe(R(18450))); // the total, never the subtotal, cash or change
+    expect(picker.launchCameraAsync).toHaveBeenCalledWith(expect.objectContaining({ mediaTypes: ["images"], exif: false, base64: false, allowsEditing: false }));
+    expect(native.recogniseSlip.mock.calls).toEqual([[PHOTO]]);
+    expect(picker.launchImageLibraryAsync).not.toHaveBeenCalled();
+    expect(checked()).not.toBeChecked();
+
+    await fireEvent.changeText(amount(), "184,40"); // corrected by hand: still to be checked
+    await press("Review");
+    expect(await screen.findByText(MESSAGES.review)).toBeTruthy();
+    await fireEvent.press(checked()!);
+    await press("Review");
+    expect(await screen.findByLabelText(new RegExp(`^Check before recording: ${R(18440).replace(/\s/g, " ")} for Eggs\\.`))).toBeTruthy();
+    expect(checkouts(server)).toHaveLength(0);
+    await press(`Record the shop: ${R(18440)}`);
+    expect(await screen.findByText(`Shop recorded: ${R(18440)} · Split equally between you and Bob.`.replace(/\s+/g, " "))).toBeTruthy();
+    expect(checkouts(server).map((c) => c.body.amountMinor)).toEqual([18440]);
+    // No upload, table session or expense of its own: the one checkout is all that went.
+    expect(server.calls.filter((c) => c.method !== "GET").map((c) => c.path)).toEqual([`${base}/checkout`]);
+    await waitFor(async () => expect((await readCache<typeof cachedMilk>("alice", listCacheName(G, P)))?.data.version).toBe(8));
+    expect(JSON.stringify((await readCache("alice", listCacheName(G, P)))?.data)).not.toMatch(/PICK|184|slip|ImagePicker/i);
+  });
+
+  test("the camera refused: told, nothing taken or read; a chosen photo still reads", async () => {
+    picker.requestCameraPermissionsAsync.mockResolvedValue({ granted: false });
+    await openShop(listServer());
+    await press("Read the slip");
+    await press("Take a photo of the slip");
+    expect(await screen.findByText(SLIP_MESSAGES.denied)).toBeTruthy();
+    expect(picker.launchCameraAsync).not.toHaveBeenCalled();
+    expect(native.recogniseSlip).not.toHaveBeenCalled();
+    expect(amount().props.value).toBe("");
+
+    await press("Read the slip");
+    await press("Choose a photo of the slip");
+    await waitFor(() => expect(amount().props.value).toBe(R(18450)));
+    expect(picker.launchImageLibraryAsync).toHaveBeenCalledTimes(1);
+    expect(picker.requestCameraPermissionsAsync).toHaveBeenCalledTimes(1); // a chosen photo asks for no permission
+  });
+
+  test.each<[string, [string, string?][], string]>([
+    ["two different totals", [["TOTAL", "184.50"], ["AMOUNT DUE", "190.00"]], SLIP_MESSAGES.conflict],
+    ["a total in another currency", [["TOTAL", "$184.50"]], "The slip's total isn't in ZAR. Type the total in ZAR instead."],
+    ["only a subtotal and change", [["SUBTOTAL", "160.43"], ["CHANGE", "15.50"]], SLIP_MESSAGES.none],
+  ])("%s: nothing proposed, and the total typed by hand records as usual", async (_, rows, message) => {
+    native.recogniseSlip.mockResolvedValue(slip(rows));
+    const server = listServer();
+    await openShop(server);
+    await press("Read the slip");
+    await press("Choose a photo of the slip");
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(amount().props.value).toBe("");
+    expect(checked()).toBeNull();
+    await fireEvent.changeText(amount(), "50");
+    await press("Review");
+    await press(`Record the shop: ${R(5000)}`);
+    expect(await screen.findByText(/^Shop recorded: /)).toBeTruthy();
+    expect(checkouts(server).map((c) => c.body.amountMinor)).toEqual([5000]);
+  });
+
+  test("backing out of the camera changes nothing and reads nothing", async () => {
+    picker.launchCameraAsync.mockResolvedValue({ canceled: true, assets: null });
+    await openShop(listServer());
+    await press("Read the slip");
+    await press("Take a photo of the slip");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Read the slip" })).not.toBeBusy());
+    expect(native.recogniseSlip).not.toHaveBeenCalled();
+    expect(amount().props.value).toBe("");
+    expect(screen.queryByText(SLIP_MESSAGES.failed)).toBeNull();
+  });
+
+  test("a build without the reader: no slip to read, and the shop is typed and recorded as before", async () => {
+    native.canReadSlips.mockReturnValue(false);
+    const server = listServer();
+    await openShop(server);
+    expect(screen.queryByRole("button", { name: "Read the slip" })).toBeNull();
+    await fireEvent.changeText(amount(), "184,50");
+    await press("Review");
+    await press(`Record the shop: ${R(18450)}`);
+    expect(await screen.findByText(/^Shop recorded: /)).toBeTruthy();
+    expect(picker.launchCameraAsync).not.toHaveBeenCalled();
+  });
+
+  test("closed while it's being read: the read is let go, and the shop opens again empty", async () => {
+    let land!: (fragments: unknown) => void;
+    native.recogniseSlip.mockReturnValue(new Promise((r) => (land = r)));
+    const server = listServer();
+    await openShop(server);
+    await press("Read the slip");
+    await press("Take a photo of the slip");
+    await waitFor(() => expect(native.recogniseSlip).toHaveBeenCalledTimes(1));
+    await press("Cancel");
+    expect(screen.queryByLabelText("Total paid")).toBeNull();
+    await act(async () => land(SHOP));
+
+    await press("Done shopping");
+    expect((await screen.findByLabelText("Total paid")).props.value).toBe("");
+    expect(checked()).toBeNull();
+    expect(checkouts(server)).toHaveLength(0);
+  });
+});
+
+describe("the slip reader", () => {
+  const picker = jest.requireMock("expo-image-picker") as Record<"requestCameraPermissionsAsync" | "launchCameraAsync" | "launchImageLibraryAsync", jest.Mock>;
+  const native = jest.requireMock("../modules/kitty-slip") as Record<"canReadSlips" | "recogniseSlip", jest.Mock>;
+  const PHOTO = "file:///var/mobile/Containers/Data/Application/A/Library/Caches/ImagePicker/slip.jpg";
+  const total = (text: string, amount: string) => [{ text, x: 0.1, y: 0.5, w: 0.3, h: 0.02 }, { text: amount, x: 0.7, y: 0.5, w: 0.2, h: 0.02 }];
+
+  beforeEach(() => {
+    picker.requestCameraPermissionsAsync.mockReset().mockResolvedValue({ granted: true });
+    picker.launchCameraAsync.mockReset().mockResolvedValue({ canceled: false, assets: [{ uri: PHOTO, width: 1, height: 1 }] });
+    picker.launchImageLibraryAsync.mockReset().mockResolvedValue({ canceled: false, assets: [{ uri: PHOTO, width: 1, height: 1 }] });
+    native.canReadSlips.mockReset().mockReturnValue(true);
+    native.recogniseSlip.mockReset().mockResolvedValue(total("TOTAL", "R 184,50"));
+  });
+
+  test("one read at a time on the phone: a second ask while one is out gets the same answer", async () => {
+    const first = readSlip("camera", "ZAR");
+    const second = readSlip("library", "ZAR");
+    expect(second).toBe(first);
+    expect(await first).toEqual({ kind: "total", minor: 18450 });
+    expect(picker.launchCameraAsync).toHaveBeenCalledTimes(1);
+    expect(picker.launchImageLibraryAsync).not.toHaveBeenCalled();
+    expect(await readSlip("library", "ZAR")).toEqual({ kind: "total", minor: 18450 }); // and a new one once it's back
+  });
+
+  test("exact minor units in the group's own currency", async () => {
+    native.recogniseSlip.mockResolvedValue(total("TOTAL", "¥1,500"));
+    expect(await readSlip("library", "JPY")).toEqual({ kind: "total", minor: 1500 });
+    expect(await readSlip("library", "ZAR")).toEqual({ kind: "currency" });
+  });
+
+  test("a build without the reader opens nothing", async () => {
+    native.canReadSlips.mockReturnValue(false);
+    expect(await readSlip("camera", "ZAR")).toEqual({ kind: "unsupported" });
+    expect(picker.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+    expect(picker.launchCameraAsync).not.toHaveBeenCalled();
+  });
+
+  test("only a photo on this phone goes to the reader", async () => {
+    picker.launchImageLibraryAsync.mockResolvedValue({ canceled: false, assets: [{ uri: "content://media/external/images/1", width: 1, height: 1 }] });
+    await expect(readSlip("library", "ZAR")).rejects.toThrow();
+    expect(native.recogniseSlip).not.toHaveBeenCalled();
   });
 });
 

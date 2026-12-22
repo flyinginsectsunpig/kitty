@@ -33,6 +33,7 @@ import {
   type CheckoutSubmitter,
   type Destination,
 } from "./listCheckoutModel";
+import { SLIP_MESSAGES, slipMessage, type SlipRead, type SlipSource } from "./slipTotal";
 
 const money: CheckoutMoney = {
   parse: parseMoney,
@@ -78,8 +79,8 @@ type Props = {
   waitingTicks: number;
   /** The list version on screen: a new shop is checked against it. */
   shownVersion: number;
-  /** Reads the total off a photo of the slip; null when the person backed out. */
-  readSlip?: () => Promise<number | null>;
+  /** Reads the total off a photo of the slip, on the phone (readSlip.ts); absent in a build that can't. */
+  readSlip?: (from: SlipSource, currency: string) => Promise<SlipRead>;
   /** A fresh copy of the list, read on the way in. */
   onFresh: (detail: PlanResourceDetail) => void;
   onDone: (detail: PlanResourceDetail, shop: CheckoutReview) => void;
@@ -90,7 +91,9 @@ type Props = {
 /**
  * Done shopping (phase 4), inside the list screen: the ticked items, the total paid, and how it was paid, checked on a
  * review before one checkout request goes. Nothing is sent offline, with ticks still waiting, or against a list that
- * moved on; a shop without an answer can only be sent again as it was.
+ * moved on; a shop without an answer can only be sent again as it was. With `readSlip` (phase 5), the shopper may ask
+ * for the total to be read off a photo of the slip on the phone: it only ever fills the box, to be checked and corrected
+ * like any typed total, and a read that lands after the total was typed, reviewed or the form closed is let go.
  */
 export function ListCheckout(props: Props) {
   const { groupId, planId, plans, submitter, connected, waitingTicks, shownVersion, readSlip, onFresh, onDone, onGone, onClose } = props;
@@ -104,10 +107,16 @@ export function ListCheckout(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [scanning, setScanning] = useState(false);
+  // Reading the slip: asked for only once the shopper chooses camera or photo; one read out at a time.
+  const [asking, setAsking] = useState(false);
+  const scanOut = useRef(false);
+  // A read lands only while it's the latest: typing the total, reviewing or reloading the list since lets it go.
+  const slipRun = useRef(0);
   const alive = useRef(true);
   const latest = useRef(0);
 
   const load = useCallback(async () => {
+    slipRun.current += 1;
     const request = ++latest.current;
     const current = () => alive.current && request === latest.current;
     setCtx(null);
@@ -141,22 +150,37 @@ export function ListCheckout(props: Props) {
     setDraft((d) => ({ ...d, ...next }));
   };
 
-  const scan = async () => {
-    if (!readSlip || scanning || !ctx) return;
+  const scan = async (from: SlipSource) => {
+    if (!readSlip || scanOut.current || !ctx) return;
+    scanOut.current = true;
+    const run = ++slipRun.current;
+    const current = () => alive.current && run === slipRun.current;
+    const { currency } = ctx;
+    setAsking(false);
     setScanning(true);
     setError(null);
     try {
-      const total = await readSlip();
-      if (alive.current && total !== null) setDraft((d) => withScan(d, total, ctx.currency, money));
+      const read = await readSlip(from, currency);
+      if (!current()) return;
+      // Only ever into the box, still to be checked: never reviewed or recorded for the shopper.
+      if (read.kind === "total" && Number.isSafeInteger(read.minor) && read.minor > 0) setDraft((d) => withScan(d, read.minor, currency, money));
+      else setError(read.kind === "total" ? SLIP_MESSAGES.none : slipMessage(read, currency));
     } catch {
-      if (alive.current) setError("Couldn't read the slip. Type the total instead.");
+      if (current()) setError(SLIP_MESSAGES.failed);
     } finally {
+      scanOut.current = false;
       if (alive.current) setScanning(false);
     }
   };
 
+  const typeTotal = (amount: string) => {
+    slipRun.current += 1; // typed while a read was out: what was typed stands
+    change({ amount });
+  };
+
   const toReview = () => {
     if (!ctx) return;
+    slipRun.current += 1;
     const checked = review(ctx, draft, money);
     if ("error" in checked) return setError(checked.error);
     setError(null);
@@ -285,11 +309,25 @@ export function ListCheckout(props: Props) {
 
       <View style={styles.field}>
         <Text style={styles.small}>Total paid ({ctx.currency})</Text>
-        <AmountInput label="Total paid" currency={ctx.currency} value={draft.amount} onChange={(amount) => change({ amount })} style={styles.input} />
+        <AmountInput label="Total paid" currency={ctx.currency} value={draft.amount} onChange={typeTotal} style={styles.input} />
       </View>
-      {readSlip && <Button title="Read the slip" variant="secondary" onPress={() => void scan()} busy={scanning} />}
+      {readSlip && !asking && (
+        // Named while busy too, when the spinner replaces the title.
+        <Button title="Read the slip" accessibilityLabel="Read the slip" variant="secondary" onPress={() => !scanOut.current && setAsking(true)} busy={scanning} />
+      )}
+      {readSlip && asking && (
+        <View style={styles.field}>
+          <Text style={styles.small}>{SLIP_MESSAGES.privacy}</Text>
+          <Button title="Take a photo" accessibilityLabel="Take a photo of the slip" variant="secondary" onPress={() => void scan("camera")} />
+          <Button title="Choose a photo" accessibilityLabel="Choose a photo of the slip" variant="secondary" onPress={() => void scan("library")} />
+          <Button title="Not now" accessibilityLabel="Type the total instead" variant="secondary" onPress={() => setAsking(false)} />
+        </View>
+      )}
       {draft.scannedMinor !== null && (
-        <Checkbox label="I've checked this total against the slip" checked={draft.reviewed} onChange={(reviewed) => change({ reviewed })} />
+        <>
+          <Text style={styles.small}>{SLIP_MESSAGES.check}</Text>
+          <Checkbox label="I've checked this total against the slip" checked={draft.reviewed} onChange={(reviewed) => change({ reviewed })} />
+        </>
       )}
 
       <Text style={styles.small}>Paid by you</Text>

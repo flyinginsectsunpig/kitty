@@ -8,6 +8,7 @@ import {
   blocked, budgetScope, budgetsFor, checkoutContext, covers, createCheckoutSubmitter, MAX_SHARES, MESSAGES, newDraft, review, shareLine, sharePreview,
   sharesText, stale, summary, withScan,
 } from "../src/plans/listCheckoutModel.ts";
+import { MAX_SLIP_FRAGMENTS, SLIP_MESSAGES, slipAmount, slipMessage, slipRows, slipTotal } from "../src/plans/slipTotal.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real checkout model, over the real typed plan client, against a stub ledger.
 
@@ -153,6 +154,12 @@ describe("the module", () => {
     assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
   });
 
+  test("the slip's parser imports only types too", () => {
+    const code = source("../src/plans/slipTotal.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(|console\./);
+  });
+
   test("a submitter needs a way to send and to know it's online", () => {
     assert.throws(() => createCheckoutSubmitter(undefined), TypeError);
     assert.throws(() => createCheckoutSubmitter({ start: () => null }), TypeError);
@@ -277,6 +284,111 @@ describe("the review", () => {
     const shop = shopFor();
     assert.equal(stale(shop, V), false);
     assert.equal(stale(shop, V + 1), true);
+  });
+});
+
+describe("the slip's total (phase 5)", () => {
+  /** A few of the currency codes there are, as @kitty/money lists them, with words that aren't codes among the rows. */
+  const KNOWN = ["EUR", "GBP", "JPY", "NAD", "USD", "ZAR"];
+  const rand = (rows) => slipTotal(rows, "ZAR", 2, KNOWN);
+  const total = (minor) => ({ kind: "total", minor });
+  const piece = (text, x, y, h = 0.02) => ({ text, x, y, w: 0.2, h });
+
+  test("a till slip: the total, never the subtotal, tax, savings, cash or change", () => {
+    const rows = ["PICK N PAY FAMILY", "MILK 2L 29.99", "EGGS 18 130.44", "SUBTOTAL 160.43", "VAT 15% 24.07", "TOTAL SAVINGS R 10.00",
+      "TOTAL R 184.50", "CASH 200.00", "CHANGE 15.50", "TOTAL ITEMS 2"];
+    assert.deepEqual(rand(rows), total(18450));
+  });
+
+  test("labelled as the total in the ways slips say it", () => {
+    for (const row of ["TOTAL 184.50", "Total: R184,50", "GRAND TOTAL 184.50", "AMOUNT DUE 184.50", "BALANCE DUE R 184.50", "TOTAAL R184,50",
+      "TOTAL TO PAY 184.50", "TOTAL INCL VAT 184.50", "TOTAL (VAT INCL) 184.50", "TOTAL ZAR 184.50", "184.50 TOTAL"]) {
+      assert.deepEqual(rand([row]), total(18450), row);
+    }
+  });
+
+  test("no labelled total, or only rows that never are one: nothing", () => {
+    for (const rows of [[], ["MILK 29.99", "EGGS 45.99"], ["SUBTOTAL 160.43"], ["SUB-TOTAL 160.43", "SUB TOTAL 160.43"], ["CHANGE 15.50"],
+      ["TOTAL VAT 24.07"], ["CASH TENDERED 200.00"], ["TOTAL DISCOUNT 10.00"], ["NET TOTAL 160.43"], ["TOTAL"], ["BALANCE DUE 0.00"]]) {
+      assert.deepEqual(rand(rows), { kind: "none" }, JSON.stringify(rows));
+    }
+  });
+
+  test("two different totals, or a total row that isn't one clear amount: a conflict, never a guess", () => {
+    for (const rows of [["TOTAL 184.50", "AMOUNT DUE 190.00"], ["TOTAL 1 234,50"], ["TOTAL 2 184.50"], ["TOTAL 184.5"], ["TOTAL 184"],
+      ["TOTAL 18450"], ["TOTAL -184.50"], ["TOTAL 184.50-"], ["TOTAL (184.50)"], ["TOTAL 1,234,56.00"], ["TOTAL 1.234.567,891"],
+      ["TOTAL 184.50", "TOTAL 15%"]]) {
+      assert.deepEqual(rand(rows), { kind: "conflict" }, JSON.stringify(rows));
+    }
+  });
+
+  test("the same total said twice is still one", () => {
+    assert.deepEqual(rand(["TOTAL 184.50", "AMOUNT DUE R184,50", "BALANCE DUE 0.00"]), total(18450));
+  });
+
+  test("another currency anywhere on the slip, or against the total, proposes nothing", () => {
+    for (const rows of [["TOTAL $184.50"], ["MILK $2.99", "TOTAL 184.50"], ["TOTAL 184.50 USD"], ["TOTAL USD 184.50"], ["TOTAL €184,50"],
+      ["TOTAL £184.50"], ["TOTAL R$184,50"], ["TOTAL 184.50", "AMOUNT DUE EUR 184.50"]]) {
+      assert.deepEqual(rand(rows), { kind: "currency" }, JSON.stringify(rows));
+    }
+    assert.deepEqual(slipTotal(["TOTAL R 184.50"], "USD", 2, KNOWN), { kind: "currency" }, "R is rand");
+    assert.deepEqual(slipTotal(["TOTAL $184.50"], "NAD", 2, KNOWN), total(18450), "a dollar sign can be the group's own");
+    assert.deepEqual(slipTotal(["TOTAL 184.50 USD"], "USD", 2, KNOWN), total(18450));
+    assert.deepEqual(rand(["TOTAL PEN 184.50"]), total(18450), "a word that isn't in the list of codes isn't one");
+  });
+
+  test("exact minor units in the group's currency, as printed", () => {
+    assert.deepEqual(["0.01", "184.50", "184,50", "1,234.50", "1.234,50", "1234.50", "999,999,999,999.99"].map((a) => slipAmount(a, 2)),
+      [1, 18450, 18450, 123450, 123450, 123450, 99999999999999]);
+    assert.deepEqual(["184.5", "184.505", "184", "1,234,50", "1.234.50", "12,34.50", "1,2345.00", "1234567890123.00"].map((a) => slipAmount(a, 2)),
+      [null, null, null, null, null, null, null, null]);
+    assert.deepEqual(["1500", "1,500", "1.500"].map((a) => slipAmount(a, 0)), [1500, 1500, 1500]);
+    assert.deepEqual(["15.00", "1,50"].map((a) => slipAmount(a, 0)), [null, null]);
+    assert.deepEqual(slipTotal(["TOTAL ¥1,500"], "JPY", 0, KNOWN), total(1500));
+    assert.deepEqual(slipTotal(["TOTAL 1500.00"], "JPY", 0, KNOWN), { kind: "conflict" }, "decimals the yen doesn't have");
+    for (const [digits, code] of [[-1, "ZAR"], [1.5, "ZAR"], [2, "rand"], [2, ""]]) {
+      assert.deepEqual(slipTotal(["TOTAL 184.50"], code, digits, KNOWN), { kind: "none" }, `${code} ${digits}`);
+    }
+  });
+
+  test("the reader's pieces back into rows: a label and its amount on opposite sides are one row, top to bottom", () => {
+    const pieces = [
+      piece("R 184.50", 0.7, 0.505), piece("TOTAL", 0.05, 0.5),
+      piece("MILK", 0.05, 0.3), piece("29.99", 0.7, 0.302),
+      piece("CHANGE", 0.05, 0.7), piece("15.50", 0.7, 0.7),
+    ];
+    assert.deepEqual(slipRows(pieces), ["MILK 29.99", "TOTAL R 184.50", "CHANGE 15.50"]);
+    assert.deepEqual(rand(slipRows(pieces)), total(18450));
+    // A line apart is another row, so the amount under a label is never taken for its own.
+    assert.deepEqual(slipRows([piece("TOTAL", 0.05, 0.5), piece("184.50", 0.7, 0.52)]), ["TOTAL", "184.50"]);
+    assert.deepEqual(rand(slipRows([piece("TOTAL", 0.05, 0.5), piece("184.50", 0.7, 0.52)])), { kind: "none" });
+  });
+
+  test("anything else from the reader is ignored; more pieces than a slip has reads as nothing", () => {
+    assert.deepEqual(slipRows(null), []);
+    assert.deepEqual(slipRows("TOTAL 184.50"), []);
+    assert.deepEqual(slipRows([null, 7, { text: 5 }, { text: "TOTAL", x: Number.NaN, y: 0, w: 0, h: 1 }, piece("  ", 0, 0), piece("TOTAL 184.50", 0, 0.1, 0)]), []);
+    assert.deepEqual(slipRows([piece("  TOTAL\n 184.50 ", 0, 0.1)]), ["TOTAL 184.50"]);
+    const many = Array.from({ length: MAX_SLIP_FRAGMENTS + 1 }, (_, n) => piece(n === 0 ? "TOTAL 184.50" : "MILK 29.99", 0, n / 2000, 0.0001));
+    assert.deepEqual(slipRows(many), []);
+    assert.equal(slipRows(many.slice(0, MAX_SLIP_FRAGMENTS)).length, MAX_SLIP_FRAGMENTS);
+    assert.deepEqual(rand([null, 5, "TOTAL 184.50"]), total(18450));
+    assert.deepEqual(slipTotal("TOTAL 184.50", "ZAR", 2, KNOWN), { kind: "none" });
+  });
+
+  test("what the shopper is told after a read that proposed nothing", () => {
+    assert.equal(slipMessage(total(18450), "ZAR"), null);
+    assert.equal(slipMessage({ kind: "cancelled" }, "ZAR"), null);
+    assert.equal(slipMessage({ kind: "currency" }, "ZAR"), "The slip's total isn't in ZAR. Type the total in ZAR instead.");
+    for (const kind of ["none", "conflict", "denied", "unsupported"]) assert.equal(slipMessage({ kind }, "ZAR"), SLIP_MESSAGES[kind]);
+  });
+
+  test("a total read off the slip only fills the box: checked and correctable before the usual review", () => {
+    const ctx = context();
+    const read = rand(["SUBTOTAL 160.43", "TOTAL R 184.50", "CHANGE 15.50"]);
+    const scanned = withScan(draft({ amount: "" }), read.minor, ctx.currency, money);
+    assert.deepEqual(review(ctx, scanned, money), { error: MESSAGES.review });
+    assert.equal(review(ctx, { ...scanned, amount: "184,40", reviewed: true }, money).request.amountMinor, 18440);
   });
 });
 

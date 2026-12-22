@@ -1,0 +1,2 @@
+<!-- No permissions: the reader only opens photos the image picker already put in the app's own cache. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" />

@@ -7,10 +7,12 @@ import { AuthProvider } from "../src/auth/AuthProvider";
 import { LedgerProvider } from "../src/ledger";
 import { ListCheckout } from "../src/plans/ListCheckout";
 import { createCheckoutSubmitter, MESSAGES, type CheckoutSubmitter } from "../src/plans/listCheckoutModel";
+import { SLIP_MESSAGES, type SlipRead, type SlipSource } from "../src/plans/slipTotal";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
 
-// Done shopping on its own: the real form, model and typed plan client, over a fake ledger with mocked callbacks.
+// Done shopping on its own: the real form, model and typed plan client, over a fake ledger with mocked callbacks (the
+// slip reader among them: test/list-screen.test.tsx reads through the real one, to the native edge).
 
 const G = "11111111-1111-4111-8111-111111111111";
 const P = "22222222-2222-4222-8222-222222222222";
@@ -240,15 +242,34 @@ describe("the form", () => {
 });
 
 describe("the slip", () => {
-  test("its total fills the box, stays editable, and must be checked before the review", async () => {
+  const reader = (read: SlipRead = { kind: "total", minor: 21999 }) => jest.fn<Promise<SlipRead>, [SlipSource, string]>(async () => read);
+  /** A read that stays out until `land` gives its answer. */
+  const held = () => {
+    const out: { land: (read: SlipRead) => void } = { land: () => {} };
+    const readSlip = jest.fn<Promise<SlipRead>, [SlipSource, string]>(() => new Promise((r) => (out.land = r)));
+    return { readSlip, land: (read: SlipRead) => act(async () => out.land(read)) };
+  };
+  const checked = () => screen.getByRole("checkbox", { name: "I've checked this total against the slip" });
+  const box = () => screen.getByLabelText("Total paid").props.value;
+  async function readFrom(source = "Take a photo of the slip") {
+    await screen.findByText("2 ticked items");
+    await press("Read the slip");
+    await press(source);
+  }
+
+  test("asked for first and said to stay on the phone; its total fills the box, stays editable, and must be checked before the review", async () => {
     const server = shopServer();
-    const readSlip = jest.fn(async () => 21999);
+    const readSlip = reader();
     await open(server, { readSlip });
     await screen.findByText("2 ticked items");
     await press("Read the slip");
-    const checked = () => screen.getByRole("checkbox", { name: "I've checked this total against the slip" });
+    expect(screen.getByText(SLIP_MESSAGES.privacy)).toBeTruthy();
+    expect(readSlip).not.toHaveBeenCalled(); // nothing opens until the shopper picks camera or photo
+    await press("Take a photo of the slip");
     await waitFor(() => expect(checked()).not.toBeChecked());
-    expect(screen.getByLabelText("Total paid").props.value).toBe(R(21999));
+    expect(readSlip).toHaveBeenCalledWith("camera", "ZAR");
+    expect(box()).toBe(R(21999));
+    expect(screen.getByText(SLIP_MESSAGES.check)).toBeTruthy();
     await press("Review");
     expect(await screen.findByText(MESSAGES.review)).toBeTruthy();
     await total("219,90");
@@ -258,19 +279,130 @@ describe("the slip", () => {
     expect(checked()).toBeChecked();
     await press("Review");
     expect(await screen.findByRole("button", { name: `Record the shop: ${R(21990)}` })).toBeTruthy();
-    expect(server.checkouts()).toHaveLength(0);
+    expect(server.checkouts()).toHaveLength(0); // only the confirm sends it
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    expect(server.checkouts()[0]!.body).toMatchObject({ amountMinor: 21990, note: null });
   });
 
-  test("a slip that can't be read says so; backing out changes nothing", async () => {
-    const readSlip = jest.fn<Promise<number | null>, []>(async () => null).mockRejectedValueOnce(new Error("blurry"));
+  test("a chosen photo is read the same way; not now reads nothing", async () => {
+    const readSlip = reader();
     await open(shopServer(), { readSlip });
     await screen.findByText("2 ticked items");
     await press("Read the slip");
-    expect(await screen.findByText("Couldn't read the slip. Type the total instead.")).toBeTruthy();
-    await press("Read the slip");
-    await waitFor(() => expect(readSlip).toHaveBeenCalledTimes(2));
+    await press("Type the total instead");
+    expect(screen.queryByText(SLIP_MESSAGES.privacy)).toBeNull();
+    expect(readSlip).not.toHaveBeenCalled();
+    await readFrom("Choose a photo of the slip");
+    await waitFor(() => expect(box()).toBe(R(21999)));
+    expect(readSlip).toHaveBeenCalledWith("library", "ZAR");
+  });
+
+  test.each<[string, SlipRead, string]>([
+    ["no total", { kind: "none" }, SLIP_MESSAGES.none],
+    ["two totals", { kind: "conflict" }, SLIP_MESSAGES.conflict],
+    ["another currency", { kind: "currency" }, "The slip's total isn't in ZAR. Type the total in ZAR instead."],
+    ["the camera refused", { kind: "denied" }, SLIP_MESSAGES.denied],
+    ["a build that can't read", { kind: "unsupported" }, SLIP_MESSAGES.unsupported],
+    ["a total that isn't a usable amount", { kind: "total", minor: 1.5 }, SLIP_MESSAGES.none],
+  ])("%s: says so, proposes nothing, and the total is typed as usual", async (_, read, message) => {
+    const server = shopServer();
+    await open(server, { readSlip: reader(read) });
+    await readFrom();
+    expect(await screen.findByText(message)).toBeTruthy();
+    expect(box()).toBe("");
     expect(screen.queryByRole("checkbox")).toBeNull();
-    expect(screen.getByLabelText("Total paid").props.value).toBe("");
+    await total("184,50");
+    await press("Review");
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    expect(server.checkouts()[0]!.body.amountMinor).toBe(18450);
+  });
+
+  test("a slip that can't be read says so; backing out changes nothing", async () => {
+    const readSlip = reader({ kind: "cancelled" }).mockRejectedValueOnce(new Error("blurry"));
+    await open(shopServer(), { readSlip });
+    await readFrom();
+    expect(await screen.findByText(SLIP_MESSAGES.failed)).toBeTruthy();
+    await press("Read the slip");
+    await press("Take a photo of the slip");
+    await waitFor(() => expect(readSlip).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.queryByText(SLIP_MESSAGES.failed)).toBeNull());
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(box()).toBe("");
+  });
+
+  test("one read at a time: while it's out, another can't start", async () => {
+    const { readSlip, land } = held();
+    await open(shopServer(), { readSlip });
+    await readFrom();
+    expect(button("Read the slip")).toBeBusy();
+    await press("Read the slip");
+    expect(screen.queryByText(SLIP_MESSAGES.privacy)).toBeNull();
+    await land({ kind: "total", minor: 5000 });
+    expect(readSlip).toHaveBeenCalledTimes(1);
+    expect(box()).toBe(R(5000));
+    expect(button("Read the slip")).not.toBeBusy();
+  });
+
+  test("a read that lands after the total was typed or reviewed is let go", async () => {
+    const typed = held();
+    await open(shopServer(), { readSlip: typed.readSlip });
+    await readFrom();
+    await total("184,50");
+    await typed.land({ kind: "total", minor: 21999 });
+    expect(box()).toBe(R(18450));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    await screen.unmount();
+
+    const reviewing = held();
+    await open(shopServer(), { readSlip: reviewing.readSlip });
+    await readFrom();
+    await total("184,50");
+    await press("Review");
+    await reviewing.land({ kind: "total", minor: 21999 });
+    await press("Back");
+    expect(box()).toBe(R(18450));
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  test("a read that lands after the form closed changes nothing and sends nothing", async () => {
+    const server = shopServer();
+    const { readSlip, land } = held();
+    const { props } = await open(server, { readSlip });
+    await readFrom();
+    await screen.unmount();
+    await land({ kind: "total", minor: 21999 });
+    expect(server.checkouts()).toHaveLength(0);
+    expect(props.onDone).not.toHaveBeenCalled();
+  });
+
+  test("offline once open: the slip still reads on the phone, and the shop waits for a connection", async () => {
+    const server = shopServer();
+    const { rerender } = await open(server, { readSlip: reader() });
+    await screen.findByText("2 ticked items");
+    await rerender({ connected: false });
+    await readFrom();
+    await waitFor(() => expect(box()).toBe(R(21999)));
+    await fireEvent.press(checked());
+    await press("Review");
+    await press(record);
+    expect(await screen.findByText(MESSAGES.offline)).toBeTruthy();
+    expect(server.checkouts()).toHaveLength(0);
+  });
+
+  test("reading asks Kitty for nothing: only the form's own reads go", async () => {
+    const server = shopServer();
+    await open(server, { readSlip: reader() });
+    await readFrom();
+    await waitFor(() => expect(box()).toBe(R(21999)));
+    expect(server.calls.map((c) => c.method)).toEqual(["GET", "GET", "GET"]);
+  });
+
+  test("without a reader: no slip to read, the total typed as before", async () => {
+    await open(shopServer());
+    await screen.findByText("2 ticked items");
+    expect(screen.queryByRole("button", { name: "Read the slip" })).toBeNull();
   });
 });
 
