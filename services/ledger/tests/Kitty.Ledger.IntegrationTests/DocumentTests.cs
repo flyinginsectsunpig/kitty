@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.TestHost;
 using System.Net;
+using System.Text.Json;
 using Kitty.Ledger.Features.Documents;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Kitty.Ledger.IntegrationTests;
@@ -143,23 +145,92 @@ public class DocumentTests(LedgerApiFactory factory)
     }
 
     [Theory]
-    [InlineData("reject", 400)]
-    [InlineData("unavailable", 503)]
-    [InlineData("timeout", 503)]
-    public async Task Failed_inspection_never_publishes_a_file(string outcome, int status)
+    [InlineData("expense", "reject", 400)]
+    [InlineData("expense", "unavailable", 503)]
+    [InlineData("expense", "timeout", 503)]
+    [InlineData("bill", "reject", 400)]
+    [InlineData("bill", "unavailable", 503)]
+    [InlineData("bill", "timeout", 503)]
+    public async Task Failed_inspection_never_publishes_a_file(string kind, string outcome, int status)
     {
         await using var isolated = factory.WithWebHostBuilder(b => b.ConfigureTestServices(services =>
             services.AddSingleton<IDocumentInspection>(new TestDocumentInspection(outcome))));
         var owner = factory.NewUser("Owner");
         var group = await owner.CreateGroupAsync();
         var me = group.Members.Single().Id;
-        var expense = await owner.SpendAsync(group.Id, 1000, me, [me], "Milk", new(2026, 12, 3));
-        var url = $"/groups/{group.Id}/documents/expense/{expense}";
-        var doc = new DocumentUpload(Guid.NewGuid(), 0, Photo, false);
+        var parent = kind == "bill" ? await BillAsync(owner, group.Id)
+            : await owner.SpendAsync(group.Id, 1000, me, [me], "Milk", new(2026, 12, 3));
+        var url = $"/groups/{group.Id}/documents/{kind}/{parent}";
         using var client = isolated.CreateClient();
         client.DefaultRequestHeaders.Authorization = owner.DefaultRequestHeaders.Authorization;
-        Assert.Equal(status, (int)(await client.PostJsonAsync(url, doc)).StatusCode);
+        foreach (var shared in new[] { false, true })
+            Assert.Equal(status, (int)(await client.PostJsonAsync(url, new DocumentUpload(Guid.NewGuid(), 0, Photo, shared))).StatusCode);
         Assert.Empty((await (await owner.GetAsync(url, Ct)).ReadAsync<FolderDto>()).Documents);
+        await using var scope = factory.Services.CreateAsyncScope();
+        Assert.False(await scope.ServiceProvider.GetRequiredService<Kitty.Ledger.Data.LedgerDbContext>().SupportingDocuments
+            .AnyAsync(d => d.ParentId == parent, Ct));
+    }
+
+    [Fact]
+    public async Task Bill_invoice_stays_private_unless_shared_and_only_the_bills_people_attach()
+    {
+        var owner = factory.NewUser("Owner");
+        var member = factory.NewUser("Member");
+        var stranger = factory.NewUser("Stranger");
+        var g = (await owner.CreateGroupAsync("Bills")).Id;
+        await member.JoinAsync(owner, g);
+        var bill = await BillAsync(owner, g);
+        var url = $"/groups/{g}/documents/bill/{bill}";
+        var folder = await (await member.GetAsync(url, Ct)).ReadAsync<FolderDto>();
+        Assert.False(folder.CanUpload);
+        Assert.False(folder.CanRespond);
+        Assert.Empty(folder.Documents);
+        Assert.Equal(HttpStatusCode.NotFound, (await member.PostJsonAsync(url, new DocumentUpload(Guid.NewGuid(), 0, Photo, true))).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync(url, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.PostJsonAsync(url, new DocumentUpload(Guid.NewGuid(), 0, Photo, true))).StatusCode);
+        // A bill has no recipient, so naming one is a stale audience.
+        Assert.Equal(HttpStatusCode.Conflict, (await owner.PostJsonAsync(url,
+            new DocumentUpload(Guid.NewGuid(), 0, Photo, false, ExpectedRecipientId: (await member.MeAsync()).Id))).StatusCode);
+
+        var mine = new DocumentUpload(Guid.NewGuid(), 0, Photo, false);
+        (await owner.PostJsonAsync(url, mine)).EnsureSuccessStatusCode();
+        Assert.Empty((await (await member.GetAsync(url, Ct)).ReadAsync<FolderDto>()).Documents);
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync($"{url}/{mine.Id}", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{url}/{mine.Id}", Ct)).StatusCode);
+        var own = Assert.Single((await (await owner.GetAsync(url, Ct)).ReadAsync<FolderDto>()).Documents);
+        Assert.False(own.GroupVisible);
+        Assert.True(own.CanWithdraw);
+
+        var shared = new DocumentUpload(Guid.NewGuid(), 0, Photo, true);
+        (await owner.PostJsonAsync(url, shared)).EnsureSuccessStatusCode();
+        var seen = Assert.Single((await (await member.GetAsync(url, Ct)).ReadAsync<FolderDto>()).Documents);
+        Assert.Equal(shared.Id, seen.Id);
+        Assert.True(seen.GroupVisible);
+        Assert.False(seen.CanWithdraw);
+        var copy = await member.GetAsync($"{url}/{shared.Id}", Ct);
+        Assert.True(copy.Headers.CacheControl?.NoStore);
+        Assert.NotEmpty((await copy.ReadAsync<DocumentContent>()).Content);
+        Assert.Equal(HttpStatusCode.NotFound, (await stranger.GetAsync($"{url}/{shared.Id}", Ct)).StatusCode);
+        Assert.Equal(2, (await (await owner.GetAsync(url, Ct)).ReadAsync<FolderDto>()).Documents.Length);
+
+        Assert.Equal(HttpStatusCode.NotFound, (await member.DeleteAsync($"{url}/{shared.Id}?version=0", null)).StatusCode);
+        (await owner.DeleteAsync($"{url}/{shared.Id}?version=0", null)).EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NotFound, (await member.GetAsync($"{url}/{shared.Id}", Ct)).StatusCode);
+        Assert.Empty((await (await member.GetAsync(url, Ct)).ReadAsync<FolderDto>()).Documents);
+    }
+
+    // A one-off bill created by owner; its creator may attach invoices.
+    private static async Task<Guid> BillAsync(HttpClient owner, Guid group)
+    {
+        var plans = $"/groups/{group}/plans";
+        var version = (await (await owner.GetAsync(plans, Ct)).ReadAsync<JsonElement>()).GetProperty("version").GetInt32();
+        var due = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(2)).AddDays(5); // the ledger's planning day runs at UTC+2
+        var created = await owner.PostJsonAsync(plans, new
+        {
+            id = Guid.NewGuid(), version, kind = "bill", title = "Power", category = "utilities", targetMinor = 9000L, dueOn = due
+        });
+        Assert.True(created.StatusCode == HttpStatusCode.Created, await created.Content.ReadAsStringAsync(Ct));
+        return (await created.ReadAsync<JsonElement>()).GetProperty("plan").GetProperty("id").GetGuid();
     }
 }
 

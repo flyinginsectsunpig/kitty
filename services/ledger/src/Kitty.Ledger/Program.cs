@@ -81,7 +81,9 @@ builder.Services.AddScoped<PlanningCalendar>();
 builder.Services.AddHostedService<PlanningWorker>();
 builder.Services.AddSingleton<DocumentStorage>();
 builder.Services.AddSingleton<IDocumentInspection, DocumentInspection>();
-builder.Services.AddSingleton<IDocumentScanner, LocalDocumentScanner>();
+// Chosen once at start-up, so a bad Documents:UseLocalClamAv value fails here rather than on an upload.
+builder.Services.AddSingleton<IDocumentScanner>(new LocalDocumentScanner(
+    LocalDocumentScanner.UsesClamAv(builder.Configuration, builder.Environment, OperatingSystem.IsWindows())));
 builder.Services.AddHostedService<DocumentCleanup>();
 builder.Services.AddHostedService<ReceiptBlobsSetup>();
 builder.Services.AddHostedService<Kitty.Ledger.Features.Scans.ScanCleanup>();

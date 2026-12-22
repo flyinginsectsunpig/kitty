@@ -13,37 +13,72 @@ public interface IDocumentScanner
     Task<bool> CleanAsync(byte[] bytes, CancellationToken ct);
 }
 
-// Only a local scanner may receive financial data. No remote fallback or allow-on-error.
-public sealed class LocalDocumentScanner : IDocumentScanner
+// Only a local scanner may receive financial data. No remote fallback, allow-on-error or switching scanner on failure.
+// ClamAV on loopback, or AMSI when clamAv is false (Windows only). clamAvPort and limit exist for tests.
+public sealed class LocalDocumentScanner(bool clamAv, int clamAvPort = 3310, TimeSpan? limit = null) : IDocumentScanner
 {
+    private readonly TimeSpan _limit = limit ?? TimeSpan.FromSeconds(8);
+
+    // ClamAV everywhere but Windows. Windows keeps AMSI unless a Development host sets Documents:UseLocalClamAv=true
+    // to use a ClamAV daemon it already runs on loopback. Any other environment ignores the setting.
+    public static bool UsesClamAv(IConfiguration config, IHostEnvironment env, bool windows) =>
+        !windows || (env.IsDevelopment() && config.GetValue<bool>("Documents:UseLocalClamAv"));
+
     public async Task<bool> CleanAsync(byte[] bytes, CancellationToken ct)
     {
-        if (OperatingSystem.IsWindows()) return WindowsDocumentScanner.Clean(bytes);
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(8));
+        if (!clamAv) return WindowsDocumentScanner.Clean(bytes);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(_limit);
         using var client = new TcpClient();
+        bool? verdict;
         try
         {
-            await client.ConnectAsync(IPAddress.Loopback, 3310, limit.Token);
+            await client.ConnectAsync(IPAddress.Loopback, clamAvPort, deadline.Token);
             await using var stream = client.GetStream();
-            await stream.WriteAsync("zINSTREAM\0"u8.ToArray(), limit.Token);
+            await stream.WriteAsync("zINSTREAM\0"u8.ToArray(), deadline.Token);
             byte[] size = new byte[4];
             for (var offset = 0; offset < bytes.Length; offset += 65536)
             {
                 var count = Math.Min(65536, bytes.Length - offset);
                 BinaryPrimitives.WriteInt32BigEndian(size, count);
-                await stream.WriteAsync(size, limit.Token);
-                await stream.WriteAsync(bytes.AsMemory(offset, count), limit.Token);
+                await stream.WriteAsync(size, deadline.Token);
+                await stream.WriteAsync(bytes.AsMemory(offset, count), deadline.Token);
             }
-            await stream.WriteAsync(new byte[4], limit.Token);
-            byte[] reply = new byte[11];
-            await stream.ReadExactlyAsync(reply, limit.Token);
-            return reply.AsSpan().SequenceEqual("stream: OK\0"u8);
+            await stream.WriteAsync(new byte[4], deadline.Token);
+            verdict = await ReplyAsync(stream, deadline.Token) is { } reply ? Verdict(reply) : null;
         }
         catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException && !ct.IsCancellationRequested)
         {
-            throw new IOException("Local document scanner unavailable.", ex);
+            throw Unavailable(ex);
         }
+        // An error reply ("... ERROR", a size limit, anything unexpected) is an outage, not a verdict on the file.
+        return verdict ?? throw Unavailable(null);
+    }
+
+    // Fixed text only: never the reply, a signature name or the file.
+    private static IOException Unavailable(Exception? inner) => new("Local document scanner unavailable.", inner);
+
+    // clamd ends a z-command reply with NUL. Read at most 1 KiB of it.
+    private static async Task<byte[]?> ReplyAsync(NetworkStream stream, CancellationToken ct)
+    {
+        var reply = new byte[1024];
+        var length = 0;
+        while (length < reply.Length)
+        {
+            var read = await stream.ReadAsync(reply.AsMemory(length), ct);
+            if (read == 0) return null;
+            var end = Array.IndexOf(reply, (byte)0, length, read);
+            if (end >= 0) return reply[..end];
+            length += read;
+        }
+        return null;
+    }
+
+    private static bool? Verdict(ReadOnlySpan<byte> reply)
+    {
+        if (reply.SequenceEqual("stream: OK"u8)) return true;
+        if (reply.StartsWith("stream: "u8) && reply.EndsWith(" FOUND"u8)) return false;
+        return null;
     }
 }
 

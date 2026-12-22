@@ -8,7 +8,8 @@ const OPTIONS: ImagePicker.ImagePickerOptions = {
   mediaTypes: ["images"], quality: 1, exif: false, base64: false, allowsEditing: false, allowsMultipleSelection: false,
 };
 
-let out: Promise<SlipRead> | null = null;
+/** A read is out on this phone: its picker, permission prompt or recogniser. */
+let out = false;
 
 /** This build can read a slip: false in one without the native reader, where the total is only ever typed. */
 export const slipReading = canReadSlips;
@@ -16,16 +17,17 @@ export const slipReading = canReadSlips;
 /**
  * Phase 5: the total on a photo of the slip, read on the phone (slipTotal.ts), only once the shopper asks, from the
  * camera (asking for it first) or a photo they choose. Nothing is uploaded, logged or kept: the reader deletes the
- * picker's copy once it's read. One read at a time: a second tap while one is out gets the same answer. Throws when the
- * photo can't be read at all.
+ * picker's copy once it's read. One read at a time: an ask while one is out is cancelled straight away, opening nothing,
+ * and never gets the other's photo, currency or answer. Throws when the photo can't be read at all.
  */
-export function readSlip(from: SlipSource, currency: string): Promise<SlipRead> {
-  if (out) return out;
-  const read = run(from, currency).finally(() => {
-    if (out === read) out = null;
-  });
-  out = read;
-  return read;
+export async function readSlip(from: SlipSource, currency: string): Promise<SlipRead> {
+  if (out) return { kind: "cancelled" };
+  out = true;
+  try {
+    return await run(from, currency);
+  } finally {
+    out = false;
+  }
 }
 
 async function run(from: SlipSource, currency: string): Promise<SlipRead> {

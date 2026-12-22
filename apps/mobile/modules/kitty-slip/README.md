@@ -10,10 +10,15 @@ usual checkout confirmation.
 
 ## What it does and doesn't do
 
-`recognise(uri)` takes a `file://` photo that the image picker just put in the app's own cache. It refuses anything
-else: another scheme, a file outside the cache (symlinks and `..` resolved first), an empty file, or one over 40 MB or
-120 megapixels. The photo is decoded at most 3000 px on its longest side, turned upright from its EXIF, and recognised.
-The photo is deleted once it's read, whether reading worked or not. Nothing else is deleted.
+`recognise(uri)` takes a `file://` photo that the image picker just put in its own folder in the app's cache
+(`cache/ImagePicker` on Android, `Library/Caches/ImagePicker` on iOS). It refuses anything else, and reads and deletes
+nothing: another scheme, a file outside that folder (symlinks and `..` resolved first), or a folder. A file inside it
+that's empty, over 40 MB or 120 megapixels, or can't be decoded is refused too, and deleted. A readable photo is
+decoded at most 3000 px on its longest side, turned upright from its EXIF, and recognised. The picker's copy is deleted
+once it's been handled, whether reading worked, failed or never started. Nothing else is deleted.
+
+`src/plans/readSlip.ts` runs one read at a time on the phone. An ask while one is out, from any form, is answered
+`cancelled` straight away. It opens no picker and never gets the other read's photo, currency or answer.
 
 It returns each line of text with its box as fractions of the upright photo, from the top left, and at most 1001 lines.
 `src/plans/slipTotal.ts` puts the lines back into rows and decides the total. It proposes one only for a row labelled as
@@ -39,11 +44,13 @@ shows no "Read the slip" button, and the total is typed as before.
   unmounted reads, one read at a time, and offline.
 - `jest test/list-screen.test.tsx` goes through the real list screen, form and `src/plans/readSlip.ts`, with only
   `expo-image-picker` and this module mocked. It covers the camera and library, permission denied, cancel, an
-  unsupported build, closing mid-read, and that only the checkout reaches the ledger.
+  unsupported build, closing mid-read, an ask while another read is out (cancelled, never the other's answer, freed
+  after a failure too), and that only the checkout reaches the ledger.
 
 The native code is compiled and tested on devices separately. On a device, check that:
 
 1. a camera photo and a library photo of a slip both propose its total;
-2. the picker's copy under `cache/ImagePicker` (Android) or `Library/Caches/ImagePicker` (iOS) is gone afterwards;
+2. the picker's copy under `cache/ImagePicker` (Android) or `Library/Caches/ImagePicker` (iOS) is gone afterwards,
+   including after a photo that can't be read (a non-image file, or one over 40 MB), and other cache files stay;
 3. a photo with EXIF rotation reads upright;
 4. airplane mode doesn't change any of this.

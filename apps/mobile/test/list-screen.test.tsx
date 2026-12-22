@@ -984,6 +984,35 @@ describe("reading the slip", () => {
     expect(checked()).toBeNull();
     expect(checkouts(server)).toHaveLength(0);
   });
+
+  test("opened again while the last read is still out: a new ask is let go quietly and never filled from the old photo", async () => {
+    let land!: (fragments: unknown) => void;
+    native.recogniseSlip.mockReturnValueOnce(new Promise((r) => (land = r)));
+    const server = listServer();
+    await openShop(server);
+    await press("Read the slip");
+    await press("Take a photo of the slip");
+    await waitFor(() => expect(native.recogniseSlip).toHaveBeenCalledTimes(1));
+    await press("Cancel");
+
+    await press("Done shopping");
+    await screen.findByLabelText("Total paid");
+    await press("Read the slip");
+    await press("Choose a photo of the slip");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Read the slip" })).not.toBeBusy());
+    expect(picker.launchImageLibraryAsync).not.toHaveBeenCalled();
+    expect(screen.queryByText(SLIP_MESSAGES.failed)).toBeNull();
+    await act(async () => land(SHOP));
+    expect(amount().props.value).toBe("");
+    expect(checked()).toBeNull();
+
+    await press("Read the slip");
+    await press("Choose a photo of the slip");
+    await waitFor(() => expect(amount().props.value).toBe(R(18450))); // its own photo, once the old read was back
+    expect(picker.launchImageLibraryAsync).toHaveBeenCalledTimes(1);
+    expect(native.recogniseSlip).toHaveBeenCalledTimes(2);
+    expect(checkouts(server)).toHaveLength(0);
+  });
 });
 
 describe("the slip reader", () => {
@@ -1000,14 +1029,33 @@ describe("the slip reader", () => {
     native.recogniseSlip.mockReset().mockResolvedValue(total("TOTAL", "R 184,50"));
   });
 
-  test("one read at a time on the phone: a second ask while one is out gets the same answer", async () => {
+  test("one read at a time on the phone: an ask while one is out is cancelled, never handed the other's answer", async () => {
+    let land!: (fragments: unknown) => void;
+    native.recogniseSlip.mockReturnValueOnce(new Promise((r) => (land = r)));
     const first = readSlip("camera", "ZAR");
-    const second = readSlip("library", "ZAR");
-    expect(second).toBe(first);
+    const second = readSlip("library", "JPY"); // another form, in another currency
+    expect(second).not.toBe(first);
+    expect(await second).toEqual({ kind: "cancelled" });
+    expect(picker.launchImageLibraryAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(native.recogniseSlip).toHaveBeenCalledTimes(1));
+    expect(await readSlip("library", "JPY")).toEqual({ kind: "cancelled" }); // still out while it's being recognised
+    land(total("TOTAL", "R 184,50"));
     expect(await first).toEqual({ kind: "total", minor: 18450 });
     expect(picker.launchCameraAsync).toHaveBeenCalledTimes(1);
-    expect(picker.launchImageLibraryAsync).not.toHaveBeenCalled();
-    expect(await readSlip("library", "ZAR")).toEqual({ kind: "total", minor: 18450 }); // and a new one once it's back
+    expect(native.recogniseSlip.mock.calls).toEqual([[PHOTO]]);
+    native.recogniseSlip.mockResolvedValue(total("TOTAL", "¥1,500"));
+    expect(await readSlip("library", "JPY")).toEqual({ kind: "total", minor: 1500 }); // its own read once the first is back
+  });
+
+  test("a read that fails frees the reader, and an ask made meanwhile is cancelled rather than handed the failure", async () => {
+    picker.launchImageLibraryAsync.mockResolvedValueOnce({ canceled: false, assets: [{ uri: "content://media/external/images/1", width: 1, height: 1 }] });
+    const failing = expect(readSlip("library", "ZAR")).rejects.toThrow();
+    expect(await readSlip("camera", "ZAR")).toEqual({ kind: "cancelled" });
+    await failing;
+    expect(picker.requestCameraPermissionsAsync).not.toHaveBeenCalled();
+    native.recogniseSlip.mockRejectedValueOnce(new Error("ERR_SLIP_IMAGE"));
+    await expect(readSlip("library", "ZAR")).rejects.toThrow();
+    expect(await readSlip("library", "ZAR")).toEqual({ kind: "total", minor: 18450 });
   });
 
   test("exact minor units in the group's own currency", async () => {
