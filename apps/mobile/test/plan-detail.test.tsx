@@ -1,9 +1,11 @@
 import type { Schemas } from "@kitty/api-client";
 import type { PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import type { ReactNode } from "react";
+import { Dimensions, StyleSheet } from "react-native";
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
+import { unbroken } from "../src/groups/HouseholdFridge";
 import { LedgerProvider } from "../src/ledger";
 import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { PlanDetail } from "../src/plans/PlanDetail";
@@ -2659,6 +2661,218 @@ describe("who paid what on a bill", () => {
     expect(await screen.findByRole("header", { name: title })).toBeTruthy();
     expect(heading()).toBeNull();
     expect(payers()).toEqual([]);
+  });
+});
+
+describe("the details on any phone and at any text size", () => {
+  const usual = { window: Dimensions.get("window"), screen: Dimensions.get("screen") };
+  /** The phone `width` points across with its text at `fontScale` (1 is 100%), as when it's turned or its settings change. */
+  const phone = (width: number, fontScale: number) =>
+    act(async () => Dimensions.set({ window: { ...usual.window, width, fontScale }, screen: { ...usual.screen, width, fontScale } }));
+  afterEach(() => act(async () => Dimensions.set(usual)));
+  const INSET = 33; // the screen's padding and a card's border and padding, each side
+  const BUTTON = 17; // a button's border and padding inside the card, each side
+  const WIDTHS = [320, 360, 393, 430];
+  const SCALES = [1, 1.6, 2];
+  const LONG = "Bartholomew Fitzgerald-Montgomery the Third of Upper Walmer";
+  /** The ledger's largest amount (SplitCalculator.MaxTotalMinor): R 100 000 000,00, the widest figure it can hand over. */
+  const MAX = 10_000_000_000;
+
+  type Host = { type?: unknown; props: Record<string, unknown>; children?: (Host | string)[] | null };
+  type Line = { text: string; size: number; props: Record<string, unknown> };
+  /** Every run of text on screen as it's set: its words, its size, and how it's kept to fit. */
+  function lines(node: Host = screen.root as unknown as Host, out: Line[] = []): Line[] {
+    const kids = node.children ?? [];
+    if (node.type === "Text" && kids.every((k) => typeof k === "string")) {
+      out.push({ text: kids.join(""), size: (StyleSheet.flatten(node.props.style as never) as { fontSize?: number } | undefined)?.fontSize ?? 14, props: node.props });
+      return out;
+    }
+    for (const k of kids) if (typeof k !== "string") lines(k, out);
+    return out;
+  }
+  const figured = () => lines().filter((l) => /R\s\d/.test(l.text));
+  const kept = (props: Record<string, unknown>) => props.numberOfLines === 1 && props.adjustsFontSizeToFit === true;
+
+  /**
+   * Every line with a figure in it that would split at `width` and `scale`: its widest figure or word too wide for a card
+   * (a button's title, for its own padding), neither kept whole on one line nor grown only as far as it fits.
+   */
+  function split(width: number, scale: number, card = width - 2 * INSET) {
+    return figured().filter(({ text, size, props }) => {
+      const room = text.startsWith("Confirm ") ? card - 2 * BUTTON : card;
+      const widest = unbroken(text, size);
+      if (widest * scale <= room || kept(props)) return false;
+      const most = props.maxFontSizeMultiplier as number | undefined;
+      return !(most !== undefined && most < scale && widest * most <= room + 0.01);
+    }).map((l) => l.text);
+  }
+  const facts = () => screen.queryAllByTestId("fact");
+  const beside = (fact: ReturnType<typeof facts>[number]) => (StyleSheet.flatten(fact.props.style) as { flexDirection?: string }).flexDirection === "row";
+  const readOut = () => [...facts(), ...screen.queryAllByTestId("pot-person"), ...screen.queryAllByTestId("bill-payer")].map((e) => e.props.accessibilityLabel as string);
+  const layout = (width: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width, height: 120 } } });
+
+  test("320-430 points at 100%, 160% and 200%: a pot's figures, sums and people whole wherever they're set; side by side and at full size as designed at 100%; read out the same", async () => {
+    const server = planServer(pot({ custody: "holder", holderId: BOB, usedMinor: 250000, remainingMinor: 900000, pledgedMinor: 20000,
+      askPerMemberMinor: 200000, askLeftMinor: 0, dueOn: "2099-03-01" }));
+    server.state.members = [member(ME, "Alice"), member(BOB, LONG)];
+    server.state.activity = [
+      event({ action: "pledge", actorId: ME, amountMinor: 20000 }),
+      event({ action: "spend", actorId: BOB, amountMinor: 50000 }),
+      event({ action: "refund", actorId: BOB, amountMinor: 30000, memberId: CAT }),
+      event({ action: "deposit", actorId: CAT, amountMinor: 100000, memberId: BOB }),
+      event({ action: "deposit", actorId: BOB, amountMinor: 30000, memberId: BOB }),
+      event({ action: "deposit", actorId: ME, amountMinor: 200000, memberId: BOB }),
+    ];
+    await phone(393, 1);
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    const said = readOut();
+    expect(said).toContain(`Kept by: ${LONG}`);
+    expect(said).toContain(`Held now, by ${LONG}: ${R(250000)}`);
+    for (const width of WIDTHS) {
+      for (const scale of SCALES) {
+        await phone(width, scale);
+        expect({ width, scale, split: split(width, scale) }).toEqual({ width, scale, split: [] });
+        expect(readOut()).toEqual(said);
+        if (scale !== 1) continue;
+        // As designed: each figure on the right of its label, nothing made smaller or held back from the phone's text size.
+        const money = facts().filter((f) => /: R\s\d/.test(f.props.accessibilityLabel) && !f.props.accessibilityLabel.includes(LONG));
+        expect(money.length).toBeGreaterThan(5);
+        expect({ width, stacked: money.filter((f) => !beside(f)).map((f) => f.props.accessibilityLabel) }).toEqual({ width, stacked: [] });
+        expect(figured().filter((l) => l.props.numberOfLines !== undefined || l.props.maxFontSizeMultiplier !== undefined).map((l) => l.text)).toEqual([]);
+      }
+    }
+    // A long name keeps its whole self, over the label it goes with rather than squeezed beside it.
+    const named = screen.getAllByText(LONG);
+    expect(named.length).toBeGreaterThan(1); // who keeps it, and who put in what
+    for (const name of named) expect([name.props.numberOfLines, name.props.adjustsFontSizeToFit]).toEqual([undefined, undefined]);
+    expect(beside(screen.getByLabelText(`Kept by: ${LONG}`))).toBe(false);
+  }, 15_000);
+
+  test("the largest figure the ledger keeps, on a 280-point screen at 200%: the headline kept whole, smaller; facts over their labels; payments and history growing only as far as their figures fit; the card's own width decides once measured", async () => {
+    const server = planServer(bill({ targetMinor: MAX, usedMinor: MAX, remainingMinor: 0, closed: true }));
+    server.state.activity = [
+      event({ itemId: BILL, action: "pay", actorId: ME, amountMinor: MAX, date: "2026-12-10", sourceId: "66666666-6666-4666-8666-666666666661" }),
+    ];
+    await phone(280, 2);
+    await mount(server);
+    await opened(server, "Electricity");
+    const label = `Electricity, Paid, ${R(MAX)} paid`;
+    const said = readOut();
+    expect(said).toContain(`Bill: ${R(MAX)}`); // the exact figure, every digit, read out as one with its label
+    expect(split(280, 2)).toEqual([]);
+    expect(kept(within(headline(label)).getByText(R(MAX)).props)).toBe(true);
+    const total = screen.getByLabelText(`Bill: ${R(MAX)}`);
+    expect(beside(total)).toBe(false);
+    expect(kept(within(total).getByText(R(MAX)).props)).toBe(true);
+    const paid = screen.getByText(`${R(MAX)} on 10 Dec 2026, recorded as an expense`).props;
+    expect(paid.numberOfLines).toBeUndefined(); // words still wrap between them
+    expect(paid.maxFontSizeMultiplier).toBeGreaterThan(1);
+    expect(paid.maxFontSizeMultiplier).toBeLessThan(2);
+    const history = screen.getByText(`You paid ${R(MAX)}`).props;
+    expect(history.maxFontSizeMultiplier).toBeGreaterThan(1);
+    expect(history.maxFontSizeMultiplier).toBeLessThan(2);
+
+    // Once measured, the card's own width decides, as on a tablet: room enough for every figure at full size.
+    await fireEvent(headline(label), "layout", layout(760));
+    expect(beside(screen.getByLabelText(`Bill: ${R(MAX)}`))).toBe(true);
+    expect(within(headline(label)).getByText(R(MAX)).props.numberOfLines).toBeUndefined();
+    await fireEvent(headline(label), "layout", layout(280 - 32));
+    expect(split(280, 2)).toEqual([]);
+    expect(kept(within(headline(label)).getByText(R(MAX)).props)).toBe(true);
+
+    await phone(430, 1);
+    await fireEvent(headline(label), "layout", layout(430 - 32));
+    expect(split(430, 1)).toEqual([]);
+    expect(figured().filter((l) => l.props.numberOfLines !== undefined || l.props.maxFontSizeMultiplier !== undefined).map((l) => l.text)).toEqual([]);
+    for (const fact of [`Bill: ${R(MAX)}`, `Paid so far: ${R(MAX)}`]) expect(beside(screen.getByLabelText(fact))).toBe(true);
+    expect(readOut()).toEqual(said);
+  });
+
+  test("a long payment's review at 320 points and 200%: its amount kept whole, the button saying Confirm with the same name, and once confirmed the same as ever", async () => {
+    const amount = 9_876_543_210;
+    const server = planServer(bill({ targetMinor: amount, remainingMinor: amount }));
+    await mount(server);
+    await opened(server, "Electricity");
+    await phone(320, 2);
+    await reviewing("Record a payment", "Amount paid", "98765432,10");
+    const heading = `Pay ${R(amount)} towards Electricity`;
+    expect(split(320, 2)).toEqual([]);
+    const review = screen.getByLabelText(new RegExp(`^Check before saving: ${heading.replace(/\s+/g, " ")}\\.`));
+    expect(kept(within(review).getByText(R(amount)).props)).toBe(true);
+    for (const line of ["That pays the bill in full.", `You: ${R(amount / 2)}`, `Bob: ${R(amount / 2)}`]) expect(within(review).getByText(line)).toBeTruthy();
+    expect(within(confirmButton(heading)).getByText("Confirm")).toBeTruthy();
+
+    await phone(430, 1);
+    expect(within(confirmButton(heading)).getByText(`Confirm ${R(amount)}`)).toBeTruthy();
+    expect(within(review).getByText(R(amount)).props.numberOfLines).toBeUndefined();
+    await phone(320, 2);
+    await fireEvent.press(confirmButton(heading));
+    expect(await screen.findByText(`Saved: ${heading}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.posts()[0]!.body).toMatchObject({ amountMinor: amount, weights: { [ME]: 1, [BOB]: 1 } });
+    expect(headline(`Electricity, Paid, ${R(amount)} paid`)).toBeTruthy();
+    expect(split(320, 2)).toEqual([]);
+  });
+
+  test("the largest estimate the ledger keeps and a long total, on a 280-point screen at 200%: the form's figures and the review whole", async () => {
+    const server = planServer(bill({ estimated: true, claimedBy: ME, targetMinor: MAX, usedMinor: 0, remainingMinor: MAX }));
+    await mount(server);
+    await opened(server, "Electricity");
+    await phone(280, 2);
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm the total" }));
+    const intro = screen.getByText(`The estimate was ${R(MAX)} and ${R(0)} is paid so far. Enter the bill's actual total: at least what's paid.`).props;
+    expect(intro.numberOfLines).toBeUndefined();
+    expect(intro.maxFontSizeMultiplier).toBeGreaterThan(1);
+    expect(intro.maxFontSizeMultiplier).toBeLessThan(2);
+    await fireEvent.changeText(screen.getByLabelText("Final total"), "98765432,10");
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    const heading = `Electricity's total is ${R(9_876_543_210)}`;
+    expect(split(280, 2)).toEqual([]);
+    expect(kept(screen.getByText(R(9_876_543_210)).props)).toBe(true);
+    expect(within(confirmButton(heading)).getByText("Confirm")).toBeTruthy();
+    await phone(393, 1);
+    expect(within(confirmButton(heading)).getByText(`Confirm ${R(9_876_543_210)}`)).toBeTruthy();
+    expect(split(393, 1)).toEqual([]);
+    expect(server.posts()).toEqual([]);
+  });
+
+  test("giving money back and correcting an entry in a card measured narrow, at 200%: what can go out, and what's held back, wrap whole", async () => {
+    // I put in R 100 000 000,00, the most there is, and spent R 80 000 000,00 of it.
+    const server = planServer(pot({ custody: "holder", holderId: ME, targetMinor: MAX, usedMinor: 2_000_000_000, remainingMinor: 0 }));
+    server.state.activity = [
+      event({ action: "spend", actorId: ME, amountMinor: 8_000_000_000 }),
+      event({ action: "deposit", actorId: ME, amountMinor: MAX, memberId: ME }),
+    ];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    // Beside another app, say: the card's own width is narrower than the phone's.
+    const narrow = async () => {
+      await phone(320, 2);
+      await fireEvent(screen.getByLabelText(/^Cape Town trip, /), "layout", layout(220));
+    };
+    await narrow();
+    expect(split(320, 2, 220 - 34)).toEqual([]);
+    await fireEvent.press(screen.getByRole("button", { name: "Give money back" }));
+    const limitText = `You hold ${R(2_000_000_000)} for the pot. Give back up to what someone has in, and no more than is in the pot.`;
+    const limit = screen.getByText(limitText).props;
+    expect(limit.numberOfLines).toBeUndefined();
+    expect(limit.maxFontSizeMultiplier).toBeGreaterThan(1);
+    expect(limit.maxFontSizeMultiplier).toBeLessThan(2);
+    await phone(393, 1);
+    await fireEvent(screen.getByLabelText(/^Cape Town trip, /), "layout", layout(393 - 32));
+    expect(screen.getByText(limitText).props.maxFontSizeMultiplier).toBeUndefined();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+
+    // What I put in can't be reversed while the spending since depends on it: held back, saying why.
+    await narrow();
+    await fireEvent.press(screen.getByRole("button", { name: CORRECTION_NAME }));
+    expect(screen.getByText(CORRECTION_MESSAGES.blockedHeading)).toBeTruthy();
+    const held = screen.getByText(`You added ${R(MAX)} · 5 Dec 2026`).props;
+    expect(held.maxFontSizeMultiplier).toBeGreaterThan(1);
+    expect(held.maxFontSizeMultiplier).toBeLessThan(2);
+    expect(screen.getByLabelText(new RegExp(`^You added ${R(MAX).replace(/\s+/g, " ")} · 5 Dec 2026\\. `))).toBeTruthy();
+    expect(server.posts()).toEqual([]);
   });
 });
 

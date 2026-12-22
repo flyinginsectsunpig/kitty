@@ -10,6 +10,7 @@ import { Chips } from "../components/Chips";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Card, Screen } from "../components/Screen";
 import { TextField } from "../components/TextField";
+import { setWidth } from "../groups/HouseholdFridge";
 import { useLivePlan } from "../hooks/useLivePlan";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { useLedger } from "../ledger";
@@ -79,7 +80,7 @@ import { budgetMood } from "./planMomentsModel";
 import { PlanPeople } from "./PlanPeople";
 import { PotCorrections } from "./PotCorrections";
 import { CORRECTION_MESSAGES, CORRECTION_NAME, correctionReview, correctionsFor, correctionsWithheld } from "./potCorrectionModel";
-import { PotPeople } from "./PotPeople";
+import { FactRow, fit, PotPeople, useRoom } from "./PotPeople";
 import { potFunds, potPeople } from "./potPeopleModel";
 import { PotReturns } from "./PotReturns";
 import {
@@ -169,6 +170,8 @@ export function PlanDetail(props: PlanDetailProps) {
 function DetailScreen({ groupId, planId, groupName, reactions = planReactions, onPeople, returns = 0, onEdit }: PlanDetailProps) {
   const styles = useStyles();
   const c = useColors();
+  // Where the cards' words and figures have to fit, measured from the headline's card.
+  const { room, onLayout } = useRoom();
   const ledger = useLedger();
   const { userKey, online } = useOffline();
   const plans = useMemo(() => planResources(ledger, groupId, randomUUID), [ledger, groupId]);
@@ -763,6 +766,13 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const preview = draft ? sharePreview(ctx, draft, money) : null;
   const entries = new Map(ctx.activity.map((e) => [e.id, e]));
   const handOver = onEdit ? editorFor(manageContext(ctx, ctx.coordinatorId), ctx.activity) : [];
+  // A button's title wraps between words, but a figure in it would split unless it fits whole inside the button's own
+  // border and padding: past that, the figure is the one above it in the review, and the button's name still says it all.
+  const finaliseIntro = total !== null && finalisable
+    ? `The estimate was ${money.format(ctx.plan.targetMinor!, ctx.currency)} and ${money.format(ctx.plan.usedMinor, ctx.currency)} is paid so far. Enter the bill's actual total: at least what's paid.`
+    : "";
+  const confirmTitle = (amountText: string) =>
+    setWidth(amountText, font.base) * room.scale <= room.width - 2 * (space.lg + 1) ? `Confirm ${amountText}` : "Confirm";
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
@@ -777,28 +787,25 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
       </View>
       {loadError && <ErrorBanner message={loadError} />}
 
-      <View style={styles.card} accessible accessibilityLabel={view.label}>
+      <View style={styles.card} accessible accessibilityLabel={view.label} onLayout={onLayout}>
         <Text style={styles.small}>{view.status}</Text>
-        <Text style={styles.amount}>{view.headline.amount}</Text>
-        <Text style={styles.body}>{view.headline.note}</Text>
+        <Text style={styles.amount} {...fit(view.headline.amount, font.xl, room)}>{view.headline.amount}</Text>
+        <Text style={styles.body} {...fit(view.headline.note, font.base, room)}>{view.headline.note}</Text>
         {view.progress && <PotBar fraction={view.progress.fraction} pencil={null} timing={null} />}
       </View>
 
       <View style={styles.card}>
         {view.facts.map((f, i) => (
-          <View key={f.label} style={[styles.fact, i > 0 && styles.line]} accessible accessibilityLabel={`${f.label}: ${f.value}`}>
-            <Text style={styles.small}>{f.label}</Text>
-            <Text style={styles.body}>{f.value}</Text>
-          </View>
+          <FactRow key={f.label} label={f.label} value={f.value} room={room} line={i > 0} />
         ))}
       </View>
       {view.notes.map((n) => (
-        <Text key={n} style={styles.small}>{n}</Text>
+        <Text key={n} style={styles.small} {...fit(n, font.sm, room)}>{n}</Text>
       ))}
       {finaliseWithheld(ctx) && <Text style={styles.small}>{FINALISE_MESSAGES.monthly}</Text>}
 
-      {potView && <PotPeople view={potView} />}
-      {billView && <BillPayments view={billView} />}
+      {potView && <PotPeople view={potView} room={room} />}
+      {billView && <BillPayments view={billView} room={room} />}
 
       {onPeople && (
         <PlanPeople
@@ -812,13 +819,13 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
       {(can.length > 0 || outs.length > 0 || outsWithheld || fixes.length > 0 || fixesWithheld || linkable !== null || linkHeld || claimable !== null || finalisable || waiting !== null ||
         claimWaiting !== null || finaliseWaiting !== null || saved !== null) && (
         <Card>
-          {saved && <Text style={styles.body} accessibilityLiveRegion="polite">{saved}</Text>}
+          {saved && <Text style={styles.body} accessibilityLiveRegion="polite" {...fit(saved, font.base, room)}>{saved}</Text>}
           {claim ? (
             <>
               <Text accessibilityRole="header" style={styles.heading}>Check before saving</Text>
               <View accessible accessibilityLabel={claim.summary} style={styles.field}>
                 <Text style={styles.body}>{claim.heading}</Text>
-                {claim.consequences.map((c, i) => <Text key={i} style={styles.body}>{c}</Text>)}
+                {claim.consequences.map((c, i) => <Text key={i} style={styles.body} {...fit(c, font.base, room)}>{c}</Text>)}
               </View>
               <ErrorBanner message={error} />
               {claimPending ? (
@@ -837,11 +844,11 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
             <>
               <Text accessibilityRole="header" style={styles.heading}>Check before saving</Text>
               <View accessible accessibilityLabel={finalise.summary} style={styles.field}>
-                <Text style={styles.amount}>{finalise.totalText}</Text>
+                <Text style={styles.amount} {...fit(finalise.totalText, font.xl, room)}>{finalise.totalText}</Text>
                 <Text style={styles.small}>{finalise.currency}</Text>
-                <Text style={styles.body}>{finalise.heading}</Text>
-                {finalise.figures.map((f) => <Text key={f} style={styles.body}>{f}</Text>)}
-                {finalise.consequences.map((c, i) => <Text key={i} style={styles.body}>{c}</Text>)}
+                <Text style={styles.body} {...fit(finalise.heading, font.base, room)}>{finalise.heading}</Text>
+                {finalise.figures.map((f) => <Text key={f} style={styles.body} {...fit(f, font.base, room)}>{f}</Text>)}
+                {finalise.consequences.map((c, i) => <Text key={i} style={styles.body} {...fit(c, font.base, room)}>{c}</Text>)}
               </View>
               <ErrorBanner message={error} />
               {finalisePending ? (
@@ -851,7 +858,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
                 </>
               ) : (
                 <>
-                  <Button title={`Confirm ${finalise.totalText}`} accessibilityLabel={`Confirm: ${finalise.heading}`} onPress={() => void confirmFinalise()} busy={finaliseSending} />
+                  <Button title={confirmTitle(finalise.totalText)} accessibilityLabel={`Confirm: ${finalise.heading}`} onPress={() => void confirmFinalise()} busy={finaliseSending} />
                   <Button title="Back" variant="secondary" onPress={() => setFinalise(null)} disabled={finaliseSending} />
                 </>
               )}
@@ -860,11 +867,11 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
             <>
               <Text accessibilityRole="header" style={styles.heading}>Check before saving</Text>
               <View accessible accessibilityLabel={action.summary} style={styles.field}>
-                <Text style={styles.amount}>{action.amountText}</Text>
+                <Text style={styles.amount} {...fit(action.amountText, font.xl, room)}>{action.amountText}</Text>
                 <Text style={styles.small}>{action.currency}</Text>
-                <Text style={styles.body}>{action.heading}</Text>
-                {action.consequences.map((c, i) => <Text key={i} style={styles.body}>{c}</Text>)}
-                {action.shares?.map((l) => <Text key={l.id} style={styles.small}>{shareLine(l)}</Text>)}
+                <Text style={styles.body} {...fit(action.heading, font.base, room)}>{action.heading}</Text>
+                {action.consequences.map((c, i) => <Text key={i} style={styles.body} {...fit(c, font.base, room)}>{c}</Text>)}
+                {action.shares?.map((l) => <Text key={l.id} style={styles.small} {...fit(shareLine(l), font.sm, room)}>{shareLine(l)}</Text>)}
               </View>
               <ErrorBanner message={error} />
               {pending ? (
@@ -875,7 +882,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
               ) : (
                 <>
                   <Button
-                    title={action.request.kind === "reverse" ? "Confirm the reversal" : `Confirm ${action.amountText}`}
+                    title={action.request.kind === "reverse" ? "Confirm the reversal" : confirmTitle(action.amountText)}
                     accessibilityLabel={`Confirm: ${action.heading}`}
                     onPress={() => void confirm()}
                     busy={sending}
@@ -909,7 +916,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
                   ))}
                   {preview && (
                     <View accessible accessibilityLabel={`Each person's part: ${preview.map(shareLine).join(". ")}.`}>
-                      {preview.map((l) => <Text key={l.id} style={styles.small}>{shareLine(l)}</Text>)}
+                      {preview.map((l) => <Text key={l.id} style={styles.small} {...fit(shareLine(l), font.sm, room)}>{shareLine(l)}</Text>)}
                     </View>
                   )}
                 </View>
@@ -937,6 +944,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
               draft={back}
               currency={ctx.currency}
               error={error}
+              room={room}
               onChange={changeBack}
               onReview={toReturnReview}
               onCancel={() => { setBack(null); setError(null); }}
@@ -946,6 +954,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
               corrections={fixes}
               entryId={fixing.entryId}
               error={error}
+              room={room}
               onPick={pickFix}
               onReview={toFixReview}
               onCancel={() => { setFixing(null); setError(null); }}
@@ -954,9 +963,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
             <>
               <Text accessibilityRole="header" style={styles.heading}>{FINALISE_NAME}</Text>
               {finaliseScope(ctx) && <Text style={styles.body}>{finaliseScope(ctx)}</Text>}
-              <Text style={styles.small}>
-                {`The estimate was ${money.format(ctx.plan.targetMinor!, ctx.currency)} and ${money.format(ctx.plan.usedMinor, ctx.currency)} is paid so far. Enter the bill's actual total: at least what's paid.`}
-              </Text>
+              <Text style={styles.small} {...fit(finaliseIntro, font.sm, room)}>{finaliseIntro}</Text>
               <View style={styles.field}>
                 <Text style={styles.small}>{`Final total (${ctx.currency})`}</Text>
                 <AmountInput label="Final total" currency={ctx.currency} value={total} onChange={changeTotal} style={styles.input} />
@@ -1047,7 +1054,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
           view.history.map((h) => (
             <View key={h.id} style={styles.field}>
               <View style={styles.entry} accessible accessibilityLabel={h.label}>
-                <Text style={[styles.body, h.reversed && styles.reversed]}>{h.text}</Text>
+                <Text style={[styles.body, h.reversed && styles.reversed]} {...fit(h.text, font.base, room)}>{h.text}</Text>
                 <Text style={styles.small}>{[h.date, h.reversed ? "Reversed" : null].filter(Boolean).join(" · ")}</Text>
               </View>
               {/* Its proof beside it, not inside it, so each button is reached on its own. */}
@@ -1067,13 +1074,12 @@ const useStyles = makeStyles((c) => ({
   mark: { width: 34, height: 34, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: c.brand50 },
   grow: { flex: 1 },
   heading: { fontSize: font.lg, fontWeight: "700", color: c.text },
-  amount: { fontSize: font.xl, fontWeight: "700", color: c.text },
+  // Even digits, so a figure that changes doesn't shift.
+  amount: { fontSize: font.xl, fontWeight: "700", color: c.text, fontVariant: ["tabular-nums"] },
   muted: { color: c.muted, fontSize: font.base, textAlign: "center" },
   body: { fontSize: font.base, color: c.text },
   small: { fontSize: font.sm, color: c.muted },
   card: { backgroundColor: c.card, borderRadius: radius.card, borderWidth: 1, borderColor: c.border, padding: space.lg, gap: space.xs },
-  fact: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: space.md, minHeight: 40, flexWrap: "wrap" },
-  line: { borderTopWidth: 1, borderColor: c.border },
   field: { gap: space.xs },
   entry: { gap: 2, paddingVertical: space.xs },
   reversed: { textDecorationLine: "line-through", color: c.muted },

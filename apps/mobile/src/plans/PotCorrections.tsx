@@ -4,17 +4,19 @@ import { Chips } from "../components/Chips";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { font, makeStyles, space } from "../theme";
 import { CORRECTION_MESSAGES, CORRECTION_NAME, type Correction } from "./potCorrectionModel";
+import { fit, type Room } from "./PotPeople";
 
 /**
  * Picking one of the caller's own pot entries to reverse, on its details (phase 5): each one that can be reversed now,
- * picked by the person and never for them, and each one that can't yet, with what has to be reversed first. Nothing is
- * sent from here: Review hands it to the details screen, which checks it (potCorrectionModel) and confirms it like every
- * other money action.
+ * picked by the person and never for them, and each one that can't yet, with what has to be reversed first, its figures
+ * whole in `room` (fit). Nothing is sent from here: Review hands it to the details screen, which checks it
+ * (potCorrectionModel) and confirms it like every other money action.
  */
-export function PotCorrections({ corrections, entryId, error, onPick, onReview, onCancel }: {
+export function PotCorrections({ corrections, entryId, error, room, onPick, onReview, onCancel }: {
   corrections: Correction[];
   entryId: string | null;
   error: string | null;
+  room: Room;
   onPick: (entryId: string) => void;
   onReview: () => void;
   onCancel: () => void;
@@ -40,8 +42,8 @@ export function PotCorrections({ corrections, entryId, error, onPick, onReview, 
           <Text style={styles.label}>{CORRECTION_MESSAGES.blockedHeading}</Text>
           {blocked.map((c) => (
             <View key={c.id} style={styles.entry} accessible accessibilityLabel={`${c.label}. ${c.blocked}`}>
-              <Text style={styles.body}>{c.label}</Text>
-              <Text style={styles.small}>{c.blocked}</Text>
+              <Text style={styles.body} {...fit(c.label, font.base, room)}>{c.label}</Text>
+              <Text style={styles.small} {...fit(c.blocked!, font.sm, room)}>{c.blocked}</Text>
             </View>
           ))}
         </View>

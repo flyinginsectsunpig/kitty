@@ -5,17 +5,19 @@ import { Chips } from "../components/Chips";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { font, makeStyles, radius, space } from "../theme";
 import { RETURN_MESSAGES, type ReturnDraft, type ReturnForm } from "./potReturnModel";
+import { fit, type Room } from "./PotPeople";
 
 /**
  * The form for money back out of a pot, on its details (phase 5): who it goes to for a refund, picked by the person and
- * never for them, what can go out, and the amount. Nothing is sent from here: Review hands it to the details screen,
- * which checks it (potReturnModel) and confirms it like every other money action.
+ * never for them, what can go out, and the amount, its figures whole in `room` (fit). Nothing is sent from here: Review
+ * hands it to the details screen, which checks it (potReturnModel) and confirms it like every other money action.
  */
-export function PotReturns({ form, draft, currency, error, onChange, onReview, onCancel }: {
+export function PotReturns({ form, draft, currency, error, room, onChange, onReview, onCancel }: {
   form: ReturnForm;
   draft: ReturnDraft;
   currency: string;
   error: string | null;
+  room: Room;
   onChange: (next: Partial<ReturnDraft>) => void;
   onReview: () => void;
   onCancel: () => void;
@@ -26,7 +28,7 @@ export function PotReturns({ form, draft, currency, error, onChange, onReview, o
     <>
       <Text accessibilityRole="header" style={styles.heading}>{form.heading}</Text>
       {form.limits.map((l) => (
-        <Text key={l} style={styles.small}>{l}</Text>
+        <Text key={l} style={styles.small} {...fit(l, font.sm, room)}>{l}</Text>
       ))}
       {recipients && (
         <Chips
