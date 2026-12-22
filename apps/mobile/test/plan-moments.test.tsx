@@ -1,6 +1,6 @@
 import type { PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
-import { act, render, renderHook, screen, within } from "@testing-library/react-native";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react-native";
 import { AccessibilityInfo, StyleSheet } from "react-native";
 import { createPlanReactions, type SaveSignal } from "../src/plans/planFeed";
 import type { GoalMarks } from "../src/plans/planMomentsModel";
@@ -513,5 +513,193 @@ describe("heard once, in words; the art kept out", () => {
     }
     expect(StyleSheet.flatten(screen.getByText(R(24691357)).props.style).fontVariant).toEqual(["tabular-nums"]);
     expect(row(`Cape Town trip, Cape crew, ${R(98765432)} of ${R(123456789)}, 80% funded, ${R(24691357)}, To go`)).toBeTruthy();
+  });
+});
+
+/**
+ * The feed's plans, my one group (17 Acacia Rd, a Fridge) at board version 4, and a pot started in it; `hold` keeps the
+ * create waiting.
+ */
+function dealServer() {
+  const state = { hold: null as Promise<void> | null, created: [] as any[] };
+  const board = (version: number, plan?: PlanResource) =>
+    ({ version, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [], plan, items: null });
+  const ledger = fakeLedger({
+    "GET /me/plans": async () => json(200, [cape(), power(), food()]),
+    "GET /groups": async () => json(200, [{ id: FLAT, name: "17 Acacia Rd", baseCurrency: "ZAR", memberCount: 2, myNet: [], createdAt: "2026-01-01T00:00:00Z",
+      colour: null, kind: "household", coordinatorMemberId: null }]),
+    [`GET /groups/${FLAT}/plans`]: async () => json(200, { version: 4, currency: "ZAR", month: "2026-12", household: true, coordinatorId: null, meId: ME, plans: [], missingRates: 0 }),
+    [`POST /groups/${FLAT}/plans`]: async (req) => {
+      const body = await req.json();
+      await state.hold;
+      state.created.push(body);
+      return json(201, board(5, resource({ id: body.id, kind: "pot", title: body.title, category: body.category, targetMinor: null, remainingMinor: null,
+        claimedBy: null, holderId: ME, custody: "holder" })));
+    },
+  });
+  mockLedger = ledger.client;
+  return state;
+}
+
+describe("Kitty's cards over the feed", () => {
+  const SAID = "Pot started: Weekend away, in 17 Acacia Rd.";
+  const LANDED = [{ translateY: 0 }, { scale: 0.6 }, { rotate: "0deg" }];
+  const startButton = () => screen.getByRole("button", { name: "Start a plan" });
+  const flight = () => StyleSheet.flatten(screen.getByTestId("dealt-pot", hidden).props.style).transform;
+  const dealt = () => screen.queryByTestId("plan-dealt");
+
+  /** Start a plan, the pot card, its sheet filled in for 17 Acacia Rd, and its summary. */
+  async function toSummary() {
+    await fireEvent.press(startButton());
+    await settle();
+    await fireEvent.press(screen.getByRole("button", { name: "Pot: Save up together", ...hidden }));
+    await settle();
+    await fireEvent.changeText(screen.getByLabelText("Name"), "Weekend away");
+    await fireEvent.press(screen.getByRole("radio", { name: "17 Acacia Rd" }));
+    await fireEvent.press(screen.getByRole("radio", { name: "Transport" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Review the plan" }));
+    await settle();
+  }
+  const confirmStart = async () => {
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Weekend away in 17 Acacia Rd" }));
+    await settle();
+  };
+
+  test("the phone yet to say: the cards are dealt still, already in their fan, and its answer never starts them moving", async () => {
+    pendingPreference();
+    dealServer();
+    await showFeed();
+    await fireEvent.press(startButton());
+    const fan = () => ["pot", "budget", "bill", "list"].map((k) => {
+      const { opacity, transform } = StyleSheet.flatten(screen.getByTestId(`card-${k}`, hidden).props.style) as { opacity: number; transform: any[] };
+      return [opacity, transform[0].translateY];
+    });
+    expect(fan()).toEqual([[1, 14], [1, 3], [1, 3], [1, 14]]);
+    await act(async () => preference.answer(false));
+    await settle();
+    expect(fan()).toEqual([[1, 14], [1, 3], [1, 3], [1, 14]]);
+  });
+
+  test("a save confirmed while the cards are out never plays under them: once, when they're put away", async () => {
+    dealServer();
+    await showFeed();
+    await fireEvent.press(startButton());
+    await confirm(payment(resource({ usedMinor: 24000, remainingMinor: 100000 })));
+    await tick(3000);
+    expect([all("bell-ringing").length, all("torn-stub").length, tap.mock.calls.length, announced.length]).toEqual([0, 0, 0, 0]);
+
+    await fireEvent.press(startButton());
+    await settle();
+    expect(screen.queryByRole("header", { name: "What are we planning?" })).toBeNull();
+    expect(within(tile(BILL)).getByTestId("bell-ringing", hidden)).toBeTruthy();
+    expect([tap.mock.calls.length, announced]).toEqual([1, ["Payment recorded on Electricity."]]);
+  });
+
+  test("confirmed: said and felt once; still at once when animations go mid-flight; kept through re-renders and a group's Start a plan; opened once", async () => {
+    const opened = jest.fn();
+    const handled = jest.fn();
+    const server = dealServer();
+    await showFeed({ onOpenPlan: opened });
+    await toSummary();
+    expect([server.created.length, tap.mock.calls.length, announced.length]).toEqual([0, 0, 0]);
+    await confirmStart();
+    expect(dealt()!.props.accessibilityLabel).toBe("Pot Weekend away dealt to the Fridge, 17 Acacia Rd. Opening it.");
+    expect([tap.mock.calls.length, announced]).toEqual([1, [SAID]]);
+    // Nothing behind it can put the cards away or deal them again while it's being dealt.
+    expect(screen.getByRole("button", { name: "Start a plan", expanded: true, disabled: true })).toBeTruthy();
+    await fireEvent.press(startButton());
+    expect(dealt()).toBeTruthy();
+
+    await tick(200);
+    await turn(true);
+    await screen.rerender(<PlansScreen reactions={queue} onOpenPlan={opened} startIn={FLAT} onStartHandled={handled} />);
+    expect(flight()).toEqual(LANDED); // where it ends, at once, never left half flown
+    expect(handled).toHaveBeenCalledTimes(1);
+    expect(dealt()).toBeTruthy(); // the group's Start a plan never deals the cards again over it
+
+    await tick(1000); // 1.2s since it was dealt: the hold is kept, not restarted
+    expect(opened).not.toHaveBeenCalled();
+    await tick(100);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveBeenCalledWith({ groupId: FLAT, planId: server.created[0].id, kind: "pot" });
+    await tick(5000);
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(dealt()).toBeNull();
+    expect(screen.getByRole("button", { name: "Start a plan", expanded: false, disabled: false })).toBeTruthy();
+    expect([server.created.length, tap.mock.calls.length, announced]).toEqual([1, 1, [SAID]]);
+  });
+
+  test("the feed left mid-deal: nothing opens out of sight; back in view, still, it opens once", async () => {
+    const opened = jest.fn();
+    dealServer();
+    await showFeed({ onOpenPlan: opened });
+    await toSummary();
+    await confirmStart();
+    await tick(300);
+    await act(async () => focus(false));
+    await tick(5000);
+    expect(opened).not.toHaveBeenCalled();
+    await screen.rerender(<PlansScreen reactions={queue} onOpenPlan={opened} />);
+    expect(flight()).toEqual(LANDED);
+
+    await act(async () => focus(true));
+    await tick(800);
+    expect(opened).not.toHaveBeenCalled();
+    await tick(100);
+    expect(opened).toHaveBeenCalledTimes(1);
+    await tick(5000);
+    expect([opened.mock.calls.length, tap.mock.calls.length, announced]).toEqual([1, 1, [SAID]]);
+  });
+
+  test("answered while the feed is out of view: not said, felt or opened until it's back, then once", async () => {
+    const opened = jest.fn();
+    const server = dealServer();
+    await showFeed({ onOpenPlan: opened });
+    await toSummary();
+    let release!: () => void;
+    server.hold = new Promise<void>((r) => (release = r));
+    await confirmStart();
+    await act(async () => focus(false));
+    await act(async () => release());
+    await settle();
+    await tick(5000);
+    expect([server.created.length, tap.mock.calls.length, announced.length, opened.mock.calls.length]).toEqual([1, 0, 0, 0]);
+
+    await act(async () => focus(true));
+    await settle();
+    expect([tap.mock.calls.length, announced]).toEqual([1, [SAID]]);
+    await tick(1300);
+    expect(opened).toHaveBeenCalledTimes(1);
+    await tick(5000);
+    expect([opened.mock.calls.length, tap.mock.calls.length, announced.length]).toEqual([1, 1, 1]);
+  });
+
+  test("another account signing in mid-deal or mid-send: nothing opens, is said or felt for the first", async () => {
+    const opened = jest.fn();
+    const server = dealServer();
+    await showFeed({ onOpenPlan: opened });
+    await toSummary();
+    await confirmStart();
+    expect(tap).toHaveBeenCalledTimes(1);
+    await act(async () => signIn("bob"));
+    await settle();
+    await tick(5000);
+    expect([opened.mock.calls.length, tap.mock.calls.length, announced.length]).toEqual([0, 1, 1]);
+    expect(dealt()).toBeNull();
+    expect(screen.queryByRole("header", { name: "What are we planning?" })).toBeNull();
+
+    await act(async () => signIn("alice"));
+    await settle();
+    await toSummary();
+    let release!: () => void;
+    server.hold = new Promise<void>((r) => (release = r));
+    await confirmStart();
+    await act(async () => signIn("bob"));
+    await act(async () => release());
+    await settle();
+    await tick(5000);
+    expect(server.created).toHaveLength(2);
+    expect([opened.mock.calls.length, tap.mock.calls.length, announced.length]).toEqual([0, 1, 1]);
+    expect(dealt()).toBeNull();
   });
 });

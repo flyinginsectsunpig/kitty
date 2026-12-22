@@ -172,14 +172,25 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   const reduceMotion = motion !== false;
   // Only while the feed is the screen in view: a moment confirmed meanwhile plays on coming back, once.
   const [focused, setFocused] = useState(false);
+  // The same, at once: a plan dealt as the screen is left is opened once it's back, never out of sight.
+  const seen = useRef(false);
   useFocusEffect(
     useCallback(() => {
+      seen.current = true;
       setFocused(true);
-      return () => setFocused(false);
+      return () => {
+        seen.current = false;
+        setFocused(false);
+      };
     }, []),
   );
   const [open, setOpen] = useState<Open | null>(null);
   const [starting, setStarting] = useState(false);
+  // The cards are checking, sending or dealing: they aren't put away or dealt again, as Android's back leaves them.
+  const [cardsBusy, setCardsBusy] = useState(false);
+  const locked = starting && cardsBusy;
+  const cardsLocked = useRef(locked);
+  cardsLocked.current = locked;
   // The group a group's Start a plan chose for the cards, kept while they're out.
   const [startGroup, setStartGroup] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -201,8 +212,9 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   const now = useRef<string | null>(null);
   const playing = usePlanReaction({
     user: userKey,
-    // A list or plan saved to while open, or a save while the feed is out of view or still loading, reacts once it's back.
-    paused: open !== null || !focused || motion === null || model === null,
+    // A list or plan saved to while open, or a save while the feed is out of view, under the cards or still loading,
+    // reacts once it's back.
+    paused: open !== null || starting || !focused || motion === null || model === null,
     reduceMotion,
     reactions,
     onStart: (r, timing) => {
@@ -234,8 +246,10 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
     return all;
   }, [feed.plans]);
 
+  const later = useRef<StartedPlan | null>(null);
   const openRow = useCallback(
     ({ groupId: group, planId: plan, kind, groupName, newGroup = false }: Open) => {
+      later.current = null;
       setNotice(null);
       setStarting(false);
       setStartGroup(null);
@@ -245,14 +259,18 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
     [onOpenPlan],
   );
 
-  // A plan the ledger confirmed: the feed is read again for it, and it opens as its row would.
+  // A plan the ledger confirmed: the feed is read again for it, and it opens as its row would, once the screen's in view.
   const started = useCallback(
-    ({ groupId: group, planId: plan, kind, groupName, newGroup }: StartedPlan) => {
+    (p: StartedPlan) => {
+      if (!seen.current) return void (later.current = p);
       void reload();
-      openRow({ groupId: group, planId: plan, kind, groupName, newGroup });
+      openRow({ groupId: p.groupId, planId: p.planId, kind: p.kind, groupName: p.groupName, newGroup: p.newGroup });
     },
     [reload, openRow],
   );
+  useEffect(() => {
+    if (focused && later.current !== null) started(later.current);
+  }, [focused, started]);
 
   const close = useCallback(() => {
     setOpen(null);
@@ -291,7 +309,7 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   useEffect(() => {
     if (!startIn) return;
     onStartHandled?.();
-    if (!isUuid(startIn) || onStartPlan) return;
+    if (!isUuid(startIn) || onStartPlan || cardsLocked.current) return;
     setOpen(null);
     setNotice(null);
     setStartGroup(startIn);
@@ -379,6 +397,7 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   const cheering = reaction?.kind === "pencil" && reaction.celebrate && !playing!.timing.animate;
   const start = () => {
     if (onStartPlan) return onStartPlan();
+    if (locked) return;
     setStartGroup(null);
     setStarting((was) => !was);
   };
@@ -398,7 +417,8 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Start a plan"
-            accessibilityState={onStartPlan ? undefined : { expanded: starting }}
+            accessibilityState={onStartPlan ? undefined : { expanded: starting, disabled: locked }}
+            disabled={locked}
             onPress={start}
             hitSlop={6}
             style={({ pressed }) => [styles.start, pressed && styles.startPressed]}
@@ -408,7 +428,19 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
         </View>
       </View>
 
-      {starting && <StartPlan key={startGroup ?? ""} submitter={starter} online={online} reduceMotion={motion === true} groupId={startGroup} onClose={stopStarting} onStarted={started} />}
+      {starting && (
+        <StartPlan
+          key={startGroup ?? ""}
+          submitter={starter}
+          online={online}
+          reduceMotion={reduceMotion}
+          paused={!focused}
+          groupId={startGroup}
+          onClose={stopStarting}
+          onStarted={started}
+          onBusy={setCardsBusy}
+        />
+      )}
       {feed.savedAt !== null && feed.error === null && <OfflineNote since={feed.savedAt} />}
       {notice && (
         <View style={styles.notice} accessibilityRole="alert">

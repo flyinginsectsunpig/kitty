@@ -294,6 +294,17 @@ describe("Kitty's cards", () => {
     expect(await screen.findByText("Nothing on this list yet.", undefined, { timeout: 3000 })).toBeTruthy();
   }, slow);
 
+  test("at large text and on a narrow phone: each card grows rather than cut its name, and the fan wraps", async () => {
+    await renderApp(routes, startServer().client, "/plans");
+    await openCards();
+    for (const name of CARD_NAMES) {
+      const { width, minWidth } = StyleSheet.flatten(screen.getByRole("button", { name }).props.style);
+      expect([width, minWidth]).toEqual([undefined, 76]);
+    }
+    for (const name of ["Pot", "Budget", "Bill", "List"]) expect(screen.getByText(name).props.numberOfLines).toBeUndefined();
+    expect(StyleSheet.flatten(screen.getByTestId("plan-dealer").props.style).flexWrap).toBe("wrap");
+  });
+
   test("Start a plan still goes to the callback when given, with no cards", async () => {
     await renderApp(routes, startServer().client, "/callbacks");
     await fireEvent.press(await screen.findByRole("button", { name: "Start a plan" }));

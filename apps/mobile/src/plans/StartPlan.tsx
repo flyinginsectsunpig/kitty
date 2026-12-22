@@ -89,13 +89,18 @@ export function useStartSubmitter(): StartSubmitter {
 type Props = {
   submitter: StartSubmitter;
   online: boolean;
+  /** Still, as the screen has it: true while the phone hasn't said too. */
   reduceMotion: boolean;
+  /** The screen isn't in view: a plan the ledger confirmed meanwhile is dealt, said and opened once it's back. */
+  paused?: boolean;
   /** The group to start it in, as a group's Start a plan asks: chosen once my groups are read, if it's one of them. */
   groupId?: string | null;
   /** Put the cards away. */
   onClose: () => void;
   /** The ledger confirmed it, and Kitty has dealt it to its group: open it. */
   onStarted: (plan: StartedPlan) => void;
+  /** Whether the cards can't be put away just now (checking, sending or dealing), as Android's back can't; false once gone. */
+  onBusy?: (busy: boolean) => void;
 };
 
 const PLACEHOLDERS: Record<StartKind, string> = { pot: "Cape Town trip", budget: "Groceries", bill: "Electricity", list: "Saturday shop" };
@@ -104,9 +109,10 @@ const PLACEHOLDERS: Record<StartKind, string> = { pot: "Cape Town trip", budget:
  * Start a plan (phase 5), on the Plans tab: Kitty deals four cards, Pot, Budget, Bill and List. Picking one raises it and
  * opens one short sheet for its name, amount and date as its kind takes them, and the group: one of mine, or a new Table
  * or Fridge made with it. A summary is confirmed before one request goes. Once the ledger confirms it, Kitty deals the card
- * to its group, briefly, and the plan opens. Android's back puts the sheet, then the cards, away; never while sending.
+ * to its group, briefly, and the plan opens. Android's back puts the sheet, then the cards, away; never while sending or
+ * dealing.
  */
-export function StartPlan({ submitter, online, reduceMotion, groupId = null, onClose, onStarted }: Props) {
+export function StartPlan({ submitter, online, reduceMotion, paused = false, groupId = null, onClose, onStarted, onBusy }: Props) {
   const ledger = useLedger();
   const { groups: loaded } = useGroupBalances();
   const groups = useMemo(() => startGroups(loaded.data), [loaded.data]);
@@ -149,6 +155,10 @@ export function StartPlan({ submitter, online, reduceMotion, groupId = null, onC
   }, [picked, form, known, groups, preset]);
 
   const busy = sending || checking || dealt !== null;
+  const report = useRef(onBusy);
+  report.current = onBusy;
+  useEffect(() => report.current?.(busy), [busy]);
+  useEffect(() => () => report.current?.(false), []);
 
   const pick = (kind: StartKind) => {
     if (busy) return;
@@ -234,16 +244,12 @@ export function StartPlan({ submitter, online, reduceMotion, groupId = null, onC
   const settle = (result: StartOutcome) => {
     setPending(submitter.pending !== null);
     switch (result.kind) {
-      case "done": {
-        const p = result.plan;
-        AccessibilityInfo.announceForAccessibility(`${CARDS[p.kind].name} started: ${p.title}, in ${p.groupName}.`);
-        momentTap(); // confirmed by the ledger: one light haptic as Kitty deals it
-
+      case "done":
+        // Said and felt as Kitty deals it (Dealt), once the screen's in view.
         setShown(null);
         setPicked(null);
         setError(null);
-        return setDealt(p);
-      }
+        return setDealt(result.plan);
       case "uncertain":
       case "offline":
         return setError(result.message);
@@ -306,9 +312,9 @@ export function StartPlan({ submitter, online, reduceMotion, groupId = null, onC
   return (
     <>
       {dealt ? (
-        <Dealt plan={dealt} reduceMotion={reduceMotion} onDone={() => onStarted(dealt)} />
+        <Dealt plan={dealt} reduceMotion={reduceMotion} paused={paused} onDone={() => onStarted(dealt)} />
       ) : (
-        <Dealer picked={picked} online={online} reduceMotion={reduceMotion} onPick={pick} />
+        <Dealer picked={picked} online={online} reduceMotion={reduceMotion} paused={paused} onPick={pick} />
       )}
       <Sheet title={title} open={picked !== null && dealt === null} onClose={closeSheet} footer={footer}>
         {shown ? (
@@ -486,13 +492,13 @@ const BROWS_EVERY = 3800;
 const KITTY = 76;
 
 /** Kitty, cards in paw, over a slight fan of the four: dealt one after another, the picked one raised. */
-function Dealer({ picked, online, reduceMotion, onPick }: { picked: StartKind | null; online: boolean; reduceMotion: boolean; onPick: (kind: StartKind) => void }) {
+function Dealer({ picked, online, reduceMotion, paused, onPick }: { picked: StartKind | null; online: boolean; reduceMotion: boolean; paused: boolean; onPick: (kind: StartKind) => void }) {
   const styles = useStyles();
   return (
     <Card>
       <Text accessibilityRole="header" style={styles.heading}>What are we planning?</Text>
       <View style={styles.dealer}>
-        <DealerKitty reduceMotion={reduceMotion} />
+        <DealerKitty reduceMotion={reduceMotion || paused} />
         <View style={styles.fan} testID="plan-dealer">
           {START_KINDS.map((kind, i) => (
             <FanCard key={kind} kind={kind} index={i} selected={picked === kind} reduceMotion={reduceMotion} onPress={() => onPick(kind)} />
@@ -574,27 +580,54 @@ const DEAL_IN = 650;
 const HOLD = 1300;
 const HOLD_STILL = 900;
 
-/** After the ledger confirmed it, only then: the card goes onto the group's Table or into its Fridge, a moment, then it opens. */
-function Dealt({ plan, reduceMotion, onDone }: { plan: StartedPlan; reduceMotion: boolean; onDone: () => void }) {
+/**
+ * After the ledger confirmed it, only then: the card goes onto the group's Table or into its Fridge, a moment, then it opens.
+ * Said and felt once, the first time the screen's in view; out of view, nothing plays or opens until it's back. Animations
+ * removed or the screen left mid-flight: the card is where it ends at once, and never flies again. It opens once.
+ */
+function Dealt({ plan, reduceMotion, paused, onDone }: { plan: StartedPlan; reduceMotion: boolean; paused: boolean; onDone: () => void }) {
   const styles = useStyles();
   const c = useColors();
   const fly = useRef(new Animated.Value(reduceMotion ? 1 : 0)).current;
   const finish = useRef(onDone);
   finish.current = onDone;
+  const told = useRef(false);
+  const flown = useRef(false);
+  const hold = useRef(reduceMotion ? HOLD_STILL : HOLD);
   const fired = useRef(false);
+
   useEffect(() => {
-    const run = reduceMotion ? null : Animated.timing(fly, { toValue: 1, duration: DEAL_IN, easing: Easing.out(Easing.cubic), useNativeDriver: true });
-    run?.start();
+    if (paused || told.current) return;
+    told.current = true;
+    AccessibilityInfo.announceForAccessibility(`${CARDS[plan.kind].name} started: ${plan.title}, in ${plan.groupName}.`);
+    momentTap(); // confirmed by the ledger: one light haptic as Kitty deals it
+  }, [paused, plan]);
+
+  useEffect(() => {
+    if (paused && !flown.current) return; // not seen yet: dealt once it is
+    if (flown.current || reduceMotion || paused) {
+      flown.current = true;
+      fly.stopAnimation();
+      return fly.setValue(1);
+    }
+    flown.current = true;
+    const run = Animated.timing(fly, { toValue: 1, duration: DEAL_IN, easing: Easing.out(Easing.cubic), useNativeDriver: true });
+    run.start();
+    return () => run.stop();
+  }, [fly, reduceMotion, paused]);
+
+  useEffect(() => {
+    if (paused || fired.current) return;
     const timer = setTimeout(() => {
       if (fired.current) return;
       fired.current = true;
       finish.current();
-    }, reduceMotion ? HOLD_STILL : HOLD);
+    }, hold.current);
     return () => {
-      run?.stop();
       clearTimeout(timer);
+      hold.current = HOLD_STILL; // back in view, it's already where it ends
     };
-  }, [fly, reduceMotion]);
+  }, [paused]);
   const household = plan.groupKind === "household";
   const home = household ? "Fridge" : "Table";
   const y = fly.interpolate({ inputRange: [0, 1], outputRange: [-70, 0] });
@@ -674,8 +707,9 @@ const useStyles = makeStyles((c) => ({
   fan: { flexWrap: 'wrap', rowGap: 18, flexDirection: "row", justifyContent: "center", paddingTop: RAISE },
   slot: { marginHorizontal: 1, zIndex: 1 },
   slotOn: { zIndex: 2 },
+  // Wider rather than cut, at large text: the fan wraps on a narrow phone.
   playCard: {
-    width: 76, minHeight: 108, padding: 6, gap: space.xs, alignItems: "flex-start", borderRadius: 12, borderWidth: 1.5,
+    minWidth: 76, minHeight: 108, padding: 6, gap: space.xs, alignItems: "flex-start", borderRadius: 12, borderWidth: 1.5,
     borderColor: c.brand100, backgroundColor: c.card,
   },
   playCardOn: { borderColor: c.brand600, backgroundColor: c.brand50 },
