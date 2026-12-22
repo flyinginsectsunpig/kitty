@@ -4,7 +4,7 @@ import { localToday, stagePlanDraft, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
-import { Alert, StyleSheet, Text } from "react-native";
+import { Alert, Dimensions, StyleSheet, Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
 import Overview from "../src/app/(app)/groups/[id]/index";
@@ -71,10 +71,10 @@ const mine = (plan: PlanResource, needsYou: boolean, over: Record<string, unknow
 const feed = () => [mine(trip, true), mine(shop, true), mine(gym, true, { groupId: OTHER, groupName: "Gym crew" }), mine(power, true), mine(food, false)];
 
 const LABELS = {
-  power: `Electricity, Flat 4B, ${R(124000)}, Claimed, needs you`,
-  food: `Groceries, Flat 4B · This month, ${R(90000)}, Left of ${R(300000)}, 70% spent`,
-  shop: "Shopping, Flat 4B, 6 items, Open list, needs you",
-  trip: `Holiday, Flat 4B, ${R(720000)} of ${R(1200000)}, 60% funded, ${R(240000)}, Your part left, needs you`,
+  power: `Electricity, Bill, Flat 4B, ${R(124000)}, Claimed, needs you`,
+  food: `Groceries, Budget, Flat 4B · This month, ${R(90000)}, Left of ${R(300000)}, 70% spent`,
+  shop: "Shopping, List, Flat 4B, 6 items, Open list, needs you",
+  trip: `Holiday, Pot, Flat 4B, ${R(720000)} of ${R(1200000)}, 60% funded, ${R(240000)}, Your part left, needs you`,
 };
 
 /** The Overview's own reads, /me/plans as `state` says (`down` drops it like no signal), and the group as `kind`. */
@@ -118,7 +118,8 @@ describe("the group's plans on its Overview", () => {
     expect(screen.queryByText("Our household")).toBeNull();
     const order = screen.getAllByText(/^(You owe Sam|Settle up|At the table|Plans)$/).map((t) => t.props.children);
     expect(order).toEqual(["Settle up", "You owe Sam", "Settle up", "At the table", "Plans"]); // the first is the tab
-    expect(screen.getAllByTestId("pot-bar")).toHaveLength(2); // the pot's and the budget's
+    expect(screen.getAllByTestId("pot-bar", hidden)).toHaveLength(2); // the pot's and the budget's
+    expect(screen.queryAllByTestId("pot-bar")).toHaveLength(0); // pictures: the rows' labels say how far
   });
 
   test("a household: the fridge first, bills, budgets, lists then pots, each with its figure", async () => {
@@ -190,8 +191,8 @@ describe("the group's plans on its Overview", () => {
     const over = { ...food, id: GYM, title: "Eating out", usedMinor: 330000, remainingMinor: -30000 };
     for (const kind of ["casual", "household"] as const) {
       await renderApp(routes, server(kind, [mine(near, false), mine(over, false)]).client, `/groups/${G}`);
-      expect(await screen.findByRole("button", { name: `Groceries, Flat 4B · This month, ${R(15000)}, Left of ${R(300000)}, 95% spent` })).toBeTruthy();
-      expect(screen.getByRole("button", { name: `Eating out, Flat 4B · This month, ${R(30000)}, Over ${R(300000)}, 100% spent` })).toBeTruthy();
+      expect(await screen.findByRole("button", { name: `Groceries, Budget, Flat 4B · This month, ${R(15000)}, Left of ${R(300000)}, 95% spent` })).toBeTruthy();
+      expect(screen.getByRole("button", { name: `Eating out, Budget, Flat 4B · This month, ${R(30000)}, Over ${R(300000)}, 100% spent` })).toBeTruthy();
       expect(screen.getAllByTestId("budget-peek", hidden)).toHaveLength(1);
       expect(screen.getAllByTestId("budget-cover", hidden)).toHaveLength(1);
       expect(screen.queryAllByTestId("fridge-kitty", hidden)).toHaveLength(kind === "household" ? 1 : 0);
@@ -279,6 +280,7 @@ describe("the group's plans on its Overview", () => {
     await renderApp(routes, s.client, `/groups/${G}`);
     expect(await screen.findByRole("button", { name: LABELS.power })).toBeTruthy();
     expect(screen.getByText(/^Plans saved at \d{2}:\d{2}, while offline$/)).toBeTruthy();
+    expect(screen.getByTestId("group-plans-stale").props.accessibilityLiveRegion).toBe("polite"); // said, not only shown
     s.state.down = false;
     await refresh();
     await waitFor(() => expect(planRows()).toEqual([LABELS.trip, LABELS.shop, LABELS.power, LABELS.food]));
@@ -319,7 +321,7 @@ describe("the group's plans on its Overview", () => {
   test("a pot its holder spent from: funded by what was put in, as the ledger's to go says, with what's held apart; never 20%", async () => {
     // Sam keeps it: R3000 put in toward R12000 and R500 spent, as the ledger reads it (R2500 held, R9000 to go).
     const kept = { ...trip, custody: "holder" as const, holderId: SAM, usedMinor: 250000, remainingMinor: 900000, askPerMemberMinor: null, askLeftMinor: null };
-    const label = `Holiday, Flat 4B, ${R(300000)} of ${R(1200000)} · ${R(250000)} held, 25% funded, ${R(900000)}, To go`;
+    const label = `Holiday, Pot, Flat 4B, ${R(300000)} of ${R(1200000)} · ${R(250000)} held, 25% funded, ${R(900000)}, To go`;
     for (const kind of ["casual", "household"] as const) {
       await renderApp(routes, server(kind, [mine(kept, false)]).client, `/groups/${G}`);
       expect(await screen.findByRole("button", { name: label })).toBeTruthy();
@@ -335,6 +337,138 @@ describe("the group's plans on its Overview", () => {
     await screen.findByRole("button", { name: LABELS.trip });
     await refresh();
     expect(s.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+});
+
+describe("the group's plans on any phone and at any text size", () => {
+  const usual = { window: Dimensions.get("window"), screen: Dimensions.get("screen") };
+  /** The phone `width` points across with its text at `fontScale` (1 is 100%), as when it's turned or its settings change. */
+  const phone = (width: number, fontScale: number) =>
+    act(async () => Dimensions.set({ window: { ...usual.window, width, fontScale }, screen: { ...usual.screen, width, fontScale } }));
+  afterEach(() => act(async () => Dimensions.set(usual)));
+
+  const fridgeOrder = [LABELS.power, LABELS.food, LABELS.shop, LABELS.trip];
+  /** How many notes each of the fridge's rows has. */
+  const across = () => screen.getAllByTestId("fridge-row").map((r) => within(r).getAllByRole("button").length);
+  const tilts = () =>
+    screen.getAllByTestId("fridge-paper", hidden).map((p) => Math.abs(parseFloat((StyleSheet.flatten(p.props.style).transform as { rotate: string }[])[0]!.rotate)));
+  /** Whether a casual row's figure is under its title rather than on the right. */
+  const under = (name: string | RegExp) =>
+    within(within(screen.getByRole("button", { name })).getByTestId("plan-words")).queryByTestId("plan-figure") !== null;
+  const layout = (width: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width, height: 600 } } });
+
+  const big = resource({ id: GYM, title: "Rates", claimedBy: null, targetMinor: 9876543210, remainingMinor: 9876543210 });
+  const BIG = /^R\s98\s765\s432,10$/;
+  const BIG_ROW = /^Rates, Bill, Flat 4B, R\s98\s765\s432,10/;
+
+  test("the fridge: two notes across on a regular phone, one across at 160-200% text or on a narrow phone, following every change", async () => {
+    await phone(390, 1);
+    await renderApp(routes, server("household").client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.power });
+    expect(across()).toEqual([2, 2]);
+    expect(Math.max(...tilts())).toBe(2);
+    for (const [width, scale] of [[390, 1.6], [390, 2], [320, 1], [320, 2]] as const) {
+      await phone(width, scale);
+      expect({ width, scale, across: across() }).toEqual({ width, scale, across: [1, 1, 1, 1] });
+      expect(planRows()).toEqual(fridgeOrder); // the same order, only stacked
+      expect(Math.max(...tilts())).toBeLessThanOrEqual(1); // a door-wide note leans less, clear of the handle
+    }
+    await phone(390, 1);
+    expect(across()).toEqual([2, 2]);
+    // Once measured, the fridge's own width decides.
+    await fireEvent(screen.getByTestId("fridge-cabinet"), "layout", layout(280));
+    expect(across()).toEqual([1, 1, 1, 1]);
+    await fireEvent(screen.getByTestId("fridge-cabinet"), "layout", layout(320));
+    expect(across()).toEqual([2, 2]);
+    expect(planRows()).toEqual(fridgeOrder);
+  });
+
+  test("the fridge: a long amount or a one-word name too wide for half the door puts each note across it, digits kept together", async () => {
+    await phone(390, 1);
+    await renderApp(routes, server("household", [mine(power, true), mine(big, false)]).client, `/groups/${G}`);
+    expect((await screen.findByText(BIG)).props.numberOfLines).toBeUndefined(); // the door's width is room enough at full size
+    expect(across()).toEqual([1, 1]);
+    expect(screen.getByRole("button", { name: BIG_ROW })).toBeTruthy();
+    await phone(320, 2);
+    expect(screen.getByText(BIG).props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true }); // smaller, never split or cut
+    expect(screen.getByText(R(124000)).props.numberOfLines).toBeUndefined();
+    await screen.unmount();
+
+    await phone(390, 1);
+    const named = resource({ ...power, title: "Electricityandwaterandrates" });
+    await renderApp(routes, server("household", [mine(named, true), mine(food, false)]).client, `/groups/${G}`);
+    await screen.findByText("Electricityandwaterandrates");
+    expect(across()).toEqual([1, 1]);
+    await screen.unmount();
+
+    await renderApp(routes, server("household", [mine(power, true), mine(food, false)]).client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.power });
+    expect(across()).toEqual([2]); // a pair that fits stays side by side
+  });
+
+  test("on the fridge each plan is one button read out whole, kind and all; paper, magnet, mark, Kitty and bar are never touched or read", async () => {
+    const near = { ...food, usedMinor: 285000, remainingMinor: 15000 };
+    await renderApp(routes, server("household", [mine(power, true), mine(near, false), mine(trip, true)]).client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.power });
+    for (const id of ["fridge-paper", "fridge-magnet", "fridge-mark", "fridge-kitty", "budget-peek", "pot-bar"]) {
+      const drawn = screen.getAllByTestId(id, hidden);
+      expect({ id, read: screen.queryAllByTestId(id).length, drawn: drawn.length > 0 }).toEqual({ id, read: 0, drawn: true });
+      for (const d of drawn) expect({ id, touch: d.props.pointerEvents }).toEqual({ id, touch: "none" });
+    }
+    const nearLabel = `Groceries, Budget, Flat 4B · This month, ${R(15000)}, Left of ${R(300000)}, 95% spent`;
+    expect(planRows()).toEqual([LABELS.power, nearLabel, LABELS.trip]);
+    for (const name of [LABELS.power, nearLabel, LABELS.trip]) {
+      const note = screen.getByRole("button", { name });
+      expect(note.props.accessible).toBe(true); // its words are read as the one label, not one by one
+      expect(note.props.accessibilityHint).toBe("Opens it on Plans");
+    }
+  });
+
+  test("a household whose refresh failed keeps its notes and says, out loud too, they may be out of date", async () => {
+    const s = server("household");
+    await renderApp(routes, s.client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.power });
+    expect(screen.queryByTestId("group-plans-stale")).toBeNull();
+    s.state.status = 500;
+    await refresh();
+    const stale = await screen.findByTestId("group-plans-stale");
+    expect(stale.props.children).toMatch(/^Plans may be out of date\./);
+    expect(stale.props.accessibilityLiveRegion).toBe("polite");
+    expect(planRows()).toEqual(fridgeOrder);
+    expect(within(screen.getByTestId("household-fridge")).getByRole("link", { name: "Start a plan" })).toBeTruthy();
+  });
+
+  test("a casual group's row keeps its figure on the right while it fits whole, else under the title, following the phone and its own width", async () => {
+    await phone(390, 1);
+    await renderApp(routes, server("casual", [mine(trip, true), mine(big, false), mine(food, false)]).client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.trip });
+    expect([under(LABELS.trip), under(LABELS.food), under(BIG_ROW)]).toEqual([false, false, true]);
+    expect(screen.getByText(BIG).props.numberOfLines).toBeUndefined();
+
+    await phone(320, 2);
+    expect([under(LABELS.trip), under(LABELS.food), under(BIG_ROW)]).toEqual([true, true, true]);
+    expect(screen.getByText(BIG).props).toMatchObject({ numberOfLines: 1, adjustsFontSizeToFit: true });
+
+    await phone(360, 2);
+    expect(under(LABELS.trip)).toBe(true);
+    await fireEvent(screen.getByRole("button", { name: LABELS.trip }), "layout", layout(700)); // a row measured wide, as on a tablet
+    expect(under(LABELS.trip)).toBe(false);
+
+    await phone(390, 1);
+    expect([under(LABELS.food), under(BIG_ROW)]).toEqual([false, true]);
+    expect(planRows()).toEqual([LABELS.trip, LABELS.food]); // the ledger's order; the big bill's label starts "Rates"
+  });
+
+  test("a casual group's marks and bars are pictures; each row is one button with its kind in its label", async () => {
+    await renderApp(routes, server().client, `/groups/${G}`);
+    await screen.findByRole("button", { name: LABELS.trip });
+    for (const id of ["plan-line-mark", "pot-bar"]) {
+      const drawn = screen.getAllByTestId(id, hidden);
+      expect({ id, read: screen.queryAllByTestId(id).length, drawn: drawn.length > 0 }).toEqual({ id, read: 0, drawn: true });
+    }
+    for (const mark of screen.getAllByTestId("plan-line-mark", hidden)) expect(mark.props.pointerEvents).toBe("none");
+    expect(planRows()).toEqual([LABELS.trip, LABELS.shop, LABELS.power, LABELS.food]);
+    for (const name of [LABELS.trip, LABELS.shop, LABELS.power, LABELS.food]) expect(screen.getByRole("button", { name }).props.accessible).toBe(true);
   });
 });
 

@@ -37,12 +37,40 @@ const FEET = 12;
 const SEAM_GAP = 40; // clear of the seam's curve, the magnets that stick up over the next notes' tops
 const NOTE_GAP = space.sm + 2;
 const NOTE_MIN = 112;
+const NOTE_PAD = 12;
+/** What's written on a note, at the phone's usual text size. */
+const TYPE = { title: 15, amount: 16, small: 13 } as const;
 
 type Box = { w: number; h: number; seam: number };
 
 /**
+ * About how wide `text` sets on one line at `size` points before the phone's text scale, on the generous side: capitals
+ * 0.68em, digits 0.58em, spaces (a figure's no-break ones too) and thin marks 0.28em, anything else 0.54em. For choosing a
+ * layout only: nothing is ever cut to it.
+ */
+export function setWidth(text: string, size: number): number {
+  let em = 0;
+  for (const ch of text) em += /[\s.,:;'·|!ilj]/.test(ch) ? 0.28 : /[0-9]/.test(ch) ? 0.58 : /[A-Z]/.test(ch) ? 0.68 : 0.54;
+  return em * size;
+}
+
+/** The widest stretch of `text` that can't wrap onto another line: a word, or a figure its no-break spaces hold together. */
+export const unbroken = (text: string, size: number) => Math.max(0, ...text.split(/[ \n-]+/).map((w) => setWidth(w, size)));
+
+/**
+ * A figure kept on one line, shrinking rather than splitting its digits, for when even the widest place for it is too
+ * narrow at the phone's text size (`fits` false). Otherwise it's left to set at full size.
+ */
+export const keepWhole = (fits: boolean) => (fits ? {} : { numberOfLines: 1, adjustsFontSizeToFit: true, minimumFontScale: 0.5 });
+
+/** Whether a note's title, figure and note sit in `inner` points without splitting a word or a figure's digits. */
+const noteFits = (row: GroupPlanRow, inner: number, scale: number) =>
+  Math.max(unbroken(row.title, TYPE.title), row.amount === null ? 0 : setWidth(row.amount, TYPE.amount), row.note === null ? 0 : unbroken(row.note, TYPE.small)) * scale <= inner;
+
+/**
  * A household's plans on its fridge, as in the approved art: a mint enamel fridge with Kitty curled up asleep on top, each
- * open plan a paper note held up by a magnet, two across where they fit (one each when narrow or with large text), the
+ * open plan a paper note held up by a magnet, two across where they fit (one each when narrow, with large text, or when a
+ * figure or word would have to split), the
  * freezer's row first. Loading, failing and having none show on the freezer door, so the fridge is always the fridge;
  * Start a plan is the pill at its foot. Every note opens its plan on Plans. The art is pictures only, never read out.
  */
@@ -68,8 +96,11 @@ export function HouseholdFridge(props: {
   const width = box.w || Math.max(0, screenSize.width - 56);
   const scale = Math.max(1, screenSize.fontScale);
   const door = width - SIDE - GUTTER;
-  const across = scale <= 1.3 && door >= 2 * NOTE_MIN * scale + NOTE_GAP ? 2 : 1;
   const notes = rows ?? [];
+  // Two across while every note's longest word and whole figure fit its half of the door; one across otherwise.
+  const half = (door - NOTE_GAP) / 2 - NOTE_PAD * 2;
+  const across = scale <= 1.3 && door >= 2 * NOTE_MIN * scale + NOTE_GAP && notes.every((r) => noteFits(r, half, scale)) ? 2 : 1;
+  const fit = { inner: across === 2 ? half : door - NOTE_PAD * 2, scale, across };
   const freezer = notes.slice(0, across);
   const below = notes.slice(across);
   const kitty = Math.round(Math.min(150, Math.max(104, width * 0.38)));
@@ -104,10 +135,10 @@ export function HouseholdFridge(props: {
           style={styles.freezer}
           onLayout={(e: LayoutChangeEvent) => measure({ seam: Math.round(e.nativeEvent.layout.y + e.nativeEvent.layout.height + SEAM_GAP / 2) })}
         >
-          {state ?? <Rows rows={freezer} across={across} from={0} onOpen={onOpen} />}
+          {state ?? <Rows rows={freezer} fit={fit} from={0} onOpen={onOpen} />}
         </View>
         <View style={styles.main}>
-          <Rows rows={below} across={across} from={freezer.length} onOpen={onOpen} />
+          <Rows rows={below} fit={fit} from={freezer.length} onOpen={onOpen} />
           <View style={styles.foot}>
             <Picture style={styles.badge}>
               <Text style={styles.badgeText} maxFontSizeMultiplier={1.3}>
@@ -125,18 +156,23 @@ export function HouseholdFridge(props: {
   );
 }
 
-/** Notes in rows of `across`, an odd one out keeping its column's width. */
-function Rows({ rows, across, from, onOpen }: { rows: readonly GroupPlanRow[]; across: number; from: number; onOpen: (row: GroupPlanRow) => void }) {
+type Fit = { inner: number; scale: number; across: number };
+
+/** Notes in rows of `fit.across`, an odd one out keeping its column's width. */
+function Rows({ rows, fit, from, onOpen }: { rows: readonly GroupPlanRow[]; fit: Fit; from: number; onOpen: (row: GroupPlanRow) => void }) {
   const styles = useStyles();
   if (rows.length === 0) return null;
+  const { across } = fit;
   const lines: GroupPlanRow[][] = [];
   for (let i = 0; i < rows.length; i += across) lines.push(rows.slice(i, i + across));
+  // A note the door's width leans half as far, so its corners stay clear of the handle and the next note's magnet.
+  const lean = across === 2 ? 1 : 0.5;
   return (
     <View style={styles.rows}>
       {lines.map((line, n) => (
-        <View key={line[0]!.key} style={styles.row}>
+        <View key={line[0]!.key} testID="fridge-row" style={styles.row}>
           {line.map((r, i) => (
-            <Note key={r.key} row={r} tilt={TILT[(from + n * across + i) % TILT.length]!} onPress={() => onOpen(r)} />
+            <Note key={r.key} row={r} fit={fit} tilt={TILT[(from + n * across + i) % TILT.length]! * lean} onPress={() => onOpen(r)} />
           ))}
           {line.length < across && <View style={styles.spacer} />}
         </View>
@@ -145,8 +181,11 @@ function Rows({ rows, across, from, onOpen }: { rows: readonly GroupPlanRow[]; a
   );
 }
 
-/** One plan as a paper note: its kind, title, the figure that matters, and a bar when it has a target. Only the paper tilts. */
-function Note({ row, tilt, onPress }: { row: GroupPlanRow; tilt: number; onPress: () => void }) {
+/**
+ * One plan as a paper note: its kind, title, the figure that matters, and a bar when it has a target. Only the paper tilts.
+ * Read out as one, from the row's label; the paper, magnet, mark, Kitty and bar are pictures, never touched or read.
+ */
+function Note({ row, fit, tilt, onPress }: { row: GroupPlanRow; fit: Fit; tilt: number; onPress: () => void }) {
   const styles = useStyles();
   const kind = KIND[row.kind] ?? "Plan";
   return (
@@ -159,19 +198,23 @@ function Note({ row, tilt, onPress }: { row: GroupPlanRow; tilt: number; onPress
           </Picture>
           <FridgeMagnet kind={row.kind} />
           <View style={styles.kindRow}>
-            <View style={styles.mark}>
+            <Picture testID="fridge-mark" style={styles.mark}>
               <PlanMark kind={row.kind} size={20} color={row.needsYou ? INK_NEEDS : "#1f6b4f"} />
               {row.mood && <BudgetPeek mood={row.mood} />}
-            </View>
+            </Picture>
             <Text style={[styles.kind, row.needsYou && styles.needs]}>{row.needsYou ? `${kind} · Needs you` : kind}</Text>
           </View>
           <Text style={styles.title}>{row.title}</Text>
-          {row.amount !== null && <Text style={styles.amount}>{row.amount}</Text>}
+          {row.amount !== null && (
+            <Text style={styles.amount} {...keepWhole(setWidth(row.amount, TYPE.amount) * fit.scale <= fit.inner)}>
+              {row.amount}
+            </Text>
+          )}
           {row.note !== null && <Text style={styles.small}>{row.note}</Text>}
           {row.bar !== null && (
-            <View style={styles.track} testID="pot-bar">
+            <Picture style={styles.track} testID="pot-bar">
               <View style={[styles.fill, { width: `${Math.round(Math.min(1, Math.max(0, row.bar.fraction)) * 1000) / 10}%` }]} />
-            </View>
+            </Picture>
           )}
         </>
       )}
@@ -179,12 +222,12 @@ function Note({ row, tilt, onPress }: { row: GroupPlanRow; tilt: number; onPress
   );
 }
 
-/** A list's ruled paper: faint lines and a margin. */
+/** A list's ruled paper: faint lines and a margin, enough lines for the tallest note (the paper cuts off the rest). */
 function Ruled() {
   const styles = useStyles();
   return (
     <>
-      {Array.from({ length: 14 }, (_, i) => (
+      {Array.from({ length: 40 }, (_, i) => (
         <View key={i} style={[styles.rule, { top: 30 + i * 17 }]} />
       ))}
       <View style={styles.margin} />
@@ -343,7 +386,7 @@ const useStyles = makeStyles(() => ({
   rows: { gap: NOTE_GAP + 6 },
   row: { flexDirection: "row", gap: NOTE_GAP },
   spacer: { flex: 1 },
-  note: { flex: 1, minHeight: 44, paddingTop: 20, paddingHorizontal: 12, paddingBottom: 14, gap: 2 },
+  note: { flex: 1, minHeight: 44, paddingTop: 20, paddingHorizontal: NOTE_PAD, paddingBottom: 14, gap: 2 },
   paper: {
     ...StyleSheet.absoluteFill,
     borderRadius: 3,
@@ -363,14 +406,14 @@ const useStyles = makeStyles(() => ({
   mark: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(255,255,255,0.65)" },
   kind: { flexShrink: 1, fontSize: 11, fontWeight: "700", color: INK_SOFT, textTransform: "uppercase", letterSpacing: 0.4 },
   needs: { color: INK_NEEDS },
-  title: { fontSize: 15, fontWeight: "600", color: INK },
-  amount: { fontSize: 16, fontWeight: "700", color: INK },
-  small: { fontSize: 13, color: INK_SOFT },
+  title: { fontSize: TYPE.title, fontWeight: "600", color: INK },
+  amount: { fontSize: TYPE.amount, fontWeight: "700", color: INK },
+  small: { fontSize: TYPE.small, color: INK_SOFT },
   track: { height: 7, borderRadius: 4, backgroundColor: "rgba(31,42,40,0.15)", marginTop: space.sm, overflow: "hidden" },
   fill: { position: "absolute", top: 0, bottom: 0, left: 0, borderRadius: 4, backgroundColor: "#2d7a4f" },
   badge: { paddingHorizontal: 12, paddingVertical: 2, borderRadius: 8, borderWidth: 1, borderColor: "#7fa29c", backgroundColor: "rgba(255,255,255,0.3)" },
   badgeText: { fontSize: 15, fontStyle: "italic", color: "#1b4d47", fontFamily: Platform.select({ ios: "Georgia", default: "serif" }) },
-  pill: { minHeight: 44, minWidth: 160, borderRadius: 22, paddingHorizontal: space.xl, paddingVertical: space.sm, alignItems: "center", justifyContent: "center", backgroundColor: PILL },
+  pill: { minHeight: 44, minWidth: 160, maxWidth: "100%", borderRadius: 22, paddingHorizontal: space.xl, paddingVertical: space.sm, alignItems: "center", justifyContent: "center", backgroundColor: PILL },
   pillPressed: { backgroundColor: "#0a3a35" },
   pillText: { fontSize: 15, fontWeight: "600", color: "#ffffff", textAlign: "center" },
   kittyAt: { position: "absolute", top: 0, left: 0, right: 0, alignItems: "center" },

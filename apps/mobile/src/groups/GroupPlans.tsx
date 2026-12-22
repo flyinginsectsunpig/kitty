@@ -1,17 +1,17 @@
 import type { MyPlan } from "@kitty/core";
 import { Link, useRouter } from "expo-router";
-import { useMemo } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { useMemo, useState } from "react";
+import { ActivityIndicator, Pressable, Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { Button } from "../components/Button";
 import { useGroup } from "../group/GroupContext";
 import { PotBar } from "../plans/PlannerKitty";
 import { cleanPlans, feedRow, localDay, percentOf, type FeedRow } from "../plans/planFeed";
 import { PlanMark } from "../plans/PlanMark";
-import { BudgetPeek } from "../plans/PlanMoments";
+import { BudgetPeek, Picture } from "../plans/PlanMoments";
 import { budgetMood, type BudgetMood } from "../plans/planMomentsModel";
 import { feedMoney, type PlanFeed } from "../plans/PlansScreen";
 import { font, makeStyles, space, useColors } from "../theme";
-import { HouseholdFridge, KIND } from "./HouseholdFridge";
+import { HouseholdFridge, keepWhole, KIND, setWidth, unbroken } from "./HouseholdFridge";
 import { LinkRow, ListCard, SectionTitle } from "./ListCard";
 
 /** On the fridge, a household's plans go by kind in this order; each kind keeps the ledger's order. */
@@ -34,7 +34,9 @@ export function groupPlanRows(plans: readonly MyPlan[], groupId: string, today: 
       const spent = p.plan.kind === "budget" && Number.isSafeInteger(target) && target! > 0
         ? { fraction: Math.min(1, Math.max(0, p.plan.usedMinor / target!)), percent: percentOf(p.plan.usedMinor, target!) }
         : null;
-      const label = [row.label, spent && `${spent.percent}% spent`, row.needsYou && "needs you"].filter(Boolean).join(", ");
+      // Read out as shown: the title, then its kind, then the feed's own label after its title.
+      const rest = row.label === row.title ? "" : row.label.slice(row.title.length + 2);
+      const label = [row.title, KIND[row.kind] ?? "Plan", rest, spent && `${spent.percent}% spent`, row.needsYou && "needs you"].filter(Boolean).join(", ");
       return { ...row, bar: spent ?? row.progress, label, mood: budgetMood(p.plan) };
     });
 }
@@ -95,11 +97,17 @@ export function GroupPlans({ feed, online, settings = true }: { feed: PlanFeed; 
       </ListCard>
     );
 
-  // What the rows are from: the phone's copy without a connection, or the last good read when the ledger failed.
-  const stale =
-    rows !== null && feed.error ? <Text style={styles.muted}>{`Plans may be out of date. ${feed.error}`}</Text>
-    : rows !== null && feed.savedAt !== null ? <Text style={styles.muted}>{`Plans saved at ${hhmm(feed.savedAt)}, while offline`}</Text>
+  // What the rows are from: the phone's copy without a connection, or the last good read when the ledger failed. Said
+  // when it changes too, as a refresh fails or the phone goes offline under the rows.
+  const staleText =
+    rows !== null && feed.error ? `Plans may be out of date. ${feed.error}`
+    : rows !== null && feed.savedAt !== null ? `Plans saved at ${hhmm(feed.savedAt)}, while offline`
     : null;
+  const stale = staleText !== null && (
+    <Text testID="group-plans-stale" accessibilityLiveRegion="polite" style={styles.muted}>
+      {staleText}
+    </Text>
+  );
 
   // Activity and the settings read the ledger: offline, only what works from the phone's copy is offered. A household
   // starts a plan from its fridge's pill.
@@ -148,42 +156,71 @@ export function GroupPlans({ feed, online, settings = true }: { feed: PlanFeed; 
   );
 }
 
-/** A plan's mark, with a budget's Kitty over its tin when it's at 90% or over. */
+/** A plan's mark, with a budget's Kitty over its tin when it's at 90% or over. A picture: the row's label says it. */
 function Mark({ row }: { row: GroupPlanRow }) {
   const styles = useStyles();
   const c = useColors();
   return (
-    <View style={styles.mark}>
+    <Picture testID="plan-line-mark" style={styles.mark}>
       <PlanMark kind={row.kind} size={20} color={row.needsYou ? c.brand700 : c.owed} />
       {row.mood && <BudgetPeek mood={row.mood} />}
-    </View>
+    </Picture>
   );
 }
 
-/** One plan in a casual group's list: what it is on the left, the figure on the right, a bar under both when it has one. */
+const LINE_PAD = 14;
+const MARK = 34;
+const SMALL = 13;
+
+/**
+ * One plan in a casual group's list: what it is on the left, the figure on the right, a bar under both when it has one.
+ * When the figure won't fit on the right whole (a long amount, a narrow phone, large text), it goes under the title instead,
+ * so no digits split and the title keeps its room. Measured, so it follows the phone turning or its text size changing.
+ */
 function PlanLine({ row, onPress }: { row: GroupPlanRow; onPress: () => void }) {
   const styles = useStyles();
+  const screenSize = useWindowDimensions();
+  const [measured, setMeasured] = useState(0);
   const under = [KIND[row.kind] ?? "Plan", row.needsYou ? "Needs you" : null].filter(Boolean).join(" · ");
+  const scale = Math.max(1, screenSize.fontScale);
+  // Right of the mark. Until the row is measured, the page's width less its padding and the card's border.
+  const words = (measured || Math.max(0, screenSize.width - 2 * space.lg - 2)) - 2 * LINE_PAD - MARK - space.md;
+  const amount = row.amount === null ? 0 : setWidth(row.amount, font.base) * scale;
+  const figureWidth = Math.max(amount, row.note === null ? 0 : unbroken(row.note, SMALL) * scale);
+  const beside = figureWidth + space.md <= words * 0.45 && unbroken(row.title, font.base) * scale <= words - figureWidth - space.md;
+  const figure = (row.amount !== null || row.note !== null) && (
+    <View testID="plan-figure" style={beside ? styles.end : styles.below}>
+      {row.amount !== null && (
+        <Text style={styles.amount} {...keepWhole(amount <= words)}>
+          {row.amount}
+        </Text>
+      )}
+      {row.note !== null && <Text style={styles.small}>{row.note}</Text>}
+    </View>
+  );
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={row.label}
       accessibilityHint="Opens it on Plans"
       onPress={onPress}
+      onLayout={(e: LayoutChangeEvent) => setMeasured(Math.round(e.nativeEvent.layout.width))}
       style={({ pressed }) => [styles.line, pressed && styles.pressed]}
     >
-      <View style={styles.lineTop}>
+      <View style={[styles.lineTop, !beside && styles.stacked]}>
         <Mark row={row} />
-        <View style={styles.grow}>
+        <View testID="plan-words" style={styles.grow}>
           <Text style={styles.title}>{row.title}</Text>
           <Text style={styles.small}>{under}</Text>
+          {!beside && figure}
         </View>
-        <View style={styles.end}>
-          {row.amount !== null && <Text style={styles.amount}>{row.amount}</Text>}
-          {row.note !== null && <Text style={styles.small}>{row.note}</Text>}
-        </View>
+        {beside && figure}
       </View>
-      {row.bar !== null && <PotBar fraction={row.bar.fraction} pencil={null} timing={null} />}
+      {row.bar !== null && (
+        <Picture>
+          <PotBar fraction={row.bar.fraction} pencil={null} timing={null} />
+        </Picture>
+      )}
     </Pressable>
   );
 }
@@ -194,13 +231,15 @@ const useStyles = makeStyles((c) => ({
   heading: { fontSize: font.lg, fontWeight: "700", color: c.text },
   state: { paddingVertical: space.sm, gap: space.sm },
   muted: { fontSize: font.sm, color: c.muted },
-  mark: { width: 34, height: 34, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: c.card },
-  line: { paddingVertical: space.md, paddingHorizontal: 14, minHeight: 64, gap: space.sm, justifyContent: "center" },
+  mark: { width: MARK, height: MARK, borderRadius: 12, alignItems: "center", justifyContent: "center", backgroundColor: c.card },
+  line: { paddingVertical: space.md, paddingHorizontal: LINE_PAD, minHeight: 64, gap: space.sm, justifyContent: "center" },
   lineTop: { flexDirection: "row", alignItems: "center", gap: space.md },
+  stacked: { alignItems: "flex-start" },
   grow: { flex: 1, gap: 2 },
   end: { alignItems: "flex-end", gap: 2, flexShrink: 1, maxWidth: "45%" },
+  below: { alignItems: "flex-start", gap: 2, marginTop: space.xs },
   pressed: { backgroundColor: c.brand50 },
   title: { fontSize: font.base, fontWeight: "600", color: c.text },
   amount: { fontSize: font.base, fontWeight: "700", color: c.text },
-  small: { fontSize: 13, color: c.muted },
+  small: { fontSize: SMALL, color: c.muted },
 }));
