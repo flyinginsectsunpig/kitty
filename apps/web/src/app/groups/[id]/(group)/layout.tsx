@@ -32,8 +32,9 @@ export default async function GroupLayout({ children, params }: { children: Reac
     newestActivity: activity.map((a) => a.id),
     fridge: plans === null ? null : plans.ok ? { rows: fridgeOrder(groupRows(plans.plans, group.id, localDay(new Date()))), error: null } : { rows: null, error: plans.error },
   };
+  // A scene of its own for each group, so nothing of one household's fridge or table carries over to the next.
   return (
-    <GroupScene data={data} user={user}>
+    <GroupScene key={group.id} data={data} user={user}>
       {children}
     </GroupScene>
   );

@@ -3,6 +3,7 @@ import type { MyPlan, PlanResource, PlanResourceDetail } from "@kitty/core";
 import type { ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import GroupLayout from "@/app/groups/[id]/(group)/layout";
 import PlanningPage from "@/app/groups/[id]/(group)/planning/page";
 import PlansPage from "@/app/plans/page";
 import { Fridge } from "@/components/plans/Fridge";
@@ -16,8 +17,13 @@ import {
 
 vi.mock("@/auth/sign-out", () => ({ signOutEverywhere: vi.fn() }));
 vi.mock("@/lib/user", () => ({ currentUser: vi.fn(async () => ({ name: "Thandi", email: "thandi@kitty.test" })) }));
-vi.mock("@/lib/ledger", () => ({ getLedger: vi.fn() }));
+vi.mock("@/lib/ledger", () => ({ getLedger: vi.fn(), unwrap: (r: { data?: unknown }) => r.data }));
 vi.mock("@/lib/group-context", () => ({ loadGroup: vi.fn() }));
+// Where the browser is, and how wide: the group's scene reads both.
+const nav = vi.hoisted(() => ({ pathname: "/", search: new URLSearchParams(), wide: false }));
+vi.mock("next/navigation", () => ({ usePathname: () => nav.pathname, useSearchParams: () => nav.search, useRouter: () => ({ push: () => {}, refresh: () => {} }) }));
+vi.mock("@/hooks/useWide", () => ({ useWide: () => nav.wide }));
+vi.mock("@/components/PlainEntry", () => ({ PlainEntry: () => null }));
 // The old board is its own page's business: here it only has to be the one asked for.
 vi.mock("@/app/groups/[id]/(group)/planning/PlanBoard", async () => {
   const { createElement } = await import("react");
@@ -337,6 +343,18 @@ describe("the Plans page", () => {
     expect(gone.markup).toMatch(/role="alert"/);
   });
 
+  test("when its group doesn't come back, or comes back as another, the plan doesn't open and nobody is named", async () => {
+    const detail = { "/groups/{groupId}/plans/{planId}": detailRoute({ [`${G1}/${RENT}`]: { status: 200, data: rentDetail() } }) };
+    const strangers = { ...FLAT, id: G2, name: "Cape trip", members: [{ id: "m2", displayName: "Lerato", userId: "u9", isPlaceholder: false, paymentDetails: "" }] };
+    for (const reply of [{ status: 200, data: strangers }, { status: 500 }, new TypeError("fetch failed")]) {
+      const { markup } = await page({ plan: RENT }, { ...mine, ...detail, "/groups/{groupId}": reply });
+      expect(words(markup)).toContain(PLAN_MESSAGES.detailFailed);
+      expect(markup).not.toContain("data-plan-detail");
+      expect(markup).not.toMatch(/Lerato|Sam|>Rent</);
+      expect(anchors(markup).some((l) => l.href === "/plans" && l.text === "All plans")).toBe(true);
+    }
+  });
+
   test("when your plans can't be read it says so with a way to try again, and no plan opens", async () => {
     const list = await page({}, { "/me/plans": new TypeError("fetch failed") });
     expect(words(list.markup)).toContain(PLAN_MESSAGES.offline);
@@ -384,5 +402,89 @@ describe("the group's Plans tab", () => {
     expect(board.markup).toContain('data-board="bill"');
     expect(anchors(board.markup)).toEqual([expect.objectContaining({ href: `/groups/${G1}/planning`, text: "Plans" })]);
     expect((await page({ view: "settings" }, routes)).markup).toContain('data-board="settings"');
+  });
+});
+
+describe("going from one household to another and back", () => {
+  const G3 = "33333333-3333-4333-8333-333333333333";
+  const LEVY = "aaaaaaaa-0000-4000-8000-000000000006";
+  const levy = resource(LEVY, { title: "Beach levy", targetMinor: 90000, remainingMinor: 90000, dueOn: "2026-12-30" });
+  const BEACH = {
+    id: G3, name: "Beach house", baseCurrency: "ZAR", colour: "sky", kind: "household", coordinatorMemberId: "b1",
+    members: [{ id: "b1", displayName: "Thandi", userId: "u1", isPlaceholder: false, paymentDetails: "" }, { id: "b2", displayName: "Lerato", userId: "u3", isPlaceholder: false, paymentDetails: "" }],
+  };
+  const HOMES: MyPlan[] = [...PLANS, { groupId: G3, groupName: "Beach house", groupKind: "household", currency: "ZAR", plan: levy, needsYou: false }];
+  const table = {
+    "/me/plans": { status: 200, data: HOMES },
+    "/groups/{groupId}/balances": { status: 200, data: { currencies: [], converted: null } },
+    "/groups/{groupId}/expenses": { status: 200, data: { items: [] } },
+    "/groups": { status: 200, data: [] },
+    "/groups/{groupId}/activity": { status: 200, data: [] },
+  };
+
+  /** The group's whole frame at its Plans tab, as the browser lands on it: its layout's scene around its page. */
+  const visit = async (group: typeof FLAT, search: { plan?: string }, wide: boolean, details: Record<string, Reply> = {}) => {
+    const ledger = fakeLedger({ ...table, "/groups/{groupId}/plans/{planId}": detailRoute(details) });
+    vi.mocked(loadGroup).mockResolvedValue({ ledger: ledger.client, group, me: group.members[0]!, nameOf: () => "" } as unknown as Awaited<ReturnType<typeof loadGroup>>);
+    Object.assign(nav, { pathname: `/groups/${group.id}/planning`, search: new URLSearchParams(search), wide });
+    const page = await PlanningPage({ params: Promise.resolve({ id: group.id }), searchParams: Promise.resolve(search) });
+    const scene = await GroupLayout({ children: page, params: Promise.resolve({ id: group.id }) });
+    const markup = html(scene);
+    const fridge = /<div class="([^"]*)"><section aria-label="([^"]*)&#x27;s fridge"[^>]*>(.*?)<\/section>/s.exec(markup);
+    const notes = anchors(fridge?.[3] ?? "");
+    return {
+      key: scene.key,
+      markup,
+      title: /<h1[^>]*>(.*?)<\/h1>/.exec(markup)?.[1],
+      fridgeOf: fridge?.[2],
+      fridgeHiddenOnPhone: fridge?.[1]?.split(" ").includes("hidden") ?? null,
+      notes: notes.map((n) => n.href),
+      marked: notes.filter((n) => n.attrs.includes('aria-current="page"')).map((n) => n.href),
+      detail: /data-plan-detail="([^"]+)"/.exec(markup)?.[1] ?? null,
+    };
+  };
+  const inFlat = (id: string) => `/groups/${G1}/planning?plan=${id}`;
+  const rentOk: Record<string, Reply> = { [`${G1}/${RENT}`]: { status: 200, data: rentDetail() } };
+
+  test.each([["desktop", true], ["phone", false]])("on a %s, each household has its own scene, fridge and plan, and Back leaves nothing selected", async (_, wide) => {
+    // A, with Rent open: its fridge marks Rent beside Rent's details; a phone gives the details the page.
+    const a = await visit(FLAT, { plan: RENT }, wide, rentOk);
+    expect(a).toMatchObject({ key: G1, title: "Flat 4B", fridgeOf: "Flat 4B", detail: RENT, fridgeHiddenOnPhone: true, marked: [inFlat(RENT)] });
+    expect(a.notes).toEqual([RENT, GROCERIES, SHOPPING, POT].map(inFlat));
+
+    // B, still asking for A's Rent: a fresh scene, B's fridge only, nothing marked, and Rent is just not there.
+    const b = await visit(BEACH, { plan: RENT }, wide);
+    expect(b).toMatchObject({ key: G3, title: "Beach house", fridgeOf: "Beach house", detail: null, marked: [] });
+    expect(b.notes).toEqual([`/groups/${G3}/planning?plan=${LEVY}`]);
+    expect(words(b.markup)).toContain(PLAN_MESSAGES.missing);
+    expect(words(b.markup)).not.toMatch(/Flat 4B|\bRent\b|Sam|Groceries|House pot/);
+    expect(anchors(b.markup).filter((l) => l.attrs.includes("data-back")).map((l) => [l.href, l.text])).toEqual([[`/groups/${G3}/planning`, "Plans"]]);
+
+    // B's own plan, since taken away: it says so and shows nothing of it.
+    const revoked = await visit(BEACH, { plan: LEVY }, wide, { [`${G3}/${LEVY}`]: { status: 403 } });
+    expect(revoked).toMatchObject({ key: G3, detail: null, fridgeHiddenOnPhone: true });
+    expect(words(revoked.markup)).toContain(PLAN_MESSAGES.revoked);
+
+    // Back to A's list: A's scene again, the fridge back on a phone, and no plan left selected from before.
+    const back = await visit(FLAT, {}, wide);
+    expect(back).toMatchObject({ key: G1, title: "Flat 4B", fridgeOf: "Flat 4B", detail: null, fridgeHiddenOnPhone: false, marked: [] });
+    expect(words(back.markup)).not.toMatch(/Beach|Lerato|Levy/i);
+  });
+
+  test("when the ledger puts a plan in another group, this household shows nothing of it, whatever the plan read says", async () => {
+    // B's address, A's plan, and a plan read that answers anyway: the feed says Rent is A's, so B won't show it.
+    const b = await visit(BEACH, { plan: RENT }, true, { [`${G3}/${RENT}`]: { status: 200, data: rentDetail() } });
+    expect(b).toMatchObject({ detail: null, marked: [] });
+    expect(words(b.markup)).toContain(PLAN_MESSAGES.missing);
+    expect(words(b.markup)).not.toMatch(/\bRent\b|Sam|R 4 000/);
+  });
+
+  test("a group that comes back as another is never read for a plan", async () => {
+    const ledger = fakeLedger({ ...table, "/groups/{groupId}/plans/{planId}": detailRoute(rentOk) });
+    vi.mocked(loadGroup).mockResolvedValue({ ledger: ledger.client, group: FLAT, me: MEMBERS[0]!, nameOf: () => "" } as unknown as Awaited<ReturnType<typeof loadGroup>>);
+    const markup = html(await PlanningPage({ params: Promise.resolve({ id: G3 }), searchParams: Promise.resolve({ plan: RENT }) }));
+    expect(words(markup)).toContain(PLAN_MESSAGES.missing);
+    expect(markup).not.toMatch(/>Rent</);
+    expect(ledger.GET.mock.calls.filter(([p]) => p === "/groups/{groupId}/plans/{planId}")).toEqual([]);
   });
 });

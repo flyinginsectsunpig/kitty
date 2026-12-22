@@ -43,6 +43,8 @@ export type SceneEvent =
 export function sceneReducer(s: SceneState, e: SceneEvent): SceneState {
   switch (e.type) {
     case "data":
+      // Another group's figures never wait behind this one's save or moment: its table, fridge and title show at once.
+      if (e.data.group.id !== s.latest.group.id) return { shown: e.data, latest: e.data, holds: 0, playing: null };
       return s.holds === 0 && !s.playing ? { ...s, shown: e.data, latest: e.data } : { ...s, latest: e.data };
     case "hold":
       return { ...s, holds: s.holds + 1 };

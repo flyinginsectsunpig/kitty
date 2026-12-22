@@ -46,6 +46,21 @@ test("done always shows the latest, so a moment that failed or was cut short lea
   expect(name(s.shown)).toBe("new");
 });
 
+test("another group's data shows at once, whatever this one was holding or playing, and nothing of this one is kept", () => {
+  const home = (id: string, name: string) => ({ group: { id, name } }) as unknown as SceneData;
+  const start: SceneState = { shown: home("a", "Flat 4B"), latest: home("a", "Flat 4B"), holds: 0, playing: null };
+  const busy = [{ type: "hold" }, { type: "hold" }, { type: "play", note }, { type: "data", data: home("a", "Flat 4B, newer") }] as SceneEvent[];
+  const held = busy.reduce(sceneReducer, start);
+  expect(name(held.shown)).toBe("Flat 4B");
+
+  const moved = sceneReducer(held, { type: "data", data: home("b", "Beach house") });
+  expect(moved).toEqual({ shown: home("b", "Beach house"), latest: home("b", "Beach house"), holds: 0, playing: null });
+  // And Back again: the first group's latest, never the stale one it was holding.
+  const back = sceneReducer(sceneReducer(moved, { type: "hold" }), { type: "data", data: home("a", "Flat 4B, newest") });
+  expect(name(back.shown)).toBe("Flat 4B, newest");
+  expect(back.holds).toBe(0);
+});
+
 test("the Plans tab is the group's planning page and what's under it, never another group's or a lookalike", () => {
   expect(onPlans("/groups/g1/planning", "g1")).toBe(true);
   expect(onPlans("/groups/g1/planning/anything", "g1")).toBe(true);

@@ -44,12 +44,14 @@ async function detailFor(planId: string | null, read: Awaited<ReturnType<typeof 
     ledger.GET("/groups/{groupId}", { params: { path: { groupId: mine.groupId } } }).then((r) => r.data ?? null, () => null),
   ]);
   if (!detail.ok) return <PlanNotice message={detail.error} {...BACK} />;
+  // Its people are named only from its own group: a group that didn't come back, or came back as another, shows nothing.
+  if (!group || group.id.toLowerCase() !== mine.groupId.toLowerCase()) return <PlanNotice message={PLAN_MESSAGES.detailFailed} {...BACK} />;
 
   const view: PlanDetailView = planDetailView(detail.detail, {
     groupId: mine.groupId,
     groupName: mine.groupName,
     needsYou: mine.needsYou,
-    names: memberNames(group?.members ?? []),
+    names: memberNames(group.members),
     today,
     href: planHref.all(mine.plan.id),
   });

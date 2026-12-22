@@ -36,9 +36,14 @@ export default async function PlanningPage({ params, searchParams }: { params: P
 
   if (search.plan !== undefined) {
     const planId = planQuery(search.plan);
-    const detail = planId === null ? null : await readPlanDetail(ledger, group.id, planId);
+    // Only the group this address is for: a group that came back as another is never read from.
+    const sameGroup = group.id.toLowerCase() === id.toLowerCase();
+    const detail = planId === null || !sameGroup ? null : await readPlanDetail(ledger, group.id, planId);
     if (detail === null || !detail.ok) return <PlanNotice message={detail?.error ?? PLAN_MESSAGES.missing} back={here} backLabel="Plans" />;
-    const listed = read.ok ? read.plans.find((p) => p.groupId === group.id && p.plan.id.toLowerCase() === planId) : undefined;
+    const found = read.ok ? read.plans.filter((p) => p.plan.id.toLowerCase() === planId) : [];
+    // When the ledger's lists put the plan in some other group, this group's tab shows nothing of it.
+    if (found.some((p) => p.groupId !== group.id)) return <PlanNotice message={PLAN_MESSAGES.missing} back={here} backLabel="Plans" />;
+    const listed = found.find((p) => p.groupId === group.id);
     const view = planDetailView(detail.detail, {
       groupId: group.id,
       groupName: group.name,
