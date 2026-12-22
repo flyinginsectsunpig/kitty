@@ -1,24 +1,34 @@
 import { Halves } from "@/components/frame/Halves";
 import { PlanDetail } from "@/components/plans/PlanDetail";
 import { PlanList, PlanNotice, PlansIntro } from "@/components/plans/Plans";
+import { StartPlan } from "@/components/plans/StartPlan";
 import { getLedger } from "@/lib/ledger";
 import { allRows, localDay, memberNames, PLAN_MESSAGES, planDetailView, planHref, planQuery, readMyPlans, readPlanDetail, splitFeed, type PlanDetailView } from "@/lib/plan-feed";
+import { readStartGroups } from "@/lib/start-plan";
 import { currentUser } from "@/lib/user";
 
+type Search = { plan?: string | string[]; start?: string | string[] };
+
 /**
- * Every group's plans, for whoever's signed in: Needs you then On track. `?plan=` opens one plan's details in place of
- * the list, at that address, with the way back to it. A plan opens only when it's one of theirs.
+ * Every group's plans, for whoever's signed in: Start a plan, then Needs you then On track. `?plan=` opens one plan's
+ * details in place of the list, at that address, with the way back to it. A plan opens only when it's one of theirs.
+ * `?start=` has Kitty's cards out, with a group chosen when it's a group of theirs, as a group's Start a plan asks.
  */
-export default async function PlansPage({ searchParams }: { searchParams: Promise<{ plan?: string | string[] }> }) {
+export default async function PlansPage({ searchParams }: { searchParams: Promise<Search> }) {
   const ledger = await getLedger();
-  const [{ plan }, user, read] = await Promise.all([searchParams, currentUser(), readMyPlans(ledger)]);
+  const { plan, start } = await searchParams;
+  // My groups only for the list, where the cards are: a plan's details don't deal them.
+  const [user, read, groups] = await Promise.all([currentUser(), readMyPlans(ledger), plan === undefined ? readStartGroups(ledger) : null]);
   const today = localDay(new Date());
   const feed = read.ok ? splitFeed(allRows(read.plans, today)) : null;
   const planId = planQuery(plan);
 
   let body;
-  if (plan === undefined) {
-    body = <PlanList feed={feed} error={read.ok ? null : read.error} selected={null} retryHref="/plans" />;
+  if (groups !== null) {
+    const cards = (
+      <StartPlan groups={groups.ok ? groups.groups : null} preset={planQuery(start)} open={start !== undefined} today={today} from="plans" retryHref="/plans?start=1" />
+    );
+    body = <PlanList feed={feed} error={read.ok ? null : read.error} selected={null} retryHref="/plans" start={cards} />;
   } else {
     body = await detailFor(planId, read, today, ledger);
   }

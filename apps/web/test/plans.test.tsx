@@ -254,6 +254,8 @@ describe("the fridge", () => {
   const rows = fridgeOrder(groupRows(PLANS, G1, TODAY));
   const fridge = (over: Partial<Parameters<typeof Fridge>[0]> = {}) =>
     html(<Fridge rows={rows} error={null} selected={null} groupName="Flat 4B" retryHref={`/groups/${G1}/planning`} {...over} />);
+  const notesIn = (markup: string) => anchors(markup).filter((l) => l.attrs.includes("data-note"));
+  const pill = { href: `/groups/${G1}/planning?start=1`, text: "Start a plan in Flat 4B" };
 
   test("two doors with a silver handle each and Kitty asleep on the roof, all pictures; the freezer holds the first notes", () => {
     const markup = fridge();
@@ -262,13 +264,24 @@ describe("the fridge", () => {
     expect([...markup.matchAll(/<span aria-hidden="true"[^>]*data-handle="(\w+)"/g)].map((m) => m[1])).toEqual(["freezer", "main"]);
     const [freezer, main] = markup.split('data-door="main"');
     expect(anchors(freezer!).map((l) => l.href)).toEqual([`/groups/${G1}/planning?plan=${RENT}`, `/groups/${G1}/planning?plan=${GROCERIES}`]);
-    expect(anchors(main!).map((l) => l.href)).toEqual([`/groups/${G1}/planning?plan=${SHOPPING}`, `/groups/${G1}/planning?plan=${POT}`]);
+    expect(notesIn(main!).map((l) => l.href)).toEqual([`/groups/${G1}/planning?plan=${SHOPPING}`, `/groups/${G1}/planning?plan=${POT}`]);
     expect(words(markup)).toContain("Kitty");
+  });
+
+  test("Start a plan is the pill at the main door's foot, after every note, naming its group to a screen reader", () => {
+    const markup = fridge();
+    const links = anchors(markup);
+    expect(links.at(-1)).toMatchObject(pill);
+    expect(links.at(-1)!.attrs).toContain("data-start-pill");
+    expect(markup.indexOf("data-start-pill")).toBeGreaterThan(markup.indexOf('data-door="main"'));
+    expect(markup).toMatch(/>Start a plan<span class="sr-only"> in Flat 4B<\/span><\/a>/);
+    // Its own address can be given; otherwise it's the group's Plans tab with the cards out.
+    expect(anchors(fridge({ startHref: `/plans?start=${G1}` })).at(-1)!.href).toBe(`/plans?start=${G1}`);
   });
 
   test("each note is a paper on a magnet in its kind's colour, read out as its words; only the paper tilts", () => {
     const markup = fridge({ selected: GROCERIES });
-    const notes = anchors(markup);
+    const notes = notesIn(markup);
     expect(notes.map((n) => n.href)).toEqual([RENT, GROCERIES, SHOPPING, POT].map((id) => `/groups/${G1}/planning?plan=${id}`));
     expect(notes[0]!.text).toBe("Bill · Needs you Rent R 4 000,00 Due tomorrow");
     expect(notes[3]!.text).toBe("Pot House pot R 1 500,00 To go 25% funded");
@@ -282,17 +295,18 @@ describe("the fridge", () => {
   test("failing to load shows on the freezer door with a way to try again; none says so; the fridge stays a fridge", () => {
     const failed = fridge({ rows: null, error: PLAN_MESSAGES.offline });
     expect(failed).toMatch(/data-door="freezer"><div[^>]*role="alert"/);
-    expect(anchors(failed)).toEqual([expect.objectContaining({ href: `/groups/${G1}/planning`, text: "Try again" })]);
+    expect(anchors(failed)).toEqual([expect.objectContaining({ href: `/groups/${G1}/planning`, text: "Try again" }), expect.objectContaining(pill)]);
     expect(failed).toContain('data-kitty="asleep"');
     const empty = fridge({ rows: [] });
     expect(words(empty)).toContain("No open plans in this group yet.");
-    expect(anchors(empty)).toEqual([]);
+    // With none, Start a plan is the one thing to press.
+    expect(anchors(empty)).toEqual([expect.objectContaining(pill)]);
     expect(empty.match(/data-handle=/g)).toHaveLength(2);
   });
 });
 
 describe("the Plans page", () => {
-  const page = async (search: { plan?: string | string[] }, routes: Parameters<typeof fakeLedger>[0]) => {
+  const page = async (search: { plan?: string | string[]; start?: string }, routes: Parameters<typeof fakeLedger>[0]) => {
     const ledger = fakeLedger(routes);
     vi.mocked(getLedger).mockResolvedValue(ledger.client);
     return { markup: html(await PlansPage({ searchParams: Promise.resolve(search) })), GET: ledger.GET };
@@ -310,6 +324,24 @@ describe("the Plans page", () => {
     expect(anchors(markup).filter((l) => l.href?.startsWith("/plans?plan="))).toHaveLength(5);
   });
 
+  test("Start a plan comes first, put away; ?start= deals Kitty's cards. Only words reach the page, never the ledger's token", async () => {
+    const groups = { "/groups": { status: 200, data: [FLAT] } };
+    const closed = await page({}, { ...mine, ...groups });
+    expect(closed.markup).toMatch(/<button type="button" aria-expanded="false"[^>]*data-start="">/);
+    expect(closed.markup.indexOf("data-start=")).toBeLessThan(closed.markup.indexOf("plans-needs-you"));
+    expect(closed.GET).toHaveBeenCalledWith("/groups");
+
+    const open = await page({ start: G1 }, { ...mine, ...groups });
+    expect(open.markup).toContain('data-start-plan="cards"');
+    expect(open.markup.match(/data-card="(\w+)"/g)).toEqual(["pot", "budget", "bill", "list"].map((k) => `data-card="${k}"`));
+    expect(open.markup).not.toMatch(/Bearer|token|FNB/i);
+
+    // Even with no plans, or plans that couldn't be read, a plan can be started.
+    const none = await page({}, { "/me/plans": { status: 500 } });
+    expect(none.markup).toContain("data-start=");
+    expect(words(none.markup)).toContain(PLAN_MESSAGES.failed);
+  });
+
   test("?plan= opens one of your plans in place of the list, from its own group, naming only members' names", async () => {
     const { markup, GET } = await page({ plan: RENT.toUpperCase() }, {
       ...mine,
@@ -317,6 +349,8 @@ describe("the Plans page", () => {
       "/groups/{groupId}": { status: 200, data: FLAT },
     });
     expect(detailCalls(GET).map(([, o]) => o)).toEqual([{ params: { path: { groupId: G1, planId: RENT } } }]);
+    expect(GET).not.toHaveBeenCalledWith("/groups");
+    expect(markup).not.toContain("data-start");
     expect(markup).toMatch(/<h2 id="plan-[^"]+" tabindex="-1"[^>]*>Rent<\/h2>/);
     const links = anchors(markup).map((l) => l.href);
     expect(links).toContain("/plans");
@@ -366,7 +400,7 @@ describe("the Plans page", () => {
 });
 
 describe("the group's Plans tab", () => {
-  const page = async (search: { plan?: string; view?: string }, routes: Parameters<typeof fakeLedger>[0]) => {
+  const page = async (search: { plan?: string; view?: string; start?: string; fresh?: string }, routes: Parameters<typeof fakeLedger>[0]) => {
     const ledger = fakeLedger(routes);
     vi.mocked(loadGroup).mockResolvedValue({ ledger: ledger.client, group: FLAT, me: MEMBERS[0]!, nameOf: () => "" } as unknown as Awaited<ReturnType<typeof loadGroup>>);
     return { markup: html(await PlanningPage({ params: Promise.resolve({ id: G1 }), searchParams: Promise.resolve(search) })), GET: ledger.GET };
@@ -380,6 +414,20 @@ describe("the group's Plans tab", () => {
     expect(words(markup)).not.toContain("Trip kitty");
     expect(hrefs.slice(4)).toEqual([`/groups/${G1}/planning?view=board`, `/groups/${G1}/planning?view=settings`, "/plans"]);
     expect(markup).toContain(`data-handoff="${G1}"`);
+    expect(markup.indexOf("data-start=")).toBeLessThan(markup.indexOf("plans-needs-you"));
+  });
+
+  test("the fridge's Start a plan, ?start=, deals the cards here; a plan just started with a new group says where its people come in", async () => {
+    const { markup } = await page({ start: "1" }, mine);
+    expect(markup).toContain('data-start-plan="cards"');
+    expect(markup.match(/data-card=/g)).toHaveLength(4);
+
+    const routes = { ...mine, "/groups/{groupId}/plans/{planId}": detailRoute({ [`${G1}/${RENT}`]: { status: 200, data: rentDetail() } }) };
+    const fresh = await page({ plan: RENT, fresh: "1" }, routes);
+    expect(fresh.markup.indexOf("data-new-group")).toBeLessThan(fresh.markup.indexOf("data-plan-detail"));
+    expect(anchors(fresh.markup)[0]).toMatchObject({ href: `/groups/${G1}/members`, text: "Add people" });
+    expect(words(fresh.markup)).toContain("a placeholder for anyone not on Kitty yet, and an invite link to share");
+    expect((await page({ plan: RENT }, routes)).markup).not.toContain("data-new-group");
   });
 
   test("a plan opens beside the fridge from this group only, with the way back and the board for changes", async () => {
@@ -431,8 +479,10 @@ describe("going from one household to another and back", () => {
     const scene = await GroupLayout({ children: page, params: Promise.resolve({ id: group.id }) });
     const markup = html(scene);
     const fridge = /<div class="([^"]*)"><section aria-label="([^"]*)&#x27;s fridge"[^>]*>(.*?)<\/section>/s.exec(markup);
-    const notes = anchors(fridge?.[3] ?? "");
+    const links = anchors(fridge?.[3] ?? "");
+    const notes = links.filter((l) => l.attrs.includes("data-note"));
     return {
+      pill: links.find((l) => l.attrs.includes("data-start-pill"))?.href ?? null,
       key: scene.key,
       markup,
       title: /<h1[^>]*>(.*?)<\/h1>/.exec(markup)?.[1],
@@ -451,10 +501,11 @@ describe("going from one household to another and back", () => {
     const a = await visit(FLAT, { plan: RENT }, wide, rentOk);
     expect(a).toMatchObject({ key: G1, title: "Flat 4B", fridgeOf: "Flat 4B", detail: RENT, fridgeHiddenOnPhone: true, marked: [inFlat(RENT)] });
     expect(a.notes).toEqual([RENT, GROCERIES, SHOPPING, POT].map(inFlat));
+    expect(a.pill).toBe(`/groups/${G1}/planning?start=1`);
 
     // B, still asking for A's Rent: a fresh scene, B's fridge only, nothing marked, and Rent is just not there.
     const b = await visit(BEACH, { plan: RENT }, wide);
-    expect(b).toMatchObject({ key: G3, title: "Beach house", fridgeOf: "Beach house", detail: null, marked: [] });
+    expect(b).toMatchObject({ key: G3, title: "Beach house", fridgeOf: "Beach house", detail: null, marked: [], pill: `/groups/${G3}/planning?start=1` });
     expect(b.notes).toEqual([`/groups/${G3}/planning?plan=${LEVY}`]);
     expect(words(b.markup)).toContain(PLAN_MESSAGES.missing);
     expect(words(b.markup)).not.toMatch(/Flat 4B|\bRent\b|Sam|Groceries|House pot/);

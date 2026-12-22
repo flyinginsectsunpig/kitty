@@ -1,6 +1,6 @@
 import { art, drawnViewBox } from "@kitty/core/art";
 import Link from "next/link";
-import type { CSSProperties } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { ArtPaths } from "@/components/ui/Cat";
 import { Icon } from "@/components/ui/Icon";
 import { PLAN_MESSAGES, type Feed, type PlanRow } from "@/lib/plan-feed";
@@ -12,7 +12,7 @@ import s from "./plans.module.css";
  * The plans as a list: Needs you, then On track, each in the ledger's order, with the figure that matters and a bar when
  * there's a target. Each row opens its plan's details at an address of its own. `error` when they couldn't be read.
  */
-export function PlanList({ feed, error, selected, empty = PLAN_MESSAGES.empty, retryHref, inGroup = false }: {
+export function PlanList({ feed, error, selected, empty = PLAN_MESSAGES.empty, retryHref, inGroup = false, start = null }: {
   feed: Feed | null;
   error: string | null;
   selected: string | null;
@@ -20,23 +20,30 @@ export function PlanList({ feed, error, selected, empty = PLAN_MESSAGES.empty, r
   retryHref: string;
   /** On a group's own page, where each row needn't say which group it's in. */
   inGroup?: boolean;
+  /** Start a plan, above the plans, whether or not they could be read. */
+  start?: ReactNode;
 }) {
-  if (feed === null) {
-    return (
+  const listed = feed !== null && (feed.needsYou.length > 0 || feed.onTrack.length > 0);
+  const body =
+    feed === null ? (
       <div role="alert" className="panel space-y-3 p-4">
         <p>{error ?? PLAN_MESSAGES.failed}</p>
         <a href={retryHref} className="quiet">Try again</a>
       </div>
+    ) : !listed ? (
+      <p className="panel p-4 text-(--muted)">{empty}</p>
+    ) : (
+      <>
+        <Section id="plans-needs-you" title="Needs you" rows={feed.needsYou} selected={selected} none="Nothing needs you right now." inGroup={inGroup} />
+        <Section id="plans-on-track" title="On track" rows={feed.onTrack} selected={selected} none="Nothing else is open." inGroup={inGroup} />
+      </>
     );
-  }
-  if (feed.needsYou.length === 0 && feed.onTrack.length === 0) {
-    return <p className="panel p-4 text-(--muted)">{empty}</p>;
-  }
+  if (!listed && start === null) return body;
   return (
     // On a phone the right half starts over the colour's edge: the first heading waits below it.
     <div className="space-y-6 pt-9 wide:pt-0">
-      <Section id="plans-needs-you" title="Needs you" rows={feed.needsYou} selected={selected} none="Nothing needs you right now." inGroup={inGroup} />
-      <Section id="plans-on-track" title="On track" rows={feed.onTrack} selected={selected} none="Nothing else is open." inGroup={inGroup} />
+      {start}
+      {body}
     </div>
   );
 }
@@ -129,6 +136,22 @@ export function PlanNotice({ message, back, backLabel }: { message: string; back
       <div role="alert" className="panel p-4">
         <p>{message}</p>
       </div>
+    </div>
+  );
+}
+
+/**
+ * Over a plan just started with a new group: the group has only its creator so far, and People is where the rest come in,
+ * as placeholders for anyone not on Kitty yet and with an invite link to share.
+ */
+export function NewGroupPeople({ groupId, groupName }: { groupId: string; groupName: string }) {
+  return (
+    <div className="panel space-y-3 p-4" data-new-group="">
+      <p>
+        <span className="block font-semibold">{`${groupName} is ready`}</span>
+        <span className="block text-sm text-(--muted)">Add its people: a placeholder for anyone not on Kitty yet, and an invite link to share.</span>
+      </p>
+      <Link href={`/groups/${encodeURIComponent(groupId)}/members`} className="quiet">Add people</Link>
     </div>
   );
 }

@@ -348,9 +348,40 @@
   color: #ffffff;
 }
 
-.badge {
-  align-self: center;
+/* The main door's foot: the badge, and Start a plan under it. */
+.foot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
   margin-top: auto;
+}
+
+/* Start a plan, the dark teal pill at the fridge's foot, as in the app. */
+.pill {
+  display: inline-flex;
+  min-height: 44px;
+  min-width: min(100%, 10em);
+  max-width: 100%;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 22px;
+  border-radius: 22px;
+  background: #0f4f48;
+  font-weight: 600;
+  text-align: center;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+.pill:hover { background: #0a3a35; }
+
+.pill:focus-visible {
+  outline: 3px solid #ea580c;
+  outline-offset: 3px;
+}
+
+.badge {
   padding: 2px 12px;
   border: 1px solid #7fa29c;
   border-radius: 8px;
@@ -391,7 +422,7 @@
 }
 
 @media (forced-colors: active) {
-  .paper, .track, .rowTrack { border: 1px solid CanvasText; }
+  .paper, .track, .rowTrack, .pill { border: 1px solid CanvasText; }
   .fill, .rowFill { background: Highlight; }
   .note[aria-current="page"] .paper { outline-color: Highlight; }
 }
