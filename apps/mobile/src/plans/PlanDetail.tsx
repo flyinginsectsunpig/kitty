@@ -49,6 +49,7 @@ import {
   newDraft,
   paidAsName,
   paidAsOptions,
+  recipientStale,
   review,
   shareLine,
   sharePreview,
@@ -67,7 +68,19 @@ import { localDay, type PlanReactions } from "./planFeed";
 import { planReactions, PotBar } from "./PlannerKitty";
 import { PlanPeople } from "./PlanPeople";
 import { PotPeople } from "./PotPeople";
-import { potPeople } from "./potPeopleModel";
+import { potFunds, potPeople } from "./potPeopleModel";
+import { PotReturns } from "./PotReturns";
+import {
+  newReturnDraft,
+  RETURN_MESSAGES,
+  RETURN_NAMES,
+  returnForm,
+  returnReview,
+  returnsFor,
+  returnsWithheld,
+  type ReturnDraft,
+  type ReturnKind,
+} from "./potReturnModel";
 
 const money: ActionMoney = {
   parse: parseMoney,
@@ -111,7 +124,8 @@ export type PlanDetailProps = {
  * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
  * pledging, spending what the caller holds or paying, claiming or releasing a bill, and confirming an estimated bill's total,
  * where the ledger allows it. A bill's invoices, and proof for the caller's own payments in its history, are a tap away
- * (PlanEvidence). A pot says who put in what and who holds it, from the same read (PotPeople). Online only: nothing is kept on the phone or queued. It stays live
+ * (PlanEvidence). A pot says who put in what and who holds it, from the same read (PotPeople), and its holder can give
+ * money back, or each person take out or spend what they hold, up to what that says (PotReturns), all only recorded. Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed. With `onPeople`, it says who's in the group, from the group it already read,
  * and leads to the group's People page.
@@ -133,6 +147,8 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const [loadError, setLoadError] = useState<string | null>(null);
   const [gone, setGone] = useState(false);
   const [draft, setDraft] = useState<ActionDraft | null>(null);
+  // Money back out of a pot, as typed: its review is an action like any other, sent by the same submitter.
+  const [back, setBack] = useState<ReturnDraft | null>(null);
   const [action, setAction] = useState<ActionReview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -174,6 +190,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setCtx(null);
     setGone(true);
     setDraft(null);
+    setBack(null);
     setAction(null);
     setClaim(null);
     setTotal(null);
@@ -253,7 +270,20 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setClaim(null);
     setTotal(null);
     setFinalise(null);
+    setBack(null);
     setDraft(newDraft(kind));
+  };
+
+  const beginReturn = (kind: ReturnKind) => {
+    if (claimBusy() || finaliseBusy()) return;
+    setSaved(null);
+    setError(null);
+    setAction(null);
+    setClaim(null);
+    setTotal(null);
+    setFinalise(null);
+    setDraft(null);
+    setBack(newReturnDraft(kind));
   };
 
   const beginClaim = (kind: ClaimKind) => {
@@ -261,6 +291,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setSaved(null);
     setAction(null);
     setDraft(null);
+    setBack(null);
     setTotal(null);
     setFinalise(null);
     const checked = claimReview(ctx, kind);
@@ -319,6 +350,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setError(null);
     setAction(null);
     setDraft(null);
+    setBack(null);
     setClaim(null);
     setFinalise(null);
     setTotal("");
@@ -410,6 +442,21 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setAction(checked);
   };
 
+  const changeBack = (next: Partial<ReturnDraft>) => {
+    setError(null);
+    setAction(null);
+    setBack((d) => (d ? { ...d, ...next } : d));
+  };
+
+  const toReturnReview = () => {
+    if (!ctx || !back || submitter?.pending || claimBusy() || finaliseBusy()) return;
+    // Against what the pot's history says each person has, as read with the figures on screen.
+    const checked = returnReview(ctx, potFunds(ctx), back, money, localDay(new Date()));
+    if ("error" in checked) return setError(checked.error);
+    setError(null);
+    setAction(checked);
+  };
+
   const settle = (result: ActionOutcome) => {
     setPending(submitter?.pending != null);
     switch (result.kind) {
@@ -417,6 +464,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
         show(result.detail); // the ledger's figures straight away
         setAction(null);
         setDraft(null);
+        setBack(null);
         setSaved(`Saved: ${result.review.heading}.`);
         return;
       case "gone":
@@ -424,6 +472,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
       case "uncertain":
         // Only the very one sent can go again: shown exactly as it was kept, with no form left to change.
         setDraft(null);
+        setBack(null);
         if (submitter?.pending) setAction(submitter.pending);
         return setError(result.message);
       case "offline":
@@ -446,8 +495,10 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     if (!submitter.pending) {
       // A new action: only against the plan as it's on screen, with a connection.
       if (!online) return setError(MESSAGES.offline);
-      // A split also names who pays what: the people on screen must still be exactly those it names.
-      if (stale(action, ctx.version) || splitStale(action, ctx.members)) return settle({ kind: "stale", message: MESSAGES.stale });
+      // A split also names who pays what, and money given back who gets it: the people on screen must still be those it names.
+      if (stale(action, ctx.version) || splitStale(action, ctx.members) || recipientStale(action, ctx.members)) {
+        return settle({ kind: "stale", message: MESSAGES.stale });
+      }
     }
     setSending(true);
     try {
@@ -487,6 +538,9 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 
   const view = detailView(ctx, money, localDay(new Date()));
   const potView = potPeople(ctx, money);
+  const funds = potFunds(ctx);
+  const outs = returnsFor(ctx, funds);
+  const outsWithheld = returnsWithheld(ctx, funds);
   const can = actionsFor(ctx);
   const waiting = submitter?.pending ?? null;
   const claimable = claimFor(ctx);
@@ -535,7 +589,8 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
         />
       )}
 
-      {(can.length > 0 || claimable !== null || finalisable || waiting !== null || claimWaiting !== null || finaliseWaiting !== null || saved !== null) && (
+      {(can.length > 0 || outs.length > 0 || outsWithheld || claimable !== null || finalisable || waiting !== null || claimWaiting !== null ||
+        finaliseWaiting !== null || saved !== null) && (
         <Card>
           {saved && <Text style={styles.body} accessibilityLiveRegion="polite">{saved}</Text>}
           {claim ? (
@@ -638,6 +693,16 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
               <Button title="Review" onPress={toReview} />
               <Button title="Cancel" variant="secondary" onPress={() => { setDraft(null); setError(null); }} />
             </>
+          ) : back !== null && outs.includes(back.kind) ? (
+            <PotReturns
+              form={returnForm(ctx, funds, back, money)}
+              draft={back}
+              currency={ctx.currency}
+              error={error}
+              onChange={changeBack}
+              onReview={toReturnReview}
+              onCancel={() => { setBack(null); setError(null); }}
+            />
           ) : total !== null && finalisable ? (
             <>
               <Text accessibilityRole="header" style={styles.heading}>{FINALISE_NAME}</Text>
@@ -659,6 +724,10 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
               {can.map((k) => (
                 <Button key={k} title={ACTION_NAMES[k]} onPress={() => begin(k)} disabled={!online || waiting !== null || claimWaiting !== null || claimSending || finaliseWaiting !== null || finaliseSending} />
               ))}
+              {outs.map((k) => (
+                <Button key={k} title={RETURN_NAMES[k]} variant="secondary" onPress={() => beginReturn(k)} disabled={!online || held} />
+              ))}
+              {outsWithheld && <Text style={styles.small}>{RETURN_MESSAGES.withheld}</Text>}
               {claimable !== null && (
                 <Button title={CLAIM_NAMES[claimable]} variant="secondary" onPress={() => beginClaim(claimable)} disabled={!online || held} />
               )}
@@ -681,7 +750,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
                   <Button title="Check it" accessibilityLabel="Check the total waiting for an answer" variant="secondary" onPress={() => setFinalise(finaliseWaiting)} />
                 </>
               )}
-              {!online && (can.length > 0 || waiting !== null) && <Text style={styles.small}>{MESSAGES.offline}</Text>}
+              {!online && (can.length > 0 || outs.length > 0 || waiting !== null) && <Text style={styles.small}>{MESSAGES.offline}</Text>}
               {!online && (claimable !== null || claimWaiting !== null) && <Text style={styles.small}>{CLAIM_MESSAGES.offline}</Text>}
               {!online && (finalisable || finaliseWaiting !== null) && <Text style={styles.small}>{FINALISE_MESSAGES.offline}</Text>}
             </>

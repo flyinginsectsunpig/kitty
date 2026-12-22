@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, test } from "node:test";
 
-import { detailContext, detailView } from "../src/plans/planActions.ts";
-import { POT_PEOPLE_MESSAGES, potPeople } from "../src/plans/potPeopleModel.ts";
+import { detailContext, detailView, recipientStale } from "../src/plans/planActions.ts";
+import { POT_PEOPLE_MESSAGES, potFunds, potPeople } from "../src/plans/potPeopleModel.ts";
+import {
+  newReturnDraft, RETURN_MESSAGES, RETURN_NAMES, recipientsFor, returnForm, returnReview, returnsFor, returnsWithheld,
+} from "../src/plans/potReturnModel.ts";
 
-// Plain `node --test` (Node 24 strips the types): who put what into a pot, from plan details shaped as Kitty.Ledger's
-// PlanResources answers them, by PlanWriter's rules (Credited, HeldBy, Amounts).
+// Plain `node --test` (Node 24 strips the types): who put what into a pot, and what can go back out of it, from plan
+// details shaped as Kitty.Ledger's PlanResources answers them, by PlanWriter's rules (Credited, HeldBy, Amounts).
 
 const id = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const G = id(0xa1);
@@ -15,6 +18,10 @@ const [ME, BOB, CAT, GONE] = [0xd1, 0xd2, 0xd3, 0xd4].map(id);
 const TODAY = "2026-12-21";
 
 const money = {
+  parse(text, currency) {
+    const m = currency === "ZAR" ? /^(\d{1,9})(?:[.,](\d{1,2}))?$/.exec(text.trim()) : null;
+    return m ? Number(m[1] + (m[2] ?? "").padEnd(2, "0")) : null;
+  },
   format(minor, currency) {
     if (currency === "ZAR") return `R ${Math.trunc(minor / 100)},${String(minor % 100).padStart(2, "0")}`;
     throw new Error(`Unsupported currency '${currency}'.`);
@@ -309,7 +316,249 @@ describe("a pot's target date", () => {
   });
 });
 
+// Money back out --------------------------------------------------------------------------------------------------------
+
+/**
+ * A pot I keep, asking R2000 of each person: I put in R1000, Bob R2000, Cat R500, someone since removed R300; I spent
+ * R300. In: 3800 - 300 = 3500; to go: 12000 - 3800; my ask left: 2000 - 1000.
+ */
+const mine = (over = {}) => held({ holderId: ME, usedMinor: 350000, remainingMinor: 820000, askPerMemberMinor: 200000, askLeftMinor: 100000, ...over });
+const kept = (spentMinor = 30000) => [
+  event({ action: "deposit", actorId: ME, amountMinor: 100000, memberId: ME }),
+  event({ action: "deposit", actorId: BOB, amountMinor: 200000, memberId: ME }),
+  event({ action: "deposit", actorId: CAT, amountMinor: 50000, memberId: ME }),
+  event({ action: "deposit", actorId: GONE, amountMinor: 30000, memberId: ME }),
+  event({ action: "spend", actorId: ME, amountMinor: spentMinor }),
+];
+/** A pot each person keeps: I put in R5000 and spent R600, Bob put in R3000 and took out R1000. In: 6400; I hold 4400. */
+const saved = (over = {}) => pot({ usedMinor: 640000, remainingMinor: 560000, ...over });
+const savings = () => [
+  event({ action: "contribute", actorId: ME, amountMinor: 500000 }),
+  event({ action: "contribute", actorId: BOB, amountMinor: 300000 }),
+  event({ action: "withdraw", actorId: BOB, amountMinor: 100000 }),
+  event({ action: "spend", actorId: ME, amountMinor: 60000 }),
+];
+const draft = (kind, over = {}) => ({ ...newReturnDraft(kind), ...over });
+const reviewOf = (ctx, d) => {
+  const r = returnReview(ctx, potFunds(ctx), d, money, TODAY);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+const errorOf = (ctx, d) => returnReview(ctx, potFunds(ctx), d, money, TODAY);
+
+describe("a pot's funds, person by person", () => {
+  test("what each person has in a pot one holder keeps, and holds of one each keeps, at the version read", () => {
+    const funds = potFunds(context(mine(), kept()));
+    assert.deepEqual([funds.planId, funds.version, funds.custody, funds.holderId, funds.held, funds.ask], [POT, 7, "holder", ME, 350000, 200000]);
+    assert.deepEqual([...funds.people].map(([id, p]) => [id, p.credited, p.holds]), [[ME, 100000, 0], [BOB, 200000, 0], [CAT, 50000, 0], [GONE, 30000, 0]]);
+    const each = potFunds(context(saved(), savings()));
+    assert.deepEqual([...each.people].map(([id, p]) => [id, p.credited, p.holds]), [[ME, 0, 440000], [BOB, 0, 200000]]);
+    assert.ok(Object.isFrozen(each.people.get(ME)));
+  });
+
+  test("withheld as the breakdown is, and nothing for anything but a pot", () => {
+    assert.deepEqual(potFunds(context(mine({ usedMinor: 350001 }), kept())), { withheld: POT_PEOPLE_MESSAGES.withheld });
+    assert.deepEqual(potFunds(context(mine({ askLeftMinor: 0 }), kept())), { withheld: POT_PEOPLE_MESSAGES.withheld }, "my ask left disagrees");
+    assert.deepEqual(potFunds(context(pot({ custody: null }))), { withheld: POT_PEOPLE_MESSAGES.unknown });
+    assert.equal(potFunds(context(pot({ kind: "bill", custody: null }))), null);
+  });
+});
+
+describe("money back out: who may", () => {
+  test("the holder gives back to anyone in the group with money in, themselves included, never more than is in the pot", () => {
+    const ctx = context(mine(), kept());
+    assert.deepEqual(returnsFor(ctx, potFunds(ctx)), ["refund"]);
+    assert.deepEqual(recipientsFor(ctx, potFunds(ctx)).map((r) => [r.id, r.name, r.creditedMinor, r.maxMinor]), [
+      [ME, "You", 100000, 100000], [BOB, "Bob", 200000, 200000], [CAT, "Cat", 50000, 50000],
+    ], "nobody no longer in the group, as they can't be named for certain");
+    const spent = context(mine({ usedMinor: 150000 }), kept(230000));
+    assert.deepEqual(recipientsFor(spent, potFunds(spent)).map((r) => r.maxMinor), [100000, 150000, 50000], "held to what's in the pot");
+    assert.equal(RETURN_NAMES.refund, "Give money back");
+  });
+
+  test("nobody else gives back; nothing on a closed or empty pot, or one with nobody's money in", () => {
+    const bob = context(held({ usedMinor: 10000, remainingMinor: 1190000, askLeftMinor: 290000 }), [event({ action: "deposit", actorId: ME, amountMinor: 10000, memberId: BOB })]);
+    assert.deepEqual(returnsFor(bob, potFunds(bob)), []);
+    const closed = context(mine({ closed: true }), kept());
+    assert.deepEqual(returnsFor(closed, potFunds(closed)), []);
+    const empty = context(mine({ usedMinor: 0, remainingMinor: 1200000, askLeftMinor: 200000 }));
+    assert.deepEqual(returnsFor(empty, potFunds(empty)), []);
+    // Everything spent: credit stays, but there's nothing in the pot to give back.
+    const gone = context(mine({ usedMinor: 0 }), kept(380000));
+    assert.deepEqual([returnsFor(gone, potFunds(gone)), recipientsFor(gone, potFunds(gone))], [[], []]);
+  });
+
+  test("each person takes out or spends what they hold of a pot each keeps, and nothing once they hold none", () => {
+    const ctx = context(saved(), savings());
+    assert.deepEqual(returnsFor(ctx, potFunds(ctx)), ["withdraw", "spend"]);
+    assert.deepEqual(recipientsFor(ctx, potFunds(ctx)), []);
+    const none = context(pot({ usedMinor: 300000, remainingMinor: 900000 }), [event({ action: "contribute", actorId: BOB, amountMinor: 300000 })]);
+    assert.deepEqual(returnsFor(none, potFunds(none)), []);
+    assert.deepEqual([RETURN_NAMES.withdraw, RETURN_NAMES.spend], ["Take money out", "Spend from my part"]);
+  });
+
+  test("a history that doesn't add up offers nothing, and says so to whoever it would have; funds read for another version or plan count for nothing", () => {
+    const off = context(mine({ usedMinor: 350001 }), kept());
+    assert.deepEqual(returnsFor(off, potFunds(off)), []);
+    assert.equal(returnsWithheld(off, potFunds(off)), true);
+    assert.equal(returnsWithheld(context(saved(), []), potFunds(context(saved(), []))), true, "a pot each keeps");
+    const notMine = context(held({ usedMinor: 5000 }));
+    assert.equal(returnsWithheld(notMine, potFunds(notMine)), false, "someone else holds it: nothing was theirs to give back");
+    const fine = context(mine(), kept());
+    assert.equal(returnsWithheld(fine, potFunds(fine)), false);
+    assert.equal(returnsWithheld(context(mine({ closed: true, usedMinor: 350001 }), kept()), { withheld: "x" }), false, "closed");
+
+    const older = potFunds(context(mine(), kept()));
+    const newer = detailContext(G, { version: 8, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [...kept()].reverse(), plan: mine(), items: null }, group());
+    assert.deepEqual(returnsFor(newer, older), [], "read against another version");
+    assert.deepEqual(returnReview(newer, older, draft("refund", { memberId: BOB, amount: "10" }), money, TODAY), { error: RETURN_MESSAGES.unavailable });
+    assert.deepEqual(returnsFor(newer, potFunds(newer)), ["refund"], "its own funds stand");
+    const other = potFunds(context(mine({ id: OTHER_POT }), kept().map((e) => ({ ...e, itemId: OTHER_POT }))));
+    assert.deepEqual(returnsFor(fine, other), [], "another plan's");
+  });
+});
+
+describe("money back out: the form", () => {
+  test("a refund: who can get what back, picked by the person, never for them", () => {
+    const ctx = context(mine(), kept());
+    const form = returnForm(ctx, potFunds(ctx), draft("refund"), money);
+    assert.deepEqual([form.heading, form.amountLabel], ["Give money back", "Amount to give back"]);
+    assert.deepEqual(form.recipients, [{ id: ME, label: "You · R 1000,00 in" }, { id: BOB, label: "Bob · R 2000,00 in" }, { id: CAT, label: "Cat · R 500,00 in" }]);
+    assert.deepEqual(form.limits, [
+      "You hold R 3500,00 for the pot. Give back up to what someone has in, and no more than is in the pot.", "Kitty only records it: hand the money over yourself.",
+    ]);
+    assert.equal(newReturnDraft("refund").memberId, null);
+    assert.equal(returnForm(ctx, potFunds(ctx), draft("refund", { memberId: BOB }), money).limits[1], "Up to R 2000,00 to Bob.");
+  });
+
+  test("taking out or spending: what the caller holds", () => {
+    const ctx = context(saved(), savings());
+    const out = returnForm(ctx, potFunds(ctx), draft("withdraw"), money);
+    assert.deepEqual([out.heading, out.amountLabel, out.recipients], ["Take money out", "Amount to take out", null]);
+    assert.deepEqual(out.limits, ["You hold R 4400,00 of the pot's money. Take out up to that.", "Kitty only records it: no money moves."]);
+    assert.equal(returnForm(ctx, potFunds(ctx), draft("spend"), money).limits[0], "You hold R 4400,00 of the pot's money. Spend up to that.");
+  });
+});
+
+describe("money back out: the review", () => {
+  test("a refund: the exact amount to whom, what's left them, in the pot, to go and asked; only recorded, against the version on screen", () => {
+    const ctx = context(mine(), kept());
+    const r = reviewOf(ctx, draft("refund", { memberId: BOB, amount: "500" }));
+    assert.deepEqual(r.request, { kind: "refund", body: { version: 7, memberId: BOB, amountMinor: 50000, date: TODAY, note: null } });
+    assert.deepEqual([r.planId, r.currency, r.amountMinor, r.amountText, r.shares, r.recipient], [POT, "ZAR", 50000, "R 500,00", null, { id: BOB, name: "Bob" }]);
+    assert.equal(r.heading, "Give R 500,00 back to Bob from Cape Town trip");
+    assert.deepEqual(r.consequences, [
+      "This records that you gave Bob R 500,00 back from the money you hold for the pot.",
+      "Bob's money in goes from R 2000,00 to R 1500,00.",
+      "R 3000,00 will be left in the pot.",
+      "To go for the goal of R 12000,00 will be R 8700,00.",
+      "Bob will have R 500,00 of the R 2000,00 asked still to put in.",
+      "Kitty moves no money: hand it to Bob yourself. No expense is recorded and nobody owes anything.",
+    ]);
+    assert.equal(r.summary, `Check before saving: Give R 500,00 back to Bob from Cape Town trip. Amount: R 500,00 (ZAR). ${r.consequences.join(" ")}`);
+  });
+
+  test("a refund up to what they have in, and no more than is in the pot; a minor unit more is refused", () => {
+    const ctx = context(mine(), kept());
+    assert.deepEqual(errorOf(ctx, draft("refund", { memberId: BOB, amount: "2000,01" })), { error: "Bob has R 2000,00 in. Give back up to that." });
+    assert.equal(reviewOf(ctx, draft("refund", { memberId: BOB, amount: "2000" })).consequences[1], "Bob's money in goes from R 2000,00 to R 0,00.");
+    const spent = context(mine({ usedMinor: 150000 }), kept(230000));
+    assert.deepEqual(errorOf(spent, draft("refund", { memberId: BOB, amount: "1500,01" })), { error: "The pot has R 1500,00 in it. Give back up to that." });
+    assert.equal(reviewOf(spent, draft("refund", { memberId: BOB, amount: "1500" })).consequences[2], "Nothing will be left in the pot.");
+  });
+
+  test("a refund to nobody, someone with nothing in or no longer in the group, or of nothing, is refused before anything is built", () => {
+    const ctx = context(mine(), kept());
+    for (const memberId of [null, GONE, id(0xd9)]) {
+      assert.deepEqual(errorOf(ctx, draft("refund", { memberId, amount: "10" })), { error: RETURN_MESSAGES.recipient }, String(memberId));
+    }
+    for (const amount of ["", "0", "abc", "-5", "1,234"]) {
+      assert.deepEqual(errorOf(ctx, draft("refund", { memberId: BOB, amount })), { error: RETURN_MESSAGES.amount }, JSON.stringify(amount));
+    }
+  });
+
+  test("giving my own money back to myself says so", () => {
+    const r = reviewOf(context(mine(), kept()), draft("refund", { memberId: ME, amount: "1000" }));
+    assert.equal(r.heading, "Give R 1000,00 back to yourself from Cape Town trip");
+    assert.deepEqual(r.recipient, { id: ME, name: "you" });
+    assert.deepEqual(r.consequences, [
+      "This records that you took R 1000,00 of your own money back out of the money you hold for the pot.",
+      "Your money in goes from R 1000,00 to R 0,00.",
+      "R 2500,00 will be left in the pot.",
+      "To go for the goal of R 12000,00 will be R 9200,00.",
+      "You will have R 2000,00 of the R 2000,00 asked still to put in.",
+      "Kitty moves no money: no expense is recorded and nobody owes anything.",
+    ]);
+  });
+
+  test("a pot with no goal or ask says nothing of either", () => {
+    const ctx = context(mine({ targetMinor: null, remainingMinor: null, askPerMemberMinor: null, askLeftMinor: null }), kept());
+    const r = reviewOf(ctx, draft("refund", { memberId: CAT, amount: "500" }));
+    assert.doesNotMatch(r.summary, /goal|asked/);
+    assert.equal(r.consequences.length, 4);
+  });
+
+  test("taking out: what I hold and what's left mine, in the pot and to go; only recorded", () => {
+    const ctx = context(saved(), savings());
+    const r = reviewOf(ctx, draft("withdraw", { amount: "400" }));
+    assert.deepEqual(r.request, { kind: "withdraw", body: { version: 7, amountMinor: 40000, date: TODAY, note: null } });
+    assert.equal(r.heading, "Take R 400,00 out of Cape Town trip");
+    assert.deepEqual(r.consequences, [
+      "You hold R 4400,00 of the pot's money: R 4000,00 of it will be left yours.",
+      "R 6000,00 will be left in the pot.",
+      "To go for the goal of R 12000,00 will be R 6000,00.",
+      "This records that you took your own money back. Kitty moves no money: no expense is recorded and nobody owes anything.",
+    ]);
+    assert.equal("recipient" in r, false);
+    assert.equal(recipientStale(r, []), false);
+    assert.deepEqual(errorOf(ctx, draft("withdraw", { amount: "4400,01" })), { error: "You hold R 4400,00. Take out up to that." });
+    assert.equal(reviewOf(ctx, draft("withdraw", { amount: "4400" })).consequences[0], "You hold R 4400,00 of the pot's money: this takes out all of it.");
+  });
+
+  test("spending my part: a new purchase, never an expense or a debt, pledges apart", () => {
+    const ctx = context(saved({ pledgedMinor: 5000 }), [...savings(), event({ action: "pledge", actorId: CAT, amountMinor: 5000 })]);
+    const r = reviewOf(ctx, draft("spend", { amount: "4400" }));
+    assert.deepEqual(r.request, { kind: "spend", body: { version: 7, amountMinor: 440000, date: TODAY, note: null, expenseId: null, pooled: true } });
+    assert.equal(r.heading, "Spend R 4400,00 from your part of Cape Town trip");
+    assert.deepEqual(r.consequences, [
+      "You hold R 4400,00 of the pot's money: this spends all of it.",
+      "R 2000,00 will be left in the pot.",
+      "To go for the goal of R 12000,00 will be R 10000,00.",
+      "Paid from the money you hold for the pot: no expense is recorded and nobody owes anything.",
+      "Pledges (R 50,00) aren't money in the pot, so they can't be spent.",
+    ]);
+    assert.deepEqual(errorOf(ctx, draft("spend", { amount: "4400,01" })), { error: "You hold R 4400,00. Spend up to that." });
+  });
+
+  test("only what this pot allows: the wrong kind, a closed pot or someone else's says so, with nothing to confirm", () => {
+    const each = context(saved(), savings());
+    assert.deepEqual(errorOf(each, draft("refund", { memberId: BOB, amount: "10" })), { error: RETURN_MESSAGES.unavailable });
+    const holder = context(mine(), kept());
+    assert.deepEqual(errorOf(holder, draft("withdraw", { amount: "10" })), { error: RETURN_MESSAGES.unavailable });
+    assert.deepEqual(errorOf(holder, draft("spend", { amount: "10" })), { error: RETURN_MESSAGES.unavailable }, "the holder spends with the pot's own Spend");
+    assert.deepEqual(errorOf(context(mine({ closed: true }), kept()), draft("refund", { memberId: BOB, amount: "10" })), { error: RETURN_MESSAGES.closed });
+  });
+
+  test("a recipient who left or was renamed since the review must be confirmed again", () => {
+    const ctx = context(mine(), kept());
+    const r = reviewOf(ctx, draft("refund", { memberId: BOB, amount: "10" }));
+    assert.equal(recipientStale(r, ctx.members), false);
+    assert.equal(recipientStale(r, ctx.members.filter((m) => m.id !== BOB)), true, "left");
+    assert.equal(recipientStale(r, ctx.members.map((m) => (m.id === BOB ? { ...m, name: "Robert" } : m))), true, "renamed");
+  });
+
+  test("nothing in the pot's figures or funds changes", () => {
+    const ctx = context(mine(), kept());
+    const before = JSON.stringify(ctx);
+    reviewOf(ctx, draft("refund", { memberId: BOB, amount: "500" }));
+    assert.equal(JSON.stringify(ctx), before);
+  });
+});
+
 test("plain Node loads the model: nothing but types imported", () => {
   const source = readFileSync(new URL("../src/plans/potPeopleModel.ts", import.meta.url), "utf8");
   assert.deepEqual(source.match(/^import .*$/gm), ['import type { DetailContext, Fact } from "./planActions";']);
+  const returns = readFileSync(new URL("../src/plans/potReturnModel.ts", import.meta.url), "utf8");
+  assert.doesNotMatch(returns, /^\s*import\s+(?!type\b)/m);
+  assert.doesNotMatch(returns, /\brequire\(|\bimport\(/);
 });

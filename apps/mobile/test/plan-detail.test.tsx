@@ -11,6 +11,7 @@ import { FINALISE_MESSAGES } from "../src/plans/billFinalise";
 import { MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
 import { POT_PEOPLE_MESSAGES } from "../src/plans/potPeopleModel";
+import { RETURN_MESSAGES } from "../src/plans/potReturnModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
 import { fakeAccessToken } from "./support/token";
@@ -108,7 +109,8 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     return res;
   };
   const stored = new Map<string, { request: string; reply: Reply }>();
-  const write = (action: string, apply: (amountMinor: number) => void, refuse?: (body: Record<string, unknown>) => Reply | null): Handler => async (req) => {
+  const write = (action: string, apply: (amountMinor: number) => void, refuse?: (body: Record<string, unknown>) => Reply | null,
+    entry: (body: Record<string, unknown>) => Record<string, unknown> = () => ({})): Handler => async (req) => {
     await state.holdWrites;
     const refused = reach();
     if (refused) return refused;
@@ -130,7 +132,7 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
       else if (refuse?.(body)) reply = refuse(body)!;
       else {
         apply(body.amountMinor);
-        state.activity.unshift(event({ id: body.id, itemId: start.id, action, amountMinor: body.amountMinor, date: body.date ?? null }));
+        state.activity.unshift(event({ id: body.id, itemId: start.id, action, amountMinor: body.amountMinor, date: body.date ?? null, ...entry(body) }));
         state.version += 1;
         reply = { status: 200, body: detail() };
       }
@@ -146,6 +148,14 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     state.plan.usedMinor += n;
     if (state.plan.remainingMinor !== null) state.plan.remainingMinor -= n;
   };
+  /** Money out that puts it back to go: a refund, a withdrawal, or spending from a pot each person keeps. */
+  const out = (n: number) => spend(-n);
+  /** PlanWriter.HeldBy and Credited, from the entries as they stand. */
+  const sum = (match: (e: Record<string, unknown>) => boolean) =>
+    state.activity.filter((e) => !e.reversed && e.itemId === start.id && match(e)).reduce((t, e) => t + (e.amountMinor as number), 0);
+  const heldBy = (id: string) => sum((e) => e.actorId === id && e.action === "contribute") - sum((e) => e.actorId === id && (e.action === "withdraw" || e.action === "spend"));
+  const credited = (id: unknown) => sum((e) => e.actorId === id && e.action === "deposit") - sum((e) => e.memberId === id && e.action === "refund");
+  const bad = (detail: string): Reply => ({ status: 400, body: { title: "validation_failed", code: "validation_failed", detail } });
   /** The month's PlanDto, as POST /planning answers. */
   const board = () => {
     const p = state.plan;
@@ -221,11 +231,27 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     [`POST ${base}/pledges`]: write("pledge", (n) => void (state.plan.pledgedMinor = n)),
     [`POST ${base}/payments`]: write("pay", spend),
     // The ledger's rule for a pot one holder keeps: only its holder, a new purchase with no expense, up to what's in it.
-    [`POST ${base}/spends`]: write("spend", (n) => void (state.plan.usedMinor -= n), (body) => {
+    // From a pot each person keeps: anyone's new purchase, up to what they hold, which puts it back to go.
+    [`POST ${base}/spends`]: write("spend", (n) => (state.plan.custody === "members" ? out(n) : void (state.plan.usedMinor -= n)), (body) => {
       const p = state.plan;
-      const ok = p.custody === "holder" && p.holderId === ME && !p.closed && body.pooled === true && body.expenseId == null &&
-        typeof body.amountMinor === "number" && body.amountMinor > 0 && body.amountMinor <= p.usedMinor;
-      return ok ? null : { status: 400, body: { title: "validation_failed", code: "validation_failed", detail: "Only allocate funds you hold." } };
+      const n = typeof body.amountMinor === "number" ? body.amountMinor : 0;
+      const mine = p.custody === "holder" ? p.holderId === ME && n <= p.usedMinor : p.custody === "members" && n <= heldBy(ME);
+      const ok = mine && !p.closed && body.pooled === true && body.expenseId == null && n > 0;
+      return ok ? null : bad("Only allocate funds you hold.");
+    }),
+    // Only the holder gives back, to whoever it names, up to what they have in and what's in the pot.
+    [`POST ${base}/refunds`]: write("refund", out, (body) => {
+      const p = state.plan;
+      const n = typeof body.amountMinor === "number" ? body.amountMinor : 0;
+      const ok = p.custody === "holder" && p.holderId === ME && !p.closed && typeof body.memberId === "string" && n > 0 && n <= p.usedMinor &&
+        n <= credited(body.memberId);
+      return ok ? null : bad("The collector can refund only available contributor credit.");
+    }, (body) => ({ memberId: body.memberId })),
+    // Anyone takes out what they hold of a pot each person keeps.
+    [`POST ${base}/withdrawals`]: write("withdraw", out, (body) => {
+      const p = state.plan;
+      const n = typeof body.amountMinor === "number" ? body.amountMinor : 0;
+      return p.custody === "members" && !p.closed && n > 0 && n <= heldBy(ME) ? null : bad("Only withdraw funds you hold.");
     }),
     [`POST /groups/${G}/planning`]: planning,
   };
@@ -738,6 +764,261 @@ describe("spending from a pot its holder keeps", () => {
     expect(server.posts()).toHaveLength(1);
     expect(queue.has("alice")).toBe(false);
     expect(queue.has("bob")).toBe(false);
+  });
+});
+
+describe("giving money back and taking it out", () => {
+  const GIVE = "Give money back";
+  const HEADING = `Give ${R(50000)} back to Bob from Cape Town trip`;
+  /**
+   * Alice keeps this pot, asking R 2000,00 of each person: R 1000,00 of hers, R 2000,00 of Bob's and R 500,00 of Cat's
+   * in, and she spent R 300,00. In: 3500 - 300; to go: 12000 - 3500; her ask left: 2000 - 1000.
+   */
+  function kept() {
+    const server = planServer(pot({ custody: "holder", holderId: ME, usedMinor: 320000, remainingMinor: 850000, askPerMemberMinor: 200000, askLeftMinor: 100000 }));
+    server.state.members = [member(ME, "Alice"), member(BOB, "Bob"), member(CAT, "Cat")];
+    server.state.activity = [
+      event({ action: "spend", actorId: ME, amountMinor: 30000 }),
+      event({ action: "deposit", actorId: CAT, amountMinor: 50000, memberId: ME }),
+      event({ action: "deposit", actorId: BOB, amountMinor: 200000, memberId: ME }),
+      event({ action: "deposit", actorId: ME, amountMinor: 100000, memberId: ME }),
+    ];
+    return server;
+  }
+  const recipient = (name: string, minor: number) => screen.getByRole("radio", { name: `${name} · ${R(minor)} in` });
+  /** An amount as a label query sees it, its spaces normalised, so a RegExp built from it matches. */
+  const plain = (minor: number) => R(minor).replace(/\s+/g, " ");
+  const people = () => screen.queryAllByTestId("pot-person").map((e) => e.props.accessibilityLabel as string);
+  const refresh = () => act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+
+  /** Opens the form to give money back, picks who gets it, types `amount` and opens the review. */
+  async function giving(to: string, credited: number, amount: string) {
+    await fireEvent.press(screen.getByRole("button", { name: GIVE }));
+    expect(await screen.findByRole("header", { name: GIVE })).toBeTruthy();
+    await fireEvent.press(recipient(to, credited));
+    await fireEvent.changeText(screen.getByLabelText("Amount to give back"), amount);
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+  }
+
+  test("the holder: who gets it is picked, never assumed; the exact figures confirmed first; one refund keyed by its operation ID; only recorded, no reaction", async () => {
+    const server = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: GIVE }));
+    expect(await screen.findByRole("header", { name: GIVE })).toBeTruthy();
+    expect(screen.getByText(`You hold ${R(320000)} for the pot. Give back up to what someone has in, and no more than is in the pot.`)).toBeTruthy();
+    expect(screen.getByText("Kitty only records it: hand the money over yourself.")).toBeTruthy();
+    for (const [name, minor] of [["You", 100000], ["Bob", 200000], ["Cat", 50000]] as const) expect(recipient(name, minor)).not.toBeSelected();
+    await fireEvent.changeText(screen.getByLabelText("Amount to give back"), "500");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(RETURN_MESSAGES.recipient)).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+
+    await fireEvent.press(recipient("Bob", 200000));
+    expect(recipient("Bob", 200000)).toBeSelected();
+    expect(screen.getByText(`Up to ${R(200000)} to Bob.`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+    expect(screen.getByText(HEADING)).toBeTruthy();
+    for (const line of [
+      `This records that you gave Bob ${R(50000)} back from the money you hold for the pot.`,
+      `Bob's money in goes from ${R(200000)} to ${R(150000)}.`,
+      `${R(270000)} will be left in the pot.`,
+      `To go for the goal of ${R(1200000)} will be ${R(900000)}.`,
+      `Bob will have ${R(50000)} of the ${R(200000)} asked still to put in.`,
+      "Kitty moves no money: hand it to Bob yourself. No expense is recorded and nobody owes anything.",
+    ]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(server.posts()).toHaveLength(0); // nothing goes on the review
+
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(`Saved: ${HEADING}.`)).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    const [call] = server.posts();
+    expect(call!.path).toBe(`${server.base}/refunds`);
+    expect(call!.body).toEqual({ id: expect.any(String), version: 7, memberId: BOB, amountMinor: 50000, date: expect.stringMatching(DAY), note: null });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    // The ledger's figures straight away, and the breakdown from its history.
+    for (const fact of [`In the pot: ${R(270000)}`, `To go: ${R(900000)}`, `Refunded: ${R(50000)}`]) expect(screen.getByLabelText(fact)).toBeTruthy();
+    expect(people()[1]).toBe(`Bob: Put in ${R(200000)}, ${R(50000)} refunded: ${R(150000)} net. ${R(50000)} of the ${R(200000)} asked still to put in.`);
+    expect(screen.getByLabelText(new RegExp(`^You refunded ${plain(50000)} to Bob, `))).toBeTruthy();
+    expect(queue.has("alice")).toBe(false); // money out earns no reaction
+  });
+
+  test("a minor unit over what someone has in is refused before any review or request", async () => {
+    const server = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: GIVE }));
+    await fireEvent.press(recipient("Cat", 50000));
+    await fireEvent.changeText(screen.getByLabelText("Amount to give back"), "500,01");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(`Cat has ${R(50000)} in. Give back up to that.`)).toBeTruthy();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: GIVE })).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+  });
+
+  test.each([
+    ["someone else holds it", () => {
+      const server = planServer(pot({ custody: "holder", holderId: BOB, usedMinor: 1000, remainingMinor: 1199000 }));
+      server.state.activity = [event({ action: "deposit", actorId: ME, amountMinor: 1000, memberId: BOB })];
+      return server;
+    }, false],
+    ["my pot's history doesn't add up to its figures", () => planServer(pot({ custody: "holder", holderId: ME, usedMinor: 320000, remainingMinor: 880000 })), true],
+    ["a pot each keeps whose history doesn't add up", () => planServer(pot()), true],
+  ])("%s: nothing to give back or take out", async (_, make, said) => {
+    const server = make();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    expect(screen.getByRole("button", { name: "Add money" })).toBeTruthy();
+    for (const name of [GIVE, "Take money out", "Spend from my part"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(screen.queryByText(RETURN_MESSAGES.withheld) !== null).toBe(said);
+  });
+
+  test("a lost reply: only the very same refund goes again, nothing else can start meanwhile, and it's refunded once", async () => {
+    const server = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await giving("Bob", 200000, "500");
+    server.state.loseNextReply = true; // it lands; the answer never comes
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(server.state.plan.usedMinor).toBe(270000);
+    expect(screen.getByText(HEADING)).toBeTruthy(); // what goes again, as it was
+
+    await fireEvent.press(screen.getByRole("button", { name: "Close" }));
+    expect(screen.getByText("Your last one is waiting for an answer.")).toBeTruthy();
+    for (const name of [GIVE, "Spend from the pot", "Add money", "Pledge"]) expect(screen.getByRole("button", { name })).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Check the one waiting for an answer" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same again" }));
+    expect(await screen.findByText(`Saved: ${HEADING}.`)).toBeTruthy();
+    const [first, second] = server.posts();
+    expect(server.posts()).toHaveLength(2);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.plan.usedMinor).toBe(270000); // refunded once
+    expect(screen.getByLabelText(`In the pot: ${R(270000)}`)).toBeTruthy();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+  });
+
+  test("the pot changed first: not saved, the new figures shown, and confirmed again against them as a new operation", async () => {
+    const server = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await giving("Bob", 200000, "500");
+    // Cat's pledge, with no live event about it yet.
+    server.state.version = 8;
+    server.state.plan = { ...server.state.plan, pledgedMinor: 10000 };
+    server.state.activity.unshift(event({ action: "pledge", actorId: CAT, amountMinor: 10000 }));
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    expect(await screen.findByLabelText(`Pledged, not yet in: ${R(10000)}`)).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(`Saved: ${HEADING}.`)).toBeTruthy();
+    const [first, second] = server.posts();
+    expect([first!.body.version, second!.body.version]).toEqual([7, 8]);
+    expect(second!.body.id).not.toBe(first!.body.id);
+    expect(server.state.plan.usedMinor).toBe(270000);
+  });
+
+  test("Bob leaves the group between the review and the confirm: nothing sent, and he's no longer someone to give back to", async () => {
+    const server = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await giving("Bob", 200000, "500");
+    server.state.members = [member(ME, "Alice"), member(CAT, "Cat")]; // the plan's version doesn't change
+    await refresh();
+    expect(await screen.findByLabelText(new RegExp(`^A former member: Put in ${plain(200000)}`))).toBeTruthy();
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    expect(await screen.findByLabelText("Amount to give back")).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: /^Bob · / })).toBeNull();
+    expect(recipient("Cat", 50000)).toBeTruthy();
+  });
+
+  test("the ledger says Bob has less in than the screen shows: its reason, back on the form, nothing kept or refunded", async () => {
+    const server = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    // A refund at the same version, so nothing on screen knows yet.
+    server.state.activity.unshift(event({ action: "refund", actorId: ME, amountMinor: 180000, memberId: BOB }));
+    await giving("Bob", 200000, "500");
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText("The collector can refund only available contributor credit.")).toBeTruthy();
+    expect(screen.getByLabelText("Amount to give back")).toBeTruthy();
+    expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
+    expect(server.state.plan.usedMinor).toBe(320000);
+  });
+
+  test("offline: nothing is sent, and nothing new starts", async () => {
+    const server = kept();
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await giving("Bob", 200000, "500");
+    await connection(false);
+    await fireEvent.press(confirmButton(HEADING));
+    expect(await screen.findByText(MESSAGES.offline)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("button", { name: GIVE })).toBeDisabled();
+    expect(screen.getByText(MESSAGES.offline)).toBeTruthy();
+  });
+
+  test("each person keeps their own: I take out, then spend, only what I hold, each confirmed exactly first and recorded once", async () => {
+    const server = planServer(pot());
+    server.state.activity = [
+      event({ action: "withdraw", actorId: ME, amountMinor: 50000 }),
+      event({ action: "contribute", actorId: ME, amountMinor: 470000 }),
+      event({ action: "contribute", actorId: BOB, amountMinor: 300000 }),
+    ];
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    for (const name of [GIVE, "Spend from the pot"]) expect(screen.queryByRole("button", { name })).toBeNull();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Take money out" }));
+    expect(screen.getByText(`You hold ${R(420000)} of the pot's money. Take out up to that.`)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Amount to take out"), "4200,01");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText(`You hold ${R(420000)}. Take out up to that.`)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Amount to take out"), "200");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    const out = `Take ${R(20000)} out of Cape Town trip`;
+    expect(await screen.findByText(out)).toBeTruthy();
+    for (const line of [
+      `You hold ${R(420000)} of the pot's money: ${R(400000)} of it will be left yours.`, `${R(700000)} will be left in the pot.`,
+      `To go for the goal of ${R(1200000)} will be ${R(500000)}.`,
+      "This records that you took your own money back. Kitty moves no money: no expense is recorded and nobody owes anything.",
+    ]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(server.posts()).toHaveLength(0);
+    await fireEvent.press(confirmButton(out));
+    expect(await screen.findByText(`Saved: ${out}.`)).toBeTruthy();
+    expect(server.posts()[0]!.path).toBe(`${server.base}/withdrawals`);
+    expect(server.posts()[0]!.body).toEqual({ id: expect.any(String), version: 7, amountMinor: 20000, date: expect.stringMatching(DAY), note: null });
+    expect(screen.getByLabelText(`In the pot: ${R(700000)}`)).toBeTruthy();
+    expect(people()[0]).toBe(`You: Put in ${R(470000)}, took out ${R(70000)}: ${R(400000)} net. Holds ${R(400000)} of the pot's money.`);
+
+    await reviewing("Spend from my part", "Amount spent", "100");
+    const spent = `Spend ${R(10000)} from your part of Cape Town trip`;
+    expect(screen.getByText(`You hold ${R(400000)} of the pot's money: ${R(390000)} of it will be left yours.`)).toBeTruthy();
+    expect(screen.getByText("Paid from the money you hold for the pot: no expense is recorded and nobody owes anything.")).toBeTruthy();
+    await fireEvent.press(confirmButton(spent));
+    expect(await screen.findByText(`Saved: ${spent}.`)).toBeTruthy();
+    expect(server.posts()[1]!.path).toBe(`${server.base}/spends`);
+    expect(server.posts()[1]!.body).toEqual({ id: expect.any(String), version: 8, amountMinor: 10000, date: expect.stringMatching(DAY), note: null, expenseId: null, pooled: true });
+    expect(screen.getByLabelText(`In the pot: ${R(690000)}`)).toBeTruthy();
+    expect(people()[0]).toBe(`You: Put in ${R(470000)}, took out ${R(70000)}: ${R(400000)} net. Spent ${R(10000)} from it. Holds ${R(390000)} of the pot's money.`);
+    expect(queue.has("alice")).toBe(false);
   });
 });
 

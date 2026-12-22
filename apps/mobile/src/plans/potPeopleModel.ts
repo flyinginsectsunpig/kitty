@@ -16,7 +16,8 @@ import type { DetailContext, Fact } from "./planActions";
  *
  * The ledger's own figures stay the headline. A breakdown is only shown when the entries add up to exactly those figures
  * (what's in, what's pledged, what's to go, and the caller's part of an ask); anything unknown, missing or contradictory
- * withholds it, and says so, rather than show a split that can't be backed.
+ * withholds it, and says so, rather than show a split that can't be backed. The same figures, person by person (potFunds),
+ * are what money given back or taken out is held to (potReturnModel.ts), so nothing is offered against a history that doesn't add up.
  */
 
 /** @kitty/money's formatter, passed in. */
@@ -66,25 +67,39 @@ const QUIET = new Set(["collection", "goal", "rename", "cancel", "stop", "revers
 type Tally = { in: number; back: number; out: number; spent: number; pledged: number };
 
 /**
- * Who put what into `ctx`'s pot, and who holds what's in it now; null for anything but a pot. Withheld, with why, when the
- * plan's entries don't account for its figures exactly.
+ * One person's entries in a pot, summed, and what the ledger makes of them: `credited` is money they have in a pot one
+ * holder keeps (PlanWriter.Credited: put in less refunded, what an ask and a refund are held to), `holds` what they hold
+ * of a pot each person keeps (PlanWriter.HeldBy: put in less taken out and spent). Each is 0 in the other kind of pot.
  */
-export function potPeople(ctx: DetailContext, money: PotMoney): PotPeopleView | null {
+export type PotShare = Readonly<Tally & { credited: number; holds: number }>;
+
+/** A pot's money as its history accounts for it, at the version it was read: only ever made when it matches the ledger's figures exactly. */
+export type PotFunds = {
+  planId: string;
+  version: number;
+  custody: "holder" | "members";
+  holderId: string | null;
+  /** What's in the pot: the ledger's own figure, which the history adds up to. */
+  held: number;
+  /** What each person is asked to put in, in a pot one holder keeps; otherwise null. */
+  ask: number | null;
+  totals: Readonly<Tally>;
+  /** Everyone with an entry, in the order they first appear. */
+  people: ReadonlyMap<string, PotShare>;
+};
+
+/**
+ * `ctx`'s pot's money, person by person, from its history; null for anything but a pot. Withheld, with why, when the
+ * plan's entries don't account for its figures exactly: what's in, what's pledged, what's to go, and the caller's part of an ask.
+ */
+export function potFunds(ctx: DetailContext): PotFunds | { withheld: string } | null {
   const p = ctx.plan;
   if (p.kind !== "pot") return null;
   const custody = p.custody === "holder" || p.custody === "members" ? p.custody : null;
-  if (custody === null) return { kind: "withheld", message: POT_PEOPLE_MESSAGES.unknown };
+  if (custody === null) return { withheld: POT_PEOPLE_MESSAGES.unknown };
   const holderId = custody === "holder" && typeof p.holderId === "string" && p.holderId !== "" ? p.holderId : null;
-  if (custody === "holder" && holderId === null) return { kind: "withheld", message: POT_PEOPLE_MESSAGES.unknown };
-  const withheld: PotPeopleView = { kind: "withheld", message: POT_PEOPLE_MESSAGES.withheld };
-
-  const show = (amount: number) => {
-    try {
-      return money.format(amount, ctx.currency);
-    } catch {
-      return `${amount} ${ctx.currency} minor units`;
-    }
-  };
+  if (custody === "holder" && holderId === null) return { withheld: POT_PEOPLE_MESSAGES.unknown };
+  const withheld = { withheld: POT_PEOPLE_MESSAGES.withheld };
 
   // Oldest first (the ledger lists newest first), so anyone no longer in the group is listed as they first appear.
   const tallies = new Map<string, Tally>();
@@ -152,6 +167,38 @@ export function potPeople(ctx: DetailContext, money: PotMoney): PotPeopleView | 
     return t ? t.in - t.back : 0;
   };
   if (ask !== null && p.askLeftMinor !== Math.max(0, ask - credited(ctx.meId))) return withheld;
+
+  const people = new Map<string, PotShare>();
+  for (const [id, t] of tallies) {
+    people.set(id, Object.freeze({ ...t, credited: custody === "holder" ? counted(t) : 0, holds: custody === "members" ? holds(t) : 0 }));
+  }
+  return {
+    planId: p.id, version: ctx.version, custody, holderId, held, ask,
+    totals: Object.freeze({ in: putIn, back, out, spent, pledged }), people,
+  };
+}
+
+/**
+ * Who put what into `ctx`'s pot, and who holds what's in it now; null for anything but a pot. Withheld, with why, when the
+ * plan's entries don't account for its figures exactly (potFunds).
+ */
+export function potPeople(ctx: DetailContext, money: PotMoney): PotPeopleView | null {
+  const funds = potFunds(ctx);
+  if (funds === null) return null;
+  if ("withheld" in funds) return { kind: "withheld", message: funds.withheld };
+  const p = ctx.plan;
+  const { custody, holderId, held, ask, people: tallies } = funds;
+  const { in: putIn, back, out, spent, pledged } = funds.totals;
+  const counted = (t: Tally) => (custody === "holder" ? t.in - t.back : t.in - t.out);
+  const holds = (t: Tally) => counted(t) - t.spent;
+
+  const show = (amount: number) => {
+    try {
+      return money.format(amount, ctx.currency);
+    } catch {
+      return `${amount} ${ctx.currency} minor units`;
+    }
+  };
 
   const current = new Set(ctx.members.map((m) => m.id));
   const nameOf = (id: string, name: string) => (id === ctx.meId ? "You" : name.trim() || "A member");

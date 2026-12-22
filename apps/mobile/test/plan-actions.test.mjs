@@ -9,6 +9,8 @@ import {
   PAID_AS_NAMES, paidAsName, paidAsOptions, review, shareLine, sharePreview, sharesText, splitStale, stale,
 } from "../src/plans/planActions.ts";
 import { createPlanReactions } from "../src/plans/planFeed.ts";
+import { potFunds } from "../src/plans/potPeopleModel.ts";
+import { newReturnDraft, returnReview } from "../src/plans/potReturnModel.ts";
 import { CLAIM_MESSAGES, CLAIM_NAMES, claimCommand, claimFor, claimReview, claimStale, createClaimSubmitter } from "../src/plans/billClaims.ts";
 import {
   createFinaliseSubmitter, dueText, FINALISE_MESSAGES, finaliseCommand, finaliseFor, finaliseReview, finaliseScope, finaliseStale, finaliseWithheld, MAX_TOTAL,
@@ -80,7 +82,10 @@ const facts = (view) => view.facts.map((f) => [f.label, f.value]);
  * The plan routes as openapi-fetch hands them back: an Idempotency-Key replays its stored answer (422 with another body),
  * a stale version is 409 plan_changed, and a write that lands bumps the board and changes the plan. A spend follows the
  * ledger's rule for a pot one holder keeps: only its holder (ME), only a new purchase (pooled, no expense), and only up to
- * what's in it, which it takes out without touching the goal or what's to go; anything else is 400. `script` queues
+ * what's in it, which it takes out without touching the goal or what's to go; anything else is 400 (from a pot each person
+ * keeps, anyone's new purchase, which puts it back to go). A refund is only
+ * its holder's (ME), to someone named, up to what's in it; a withdrawal only from a pot each person keeps, up to what's in
+ * it; both take it out and put it back to go (what each person has in is the screen tests' to check). `script` queues
  * one-off behaviour for the next calls: { before: "network" } fails before the ledger sees it, { after: "network" }
  * commits and loses the reply, { hold } waits for that promise, { status, error } answers so.
  */
@@ -93,8 +98,11 @@ function fakeLedger(plan = resource()) {
   const apply = (path, body) => {
     const p = state.plan;
     if (path.endsWith("/pledges")) p.pledgedMinor = body.amountMinor;
-    else if (path.endsWith("/spends")) p.usedMinor -= body.amountMinor;
-    else {
+    else if (path.endsWith("/spends") && p.custody === "holder") p.usedMinor -= body.amountMinor;
+    else if (path.endsWith("/spends") || path.endsWith("/refunds") || path.endsWith("/withdrawals")) {
+      p.usedMinor -= body.amountMinor;
+      if (p.remainingMinor !== null) p.remainingMinor += body.amountMinor;
+    } else {
       p.usedMinor += body.amountMinor;
       p.remainingMinor -= body.amountMinor;
       if (p.kind === "bill" && p.remainingMinor === 0) p.closed = true;
@@ -113,9 +121,14 @@ function fakeLedger(plan = resource()) {
     let result;
     const p = state.plan;
     if (init.body.version !== state.version) result = { status: 409, error: problem(409, "plan_changed") };
-    else if (path.endsWith("/spends") && !(p.custody === "holder" && p.holderId === ME && !p.closed && init.body.pooled === true &&
+    else if (path.endsWith("/spends") && !((p.custody === "holder" && p.holderId === ME || p.custody === "members") && !p.closed && init.body.pooled === true &&
       init.body.expenseId == null && init.body.amountMinor > 0 && init.body.amountMinor <= p.usedMinor)) {
       result = { status: 400, error: problem(400, "validation_failed", "Only allocate funds you hold.") };
+    } else if (path.endsWith("/refunds") && !(p.custody === "holder" && p.holderId === ME && !p.closed && typeof init.body.memberId === "string" &&
+      init.body.amountMinor > 0 && init.body.amountMinor <= p.usedMinor)) {
+      result = { status: 400, error: problem(400, "validation_failed", "The collector can refund only available contributor credit.") };
+    } else if (path.endsWith("/withdrawals") && !(p.custody === "members" && !p.closed && init.body.amountMinor > 0 && init.body.amountMinor <= p.usedMinor)) {
+      result = { status: 400, error: problem(400, "validation_failed", "Only withdraw funds you hold.") };
     } else {
       state.version += 1;
       state.applied.push({ path, body: init.body });
@@ -165,6 +178,9 @@ describe("the module", () => {
     assert.throws(() => createActionSubmitter(undefined), TypeError);
     assert.throws(() => createActionSubmitter({ ...deps, plans: {} }), TypeError);
     assert.throws(() => createActionSubmitter({ ...deps, plans: { contribute: plans.contribute, pledge: plans.pledge, pay: plans.pay } }), TypeError, "no spend");
+    const money = { contribute: plans.contribute, pledge: plans.pledge, pay: plans.pay, spend: plans.spend };
+    assert.throws(() => createActionSubmitter({ ...deps, plans: { ...money, withdraw: plans.withdraw } }), TypeError, "no refund");
+    assert.throws(() => createActionSubmitter({ ...deps, plans: { ...money, refund: plans.refund } }), TypeError, "no withdrawal");
     assert.throws(() => createActionSubmitter({ ...deps, confirm: undefined }), TypeError);
     assert.throws(() => createActionSubmitter({ ...deps, online: undefined }), TypeError);
     for (const key of ["groupId", "planId", "user"]) assert.throws(() => createActionSubmitter({ ...deps, [key]: " " }), TypeError, key);
@@ -1101,6 +1117,115 @@ describe("spending: sending", () => {
     assert.equal((await alice.submitter.retry()).kind, "done");
     assert.equal(alice.ledger.state.applied.length, 1);
     assert.equal(alice.ledger.state.plan.usedMinor, 18000);
+  });
+});
+
+// Money back out of a pot ------------------------------------------------------------------------------------------------
+
+/** A pot I keep: R 100,00 of mine and R 200,00 of Bob's in, of a R 500,00 goal. */
+const keptPot = (over = {}) => resource({ custody: "holder", holderId: ME, targetMinor: 50000, usedMinor: 30000, remainingMinor: 20000, ...over });
+const keptHistory = () => [
+  event({ action: "deposit", actorId: BOB, amountMinor: 20000, memberId: ME }), event({ action: "deposit", actorId: ME, amountMinor: 10000, memberId: ME }),
+];
+/** A pot each keeps, all of its R 7200,00 mine. */
+const savingsHistory = () => [event({ action: "contribute", actorId: ME, amountMinor: 720000 })];
+const withHistory = (plan, activity) => context(plan, { detail: detail(plan, { activity }) });
+const returnOf = (ctx, draft) => {
+  const r = returnReview(ctx, potFunds(ctx), { ...newReturnDraft(draft.kind), ...draft }, money, TODAY);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+
+describe("money back out: sending", () => {
+  test("a refund: one request to its route, keyed by its operation ID, with exactly the confirmed body and who gets it; the ledger's figures back, no reaction", async () => {
+    const plan = keptPot();
+    const { ledger, made, submitter, signals, reactions } = setup({ plan });
+    const action = returnOf(withHistory(plan, keptHistory()), { kind: "refund", memberId: BOB, amount: "100" });
+    assert.equal(ledger.state.calls.length, 0, "reviewing sends nothing");
+    const result = await submitter.submit(action);
+    assert.equal(result.kind, "done");
+    assert.deepEqual(result.review, action);
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, "/groups/{groupId}/plans/{planId}/refunds");
+    assert.deepEqual(call.params, { path: { groupId: G, planId: POT } });
+    assert.deepEqual(call.body, { version: V, memberId: BOB, amountMinor: 10000, date: TODAY, note: null, id: made[0] });
+    assert.deepEqual(call.headers, { "Idempotency-Key": made[0] });
+    assert.deepEqual([result.detail.plan.usedMinor, result.detail.plan.remainingMinor], [20000, 30000]);
+    assert.equal(submitter.pending, null);
+    assert.deepEqual(signals, []);
+    assert.equal(reactions.take(USER), null);
+    assert.equal(actionSignal(action, result.detail, made[0], USER, G), null);
+  });
+
+  test("a refund whose reply was lost: kept as it was, who gets it included; nothing else starts; the retry is the very same request, refunded once", async () => {
+    const plan = keptPot();
+    const { ledger, made, submitter, ctx } = setup({ plan });
+    const action = returnOf(withHistory(plan, keptHistory()), { kind: "refund", memberId: BOB, amount: "100" });
+    ledger.state.script.push({ after: "network" });
+    assert.deepEqual(await submitter.submit(action), { kind: "uncertain", message: MESSAGES.uncertain });
+    assert.equal(ledger.state.applied.length, 1, "it landed");
+    assert.deepEqual(submitter.pending, action);
+    assert.ok(Object.isFrozen(submitter.pending.recipient), "who gets it can't be changed");
+    assert.throws(() => submitter.submit(actionOf(ctx, { kind: "contribute", amount: "10" })), /still waiting/, "one write at a time");
+
+    const again = await submitter.retry();
+    assert.equal(again.kind, "done");
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual(b.body, a.body);
+    assert.deepEqual(b.headers, a.headers);
+    assert.equal(made.length, 1, "no new operation ID");
+    assert.equal(ledger.state.applied.length, 1);
+    assert.equal(ledger.state.plan.usedMinor, 20000, "refunded once");
+  });
+
+  test("the pot changed first: not saved, nothing kept; refused by the ledger: its reason, nothing kept or refunded", async () => {
+    const plan = keptPot();
+    const moved = setup({ plan });
+    moved.ledger.state.version += 1;
+    const action = returnOf(withHistory(plan, keptHistory()), { kind: "refund", memberId: BOB, amount: "100" });
+    assert.deepEqual(await moved.submitter.submit(action), { kind: "stale", message: MESSAGES.stale });
+    assert.equal(moved.submitter.pending, null);
+    assert.equal(moved.ledger.state.applied.length, 0);
+
+    const less = setup({ plan, ledger: fakeLedger(keptPot({ usedMinor: 5000 })) });
+    assert.deepEqual(await less.submitter.submit(action), { kind: "refused", message: "The collector can refund only available contributor credit." });
+    assert.equal(less.submitter.pending, null);
+    assert.equal(less.ledger.state.plan.usedMinor, 5000);
+  });
+
+  test("taking out: one withdrawal with exactly the confirmed body; the ledger's figures back, no reaction", async () => {
+    const plan = resource();
+    const { ledger, made, submitter, signals } = setup({ plan });
+    const action = returnOf(withHistory(plan, savingsHistory()), { kind: "withdraw", amount: "200" });
+    const result = await submitter.submit(action);
+    assert.equal(result.kind, "done");
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, "/groups/{groupId}/plans/{planId}/withdrawals");
+    assert.deepEqual(call.body, { version: V, amountMinor: 20000, date: TODAY, note: null, id: made[0] });
+    assert.deepEqual(call.headers, { "Idempotency-Key": made[0] });
+    assert.deepEqual([result.detail.plan.usedMinor, result.detail.plan.remainingMinor], [700000, 500000]);
+    assert.deepEqual(signals, []);
+    assert.equal(actionSignal(action, result.detail, made[0], USER, G), null);
+  });
+
+  test("spending my part of a pot each keeps: one spend, a new purchase with no expense", async () => {
+    const plan = resource();
+    const { ledger, made, submitter, signals } = setup({ plan });
+    const result = await submitter.submit(returnOf(withHistory(plan, savingsHistory()), { kind: "spend", amount: "200" }));
+    assert.equal(result.kind, "done");
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, "/groups/{groupId}/plans/{planId}/spends");
+    assert.deepEqual(call.body, { version: V, amountMinor: 20000, date: TODAY, note: null, expenseId: null, pooled: true, id: made[0] });
+    assert.deepEqual(signals, []);
+  });
+
+  test("offline: nothing is sent or kept", async () => {
+    const plan = resource();
+    const { ledger, net, submitter } = setup({ plan });
+    net.online = false;
+    assert.deepEqual(await submitter.submit(returnOf(withHistory(plan, savingsHistory()), { kind: "withdraw", amount: "10" })), { kind: "offline", message: MESSAGES.offline });
+    assert.equal(ledger.state.calls.length, 0);
+    assert.equal(submitter.pending, null);
   });
 });
 
