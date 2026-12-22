@@ -256,6 +256,13 @@ describe("the fridge", () => {
     html(<Fridge rows={rows} error={null} selected={null} groupName="Flat 4B" retryHref={`/groups/${G1}/planning`} {...over} />);
   const notesIn = (markup: string) => anchors(markup).filter((l) => l.attrs.includes("data-note"));
   const pill = { href: `/groups/${G1}/planning?start=1`, text: "Start a plan in Flat 4B" };
+  // Beside a plan's details, where the Plans tab's own Start a plan isn't.
+  beforeEach(() => {
+    nav.search = new URLSearchParams({ plan: RENT });
+  });
+  afterEach(() => {
+    nav.search = new URLSearchParams();
+  });
 
   test("two doors with a silver handle each and Kitty asleep on the roof, all pictures; the freezer holds the first notes", () => {
     const markup = fridge();
@@ -277,6 +284,19 @@ describe("the fridge", () => {
     expect(markup).toMatch(/>Start a plan<span class="sr-only"> in Flat 4B<\/span><\/a>/);
     // Its own address can be given; otherwise it's the group's Plans tab with the cards out.
     expect(anchors(fridge({ startHref: `/plans?start=${G1}` })).at(-1)!.href).toBe(`/plans?start=${G1}`);
+    // Beside the board too.
+    nav.search = new URLSearchParams({ view: "board" });
+    expect(anchors(fridge()).at(-1)).toMatchObject(pill);
+  });
+
+  test("on the Plans tab's own overview the pill isn't drawn: Start a plan is the button above the plans there", () => {
+    for (const search of ["", "start=1"]) {
+      nav.search = new URLSearchParams(search);
+      const markup = fridge();
+      expect(markup).not.toContain("data-start-pill");
+      expect(words(markup)).not.toContain("Start a plan");
+      expect(notesIn(markup)).toHaveLength(4);
+    }
   });
 
   test("each note is a paper on a magnet in its kind's colour, read out as its words; only the paper tilts", () => {
@@ -358,6 +378,19 @@ describe("the Plans page", () => {
     expect(links.filter((h) => h?.startsWith("/plans?plan="))).toEqual([]);
     expect(words(markup)).toContain("Sam started it");
     expect(markup).not.toMatch(/FNB|Capitec|thandi@|u2/);
+    // A bill with money left to pay can be paid here, from the plan and its group just read.
+    expect([...markup.matchAll(/data-action="(\w+)"/g)].map((m) => m[1])).toEqual(["pay"]);
+    expect(markup.indexOf("data-plan-actions")).toBeLessThan(markup.indexOf("Latest"));
+  });
+
+  test("a plan in a group whose currency moved on says so instead of offering money actions; a budget offers none", async () => {
+    const detail = (data: PlanResourceDetail) => ({ "/groups/{groupId}/plans/{planId}": detailRoute({ [`${G1}/${RENT}`]: { status: 200, data } }) });
+    const moved = await page({ plan: RENT }, { ...mine, ...detail(rentDetail()), "/groups/{groupId}": { status: 200, data: { ...FLAT, baseCurrency: "USD" } } });
+    expect(moved.markup).not.toContain("data-action=");
+    expect(words(moved.markup)).toContain("This group's currency changed.");
+    const budget = await page({ plan: RENT }, { ...mine, ...detail(rentDetail({ plan: { ...groceries, id: RENT } })), "/groups/{groupId}": { status: 200, data: FLAT } });
+    expect(budget.markup).toContain("data-plan-detail");
+    expect(budget.markup).not.toMatch(/data-action=|data-plan-actions/);
   });
 
   test("a plan that isn't yours, or isn't an ID, is not there: the ledger is never asked for it", async () => {
@@ -436,6 +469,9 @@ describe("the group's Plans tab", () => {
     expect(markup).toMatch(/>Rent<\/h2>/);
     expect(anchors(markup).map((l) => l.href)).toEqual([`/groups/${G1}/planning`, `/groups/${G1}/planning?view=board`]);
     expect(words(markup)).toContain("Sam started it");
+    // Paid here too, and the board with its history and receipts still a link away.
+    expect([...markup.matchAll(/data-action="(\w+)"/g)].map((m) => m[1])).toEqual(["pay"]);
+    expect(anchors(markup)[1]!.text).toBe("History, receipts and more on the plan board");
 
     // Another group's plan, asked for under this group, is just not there.
     const other = await page({ plan: TRIP }, routes);
@@ -520,6 +556,10 @@ describe("going from one household to another and back", () => {
     const back = await visit(FLAT, {}, wide);
     expect(back).toMatchObject({ key: G1, title: "Flat 4B", fridgeOf: "Flat 4B", detail: null, fridgeHiddenOnPhone: false, marked: [] });
     expect(words(back.markup)).not.toMatch(/Beach|Lerato|Levy/i);
+    // One Start a plan on the overview: the button that deals the cards in place, never the fridge's pill as well.
+    expect(back.pill).toBeNull();
+    expect(back.markup.match(/data-start(-pill)?=/g)).toEqual(['data-start=']);
+    expect(words(back.markup).match(/Start a plan/g)).toHaveLength(1);
   });
 
   test("when the ledger puts a plan in another group, this household shows nothing of it, whatever the plan read says", async () => {

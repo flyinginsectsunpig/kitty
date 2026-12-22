@@ -1,4 +1,7 @@
+"use client";
+
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import type { CSSProperties } from "react";
 import type { PlanRow } from "@/lib/plan-feed";
 import { PlanMark } from "./PlanMark";
@@ -16,8 +19,10 @@ const LINE = "#b6430c";
 /**
  * A household's plans on its fridge, as in the app: Kitty asleep on the roof, each open plan a paper note held up by a
  * magnet, the freezer's notes first. Loading failed and having none show on the freezer door, so the fridge is always the
- * fridge; Start a plan is the pill at its foot. Every note opens its plan's details at its own address; the one open is
- * marked. The art is pictures only.
+ * fridge; Start a plan is the pill at its foot, beside a plan's details or the board. On the Plans tab's own overview
+ * (no `?plan=` or `?view=`) Start a plan is already the button above the plans, with Kitty's cards dealt there, so the
+ * pill isn't drawn a second time. Every note opens its plan's details at its own address; the one open is marked. The art
+ * is pictures only.
  */
 export function Fridge({ rows, error, selected, groupName, retryHref, startHref = `${retryHref}?start=1` }: {
   /** In fridge order, or null when they couldn't be read. */
@@ -32,6 +37,8 @@ export function Fridge({ rows, error, selected, groupName, retryHref, startHref 
   startHref?: string;
 }) {
   const notes = rows ?? [];
+  const search = useSearchParams();
+  const overview = !search.has("plan") && !search.has("view");
   const state =
     rows === null ? (
       <div className={s.state} role="alert">
@@ -55,9 +62,11 @@ export function Fridge({ rows, error, selected, groupName, retryHref, startHref 
           <Notes rows={notes.slice(FREEZER)} from={FREEZER} selected={selected} />
           <div className={s.foot}>
             <span aria-hidden="true" className={s.badge}>Kitty</span>
-            <Link href={startHref} className={s.pill} data-start-pill="">
-              Start a plan<span className="sr-only">{` in ${groupName}`}</span>
-            </Link>
+            {!overview && (
+              <Link href={startHref} className={s.pill} data-start-pill="">
+                Start a plan<span className="sr-only">{` in ${groupName}`}</span>
+              </Link>
+            )}
           </div>
           <span aria-hidden="true" className={`${s.handle} ${s.handleLower}`} data-handle="main" />
         </div>

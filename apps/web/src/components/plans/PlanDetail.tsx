@@ -3,23 +3,28 @@
 import Link from "next/link";
 import { useEffect, useRef, type CSSProperties } from "react";
 import { Icon } from "@/components/ui/Icon";
+import type { DetailActions } from "@/lib/plan-actions";
 import type { PlanDetailView } from "@/lib/plan-feed";
+import { PlanActions } from "./PlanActions";
 import { PlanMark } from "./PlanMark";
 import s from "./plans.module.css";
 
 /**
  * One plan's details, beside the list or the fridge: what it is, the figure that matters and its bar, the facts behind
- * it, a list's items and the latest entries. Read only for now: changes are made on the plan board, which `board` links
- * to. Opening a plan moves the focus to its title, so a keyboard or screen reader carries on from there.
+ * it, a pot's or bill's money actions when `actions` has them, a list's items and the latest entries. Everything else is
+ * on the plan board, with the plan's history and receipts, which `board` links to. Opening a plan moves the focus to its
+ * title, so a keyboard or screen reader carries on from there.
  */
-export function PlanDetail({ view, back, backLabel, board, group }: {
+export function PlanDetail({ view, back, backLabel, board, group, actions = null }: {
   view: PlanDetailView;
   back: string;
   backLabel: string;
-  /** The group's plan board, where this plan's payments and changes are made. */
+  /** The group's plan board, with its history, receipts and the changes made there. */
   board: string;
   /** Its group's Plans tab, when this isn't it. */
   group?: string;
+  /** Its money actions, read just now as the caller, or why they can't be taken; none for a plan that takes none. */
+  actions?: DetailActions;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), [view.planId]);
@@ -75,6 +80,12 @@ export function PlanDetail({ view, back, backLabel, board, group }: {
         {view.incomplete && <p role="note" className="text-sm text-(--muted)">{view.incomplete}</p>}
       </div>
 
+      {actions !== null && ("ctx" in actions ? (
+        <PlanActions key={`${actions.ctx.groupId}:${actions.ctx.planId}`} ctx={actions.ctx} today={actions.today} />
+      ) : (
+        <p role="note" className="panel p-4 text-sm font-semibold">{actions.notice}</p>
+      ))}
+
       {view.things !== null && (
         <section aria-labelledby={`${headingId}-items`} className="space-y-2">
           <h3 id={`${headingId}-items`} className="font-bold">On the list</h3>
@@ -112,7 +123,7 @@ export function PlanDetail({ view, back, backLabel, board, group }: {
       </section>
 
       <div className="flex flex-wrap gap-2">
-        <Link href={board} className="quiet text-center whitespace-normal! wrap-anywhere">Payments and changes on the plan board</Link>
+        <Link href={board} className="quiet text-center whitespace-normal! wrap-anywhere">History, receipts and more on the plan board</Link>
         {group && <Link href={group} className="quiet text-center whitespace-normal! wrap-anywhere">Open in {view.groupName}</Link>}
       </div>
     </article>

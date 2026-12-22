@@ -3,6 +3,7 @@ import { PlanDetail } from "@/components/plans/PlanDetail";
 import { PlanList, PlanNotice, PlansIntro } from "@/components/plans/Plans";
 import { StartPlan } from "@/components/plans/StartPlan";
 import { getLedger } from "@/lib/ledger";
+import { detailActions } from "@/lib/plan-actions";
 import { allRows, localDay, memberNames, PLAN_MESSAGES, planDetailView, planHref, planQuery, readMyPlans, readPlanDetail, splitFeed, type PlanDetailView } from "@/lib/plan-feed";
 import { readStartGroups } from "@/lib/start-plan";
 import { currentUser } from "@/lib/user";
@@ -66,5 +67,7 @@ async function detailFor(planId: string | null, read: Awaited<ReturnType<typeof 
     href: planHref.all(mine.plan.id),
   });
   const inGroup = planHref.group(mine.groupId, mine.plan.id);
-  return <PlanDetail view={view} {...BACK} board={`/groups/${encodeURIComponent(mine.groupId)}/planning?view=board`} group={inGroup} />;
+  // A pot's or bill's money actions, from the plan and its group just read: the server reads both again before any write.
+  const actions = detailActions(mine.groupId, detail.detail, group, today);
+  return <PlanDetail view={view} {...BACK} board={`/groups/${encodeURIComponent(mine.groupId)}/planning?view=board`} group={inGroup} actions={actions} />;
 }
