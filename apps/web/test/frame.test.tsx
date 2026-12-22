@@ -46,7 +46,18 @@ test("the halves carry the group's colour, the title, the way back, and the left
   expect(html(<Halves colour="sky" user={thandi} left={null}>x</Halves>)).not.toContain("<h1");
 });
 
-test("the account menu is closed to begin with, and holds Your groups, Notifications and Sign out", () => {
+test("tabs show once at any width: under the title, or beside the account button where there's room for them all", () => {
+  const markup = html(<Halves colour="teal" user={thandi} title="Flat 4B" back="/groups" tabs={<nav aria-label="This group">tabs</nav>} left={null}>x</Halves>);
+  const holders = [...markup.matchAll(/<div class="([^"]*)"><nav aria-label="This group">/g)].map((m) => m[1]!.split(" "));
+  expect(holders).toHaveLength(2);
+  const [beside, under] = holders;
+  expect(beside).toEqual(expect.arrayContaining(["hidden", "min-[1100px]:block"]));
+  expect(beside).not.toContain("wide:block");
+  expect(under).toContain("min-[1100px]:hidden");
+  expect(under).not.toContain("wide:hidden");
+});
+
+test("the account menu is closed to begin with, and holds Your groups, Your plans, Notifications and Sign out", () => {
   const closed = html(<AccountMenu user={thandi} />);
   expect(closed).toMatch(/<button[^>]*aria-label="Your account"/);
   expect(closed).toContain('aria-haspopup="menu"');
@@ -55,11 +66,15 @@ test("the account menu is closed to begin with, and holds Your groups, Notificat
 
   const signOut = vi.fn();
   const items = accountItems(signOut);
-  expect(items.map((i) => i.label)).toEqual(["Your groups", "Notifications", "Sign out"]);
+  expect(items.map((i) => i.label)).toEqual(["Your groups", "Your plans", "Notifications", "Sign out"]);
   const open = html(<Menu label="Your account" items={items} onClose={() => {}} />);
   expect(open).toContain('role="menu"');
-  expect(open.match(/role="menuitem"/g)).toHaveLength(3);
-  expect(links(open)).toEqual([{ href: "/groups", label: "Your groups" }, { href: "/settings/notifications", label: "Notifications" }]);
+  expect(open.match(/role="menuitem"/g)).toHaveLength(4);
+  expect(links(open)).toEqual([
+    { href: "/groups", label: "Your groups" },
+    { href: "/plans", label: "Your plans" },
+    { href: "/settings/notifications", label: "Notifications" },
+  ]);
 });
 
 test("the keys in a menu: round and round with the arrows, and to either end", () => {
@@ -79,9 +94,20 @@ test("the cat is drawn from the app's art, can be recoloured, and is hidden from
   expect(cat).toContain('aria-hidden="true"');
   expect(cat).toContain(`viewBox="${art.asleep.viewBox}"`);
   expect(cat.match(/<path/g)).toHaveLength(art.asleep.paths.length);
-  expect(cat).toContain("#f97316");
-  expect(html(<Cat layer="asleep" tint={{ "#f97316": "#123456" }} />)).toContain("#123456");
-  expect(html(<Cat layer="asleep" tint={{ "#f97316": "#123456" }} />)).not.toContain("#f97316");
+
+  // The fur is whatever colour most of the drawing is in, read from the art rather than written down here, and it's orange.
+  const inks = art.asleep.paths.map((p) => (p.fill ?? p.stroke)!);
+  const count = (c: string) => inks.filter((i) => i === c).length;
+  const fur = inks.reduce((a, b) => (count(b) > count(a) ? b : a));
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(fur.slice(i, i + 2), 16));
+  expect(r! > g! && g! > b!).toBe(true);
+  expect(cat.match(new RegExp(`"${fur}"`, "g"))).toHaveLength(count(fur));
+
+  // Tinting the fur changes every part drawn in it and nothing else.
+  const tinted = html(<Cat layer="asleep" tint={{ [fur]: "#123456" }} />);
+  expect(tinted).not.toContain(fur);
+  expect(tinted.match(/"#123456"/g)).toHaveLength(count(fur));
+  for (const other of new Set(inks.filter((i) => i !== fur))) expect(tinted.match(new RegExp(`"${other}"`, "g"))).toHaveLength(count(other));
 });
 
 test("a face has the app's letter and colours for that name, and is hidden from a screen reader", () => {

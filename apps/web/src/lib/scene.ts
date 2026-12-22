@@ -1,5 +1,6 @@
 import type { BalancesDto, GroupDto, GroupSummaryDto } from "@kitty/api-client";
 import type { Note } from "./moments";
+import type { PlanRow } from "./plan-feed";
 
 /** What the group's pages are drawn from: the layout loads it, and the table and the middle show it. */
 export type SceneData = {
@@ -11,7 +12,20 @@ export type SceneData = {
   groups: GroupSummaryDto[];
   /** The ids of the newest steps in Activity, for telling what's new. */
   newestActivity: string[];
+  /** A household's plans for its fridge, in fridge order, or why they couldn't be read; null for any other group. */
+  fridge?: { rows: PlanRow[] | null; error: string | null } | null;
 };
+
+/** Whether a path is the group's Plans tab, its details and old tools included. */
+export function onPlans(pathname: string, groupId: string): boolean {
+  const rest = pathname.slice(`/groups/${groupId}`.length);
+  return pathname.startsWith(`/groups/${groupId}/`) && (rest === "/planning" || rest.startsWith("/planning/"));
+}
+
+/** Whether the left half is the fridge in place of the table: on a household's Plans tab, once its plans were asked for. */
+export function showsFridge(data: Pick<SceneData, "group" | "fridge">, pathname: string): boolean {
+  return data.group.kind === "household" && data.fridge != null && onPlans(pathname, data.group.id);
+}
 
 /**
  * What the table shows is `shown`, which can be older than `latest` while a save is on its way or a moment plays, so a new balance never

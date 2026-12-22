@@ -1,0 +1,397 @@
+/*
+ * The household's fridge, as the app draws it (apps/mobile/src/groups/HouseholdFridge.tsx): mint enamel with rim
+ * highlights, a freezer door over the main door, two silver handles, Kitty asleep on the roof, and each plan a paper note
+ * under a round magnet. The fridge keeps its own colours in light and dark; the page around it keeps the theme's. Sizes
+ * are in em, so the notes and their words grow with the text.
+ */
+
+.stage {
+  position: relative;
+  width: 100%;
+  max-width: 36em;
+  margin-inline: auto;
+  padding: 50px 2px 18px;
+}
+
+/* The floor's shadow under the feet. */
+.stage::after {
+  content: "";
+  position: absolute;
+  left: 3%;
+  right: 3%;
+  bottom: 2px;
+  height: 9px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(0, 0, 0, 0.3), transparent);
+}
+
+.kitty {
+  position: absolute;
+  top: 1px;
+  left: 50%;
+  z-index: 2;
+  width: clamp(104px, 38%, 150px);
+  translate: -50% 0;
+  pointer-events: none;
+}
+
+.kitty svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.cabinet {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 24em;
+  padding: 24px 38px 28px 14px; /* the handles' gutter on the right */
+  border: 1.6px solid #1e5d55;
+  border-radius: 30px 30px 12px 12px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.35), rgba(255, 255, 255, 0) 25%, rgba(0, 0, 0, 0) 85%, rgba(0, 0, 0, 0.14)),
+    linear-gradient(90deg, #dff7ec 0%, #c4efdf 8%, #a9e4d0 50%, #8fd5c0 82%, #4fa898 93%, #226f66 100%);
+  color: #1f2a28;
+}
+
+/* The rim highlights: the shine along the round shoulder, and the bright edge down the left. */
+.cabinet::before {
+  content: "";
+  position: absolute;
+  top: 4px;
+  left: 18px;
+  right: 38%;
+  height: 3px;
+  border-radius: 3px;
+  background: rgba(255, 253, 240, 0.7);
+  pointer-events: none;
+}
+
+.cabinet::after {
+  content: "";
+  position: absolute;
+  top: 34px;
+  bottom: 28px;
+  left: 4.5%;
+  width: max(5px, 3%);
+  border-radius: 3px;
+  background: rgba(255, 251, 234, 0.55);
+  pointer-events: none;
+}
+
+.feet {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -13px;
+  height: 13px;
+  pointer-events: none;
+}
+
+.feet::before,
+.feet::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  width: 9%;
+  height: 13px;
+  border-radius: 0 0 3px 3px;
+  background: #26332f;
+}
+
+.feet::before { left: 10%; }
+.feet::after { right: 10%; }
+
+.door {
+  position: relative;
+  z-index: 1;
+  container-type: inline-size;
+}
+
+.freezer {
+  min-height: 4.5em;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.main {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 1.2em;
+}
+
+/* Between the doors: the dark seam with a light line under it, across the whole fridge. */
+.seam {
+  position: relative;
+  height: 40px;
+  margin-inline: -14px -38px;
+  pointer-events: none;
+}
+
+.seam::before,
+.seam::after {
+  content: "";
+  position: absolute;
+  height: 8px;
+  border-radius: 0 0 50% 50% / 0 0 8px 8px;
+}
+
+.seam::before {
+  top: 14px;
+  left: 0;
+  right: 0;
+  border-bottom: 3px solid #173e39;
+}
+
+.seam::after {
+  top: 18px;
+  left: 6px;
+  right: 6px;
+  border-bottom: 1.2px solid rgba(232, 255, 246, 0.6);
+}
+
+/* A rounded silver handle on its two mounts, in the gutter. */
+.handle {
+  position: absolute;
+  right: -24px;
+  width: 9px;
+  border: 0.6px solid #6b7479;
+  border-radius: 4.5px;
+  background: linear-gradient(90deg, #9aa3a8 0%, #f7f9fa 30%, #c3cacd 55%, #7f898e 85%, #b9c1c5 100%);
+  box-shadow: inset 2px 0 0 -0.4px rgba(255, 255, 255, 0.75), 2.5px 2px 0 rgba(0, 0, 0, 0.2);
+  pointer-events: none;
+}
+
+.handle::before,
+.handle::after {
+  content: "";
+  position: absolute;
+  left: -2.6px;
+  width: 13px;
+  height: 8px;
+  border-radius: 3px;
+  background: #7d878c;
+  z-index: -1;
+}
+
+.handle::before { top: -3px; }
+.handle::after { bottom: -3px; }
+
+.handleUpper {
+  bottom: 2px;
+  height: clamp(28px, 60%, 56px);
+}
+
+.handleLower {
+  top: 18px;
+  height: clamp(44px, 40%, 120px);
+}
+
+/* The notes: two across while they fit, one each when the door is narrow or the text is large. */
+.notes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10em), 1fr));
+  gap: 22px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.note {
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 44px;
+  height: 100%;
+  padding: 20px 12px 14px;
+  border-radius: 3px;
+  color: #1f2a28;
+  text-decoration: none;
+}
+
+/* Only the paper tilts, never the words or figures on it; a note the door's width leans half as far. */
+.paper {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  border-radius: 3px;
+  background-color: var(--paper, #fffdf6);
+  box-shadow: 1px 2px 3px rgba(0, 0, 0, 0.22);
+  transform: rotate(calc(var(--tilt, 0deg) * var(--lean, 1)));
+}
+
+@container (width < 20em) {
+  .paper { --lean: 0.5; }
+}
+
+.paper::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  background: rgba(0, 0, 0, 0.05);
+}
+
+.bill { --paper: #fff0a6; --magnet: #e2483d; --magnet-light: #ff9a8f; --magnet-dark: #8f1f17; }
+.budget { --paper: #ffd4b8; --magnet: #1f9383; --magnet-light: #7fe0d0; --magnet-dark: #0c4f46; }
+.list { --paper: #fffdf6; --magnet: #3f74d6; --magnet-light: #9fc1ff; --magnet-dark: #1b3f86; }
+.pot { --paper: #d3e6c8; --magnet: #ff771b; --magnet-light: #ffc08a; --magnet-dark: #a8430a; }
+
+/* A list's ruled paper: faint lines and a margin. */
+.list .paper {
+  background-image:
+    linear-gradient(90deg, transparent 7px, #f2b8b5 7px, #f2b8b5 8px, transparent 8px),
+    repeating-linear-gradient(180deg, transparent 0 15px, #c9dbe8 15px 17px);
+  background-position: 0 0, 0 13px;
+}
+
+/* A glossy round magnet, shaded like a sphere, with its shadow on the paper. */
+.magnet {
+  position: absolute;
+  top: -12px;
+  left: 50%;
+  width: 23px;
+  height: 23px;
+  translate: -50% 0;
+  border: 0.8px solid var(--magnet-dark);
+  border-radius: 50%;
+  background: radial-gradient(circle at 36% 30%, #ffffff 0 9%, var(--magnet-light) 22%, var(--magnet) 62%, var(--magnet-dark) 100%);
+  box-shadow: 2px 9px 4px -5px rgba(0, 0, 0, 0.3);
+  pointer-events: none;
+}
+
+.note[aria-current="page"] .paper {
+  outline: 3px solid #ea580c;
+  outline-offset: 2px;
+}
+
+.note:focus-visible {
+  outline: 3px solid #ea580c;
+  outline-offset: 5px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .paper { transition: transform 0.15s ease-out; }
+  .note:hover .paper { transform: rotate(0deg) translateY(-2px); }
+}
+
+.kindLine {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+  font-size: 0.75em;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #47524f;
+}
+
+.mark {
+  display: grid;
+  flex: none;
+  width: 2.6em;
+  height: 2.6em;
+  place-items: center;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.65);
+  color: #1f6b4f;
+}
+
+.needs,
+.needs .mark {
+  color: #a3360c;
+}
+
+.noteTitle {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.noteAmount {
+  font-size: 1.07em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.noteSmall {
+  font-size: 0.87em;
+  color: #47524f;
+}
+
+.state {
+  padding: 8px 0;
+  text-align: center;
+  font-weight: 600;
+  color: #1f2a28;
+}
+
+.retry {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  margin-top: 8px;
+  padding: 8px 22px;
+  border-radius: 22px;
+  background: #0f4f48;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.badge {
+  align-self: center;
+  margin-top: auto;
+  padding: 2px 12px;
+  border: 1px solid #7fa29c;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.3);
+  font-family: Georgia, serif;
+  font-style: italic;
+  color: #1b4d47;
+}
+
+/* A bar on the paper, and on a row in the list. */
+.track {
+  height: 7px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: rgba(31, 42, 40, 0.15);
+}
+
+.fill {
+  width: var(--fill, 0%);
+  height: 100%;
+  border-radius: 4px;
+  background: #2d7a4f;
+}
+
+.rowTrack {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--line);
+}
+
+.rowFill {
+  width: var(--fill, 0%);
+  height: 100%;
+  border-radius: 3px;
+  background: var(--link);
+}
+
+@media (forced-colors: active) {
+  .paper, .track, .rowTrack { border: 1px solid CanvasText; }
+  .fill, .rowFill { background: Highlight; }
+  .note[aria-current="page"] .paper { outline-color: Highlight; }
+}

@@ -10,9 +10,32 @@ import { useRouter } from "next/navigation";
 import { Documents } from "@/components/group/Documents";
 import { switchGroupKind, updatePlan } from "./actions";
 
-export function PlanBoard({group, initial, expenses}:{group:GroupDto;initial:Plan;expenses:ExpenseDto[]}) {
+/** A draft from Kitty taken on the Plans tab, on its way to the board. Only the board for that group takes it. */
+let handedOver: {groupId:string;editor:PlanEditor} | undefined;
+
+/**
+ * Kitty sends a plan draft to the group's Plans tab, which is the overview now: when one is waiting, this takes it and
+ * opens the board with it, as Kitty sending it there used to. Nothing shows otherwise.
+ */
+export function PlanDraftHandoff({groupId}:{groupId:string}) {
+  const router = useRouter();
+  useEffect(() => {
+    let current = true;
+    void updatePlan(groupId,"",0).then(result => {
+      if (!current || !result.plan) return;
+      const editor = takePlanDraft(groupId,result.plan);
+      if (!editor) return;
+      handedOver = {groupId,editor};
+      router.push(`/groups/${groupId}/planning?view=board`);
+    }).catch(() => undefined);
+    return () => { current = false; };
+  },[groupId,router]);
+  return null;
+}
+
+export function PlanBoard({group, initial, expenses, initialTab = "bill"}:{group:GroupDto;initial:Plan;expenses:ExpenseDto[];initialTab?:PlanTab}) {
   const [plan,setPlan] = useState(initial);
-  const [tab,select] = useState<PlanTab>("bill");
+  const [tab,select] = useState<PlanTab>(initialTab);
   const [editor,edit] = useState<PlanEditor>();
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState("");
@@ -21,7 +44,9 @@ export function PlanBoard({group, initial, expenses}:{group:GroupDto;initial:Pla
   const confirmHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => { if (confirming) confirmHeading.current?.focus(); },[confirming]);
   useEffect(() => {
-    const draft = takePlanDraft(group.id, initial);
+    const handed = handedOver?.groupId === group.id ? handedOver.editor : undefined;
+    handedOver = undefined;
+    const draft = handed ?? takePlanDraft(group.id, initial);
     if (draft) {
       select(draft.item?.kind ?? (draft.action === "goal" ? "goal" : "bill"));
       edit(draft);

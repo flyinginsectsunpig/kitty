@@ -3,12 +3,13 @@
 import { debtRows, groupColour, standing as standingOf, type Standing } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Fragment, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { Halves } from "@/components/frame/Halves";
 import type { User } from "@/components/frame/AccountMenu";
 import type { FrameMessage } from "@/components/frame/Message";
 import { PlainEntry } from "@/components/PlainEntry";
+import { Fridge } from "@/components/plans/Fridge";
 import { Figure, Line, Title } from "@/components/table/Middle";
 import type { SeatView } from "@/components/table/Seat";
 import { play } from "@/components/table/moments";
@@ -20,7 +21,8 @@ import { useWide } from "@/hooks/useWide";
 import { notes, steps } from "@/lib/moments";
 import { convertedLine } from "@/lib/converted";
 import { balanceTag, seating } from "@/lib/seating";
-import { sceneReducer, type SceneData } from "@/lib/scene";
+import { planQuery } from "@/lib/plan-feed";
+import { onPlans, sceneReducer, showsFridge, type SceneData } from "@/lib/scene";
 import { SceneContext, type Scene, type TableOver } from "./scene-context";
 import { Tabs } from "./Tabs";
 
@@ -56,6 +58,8 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
   const data = state.shown;
   const { group, meId, balances, hasExpenses } = data;
   const router = useRouter();
+  const pathname = usePathname();
+  const selectedPlan = planQuery(useSearchParams().get("plan"));
   const wide = useWide();
   const still = useReducedMotion();
   const [room, setRoom] = useState(5);
@@ -180,8 +184,14 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
     </div>
   );
   const tell = <PlainEntry groupId={group.id} />;
+  const plansTab = onPlans(pathname, group.id);
 
-  const left = (
+  // A household's Plans tab has its fridge where the table is. On a phone it's at the top, and makes way for a plan's details.
+  const left = showsFridge(data, pathname) && data.fridge ? (
+    <div className={`mt-3 wide:-mx-2 wide:min-h-0 wide:flex-1 wide:overflow-y-auto wide:px-2 ${selectedPlan ? "hidden wide:block" : ""}`}>
+      <Fridge rows={data.fridge.rows} error={data.fridge.error} selected={selectedPlan} groupName={group.name} retryHref={`/groups/${group.id}/planning`} />
+    </div>
+  ) : (
     <>
       <div className="wide:hidden">
         <Phone standing={standing} groupId={group.id} coin={coin} />
@@ -209,9 +219,9 @@ export function GroupScene({ data: latest, user, children }: { data: SceneData; 
 
   return (
     <SceneContext.Provider value={scene}>
-      <Halves colour={groupColour(group).name} user={user} title={group.name} back="/groups" tabs={<Tabs groupId={group.id} />} message={message} left={left}>
-        {/* A form has the page to itself on a phone. */}
-        {!wide && !over && (
+      <Halves colour={groupColour(group).name} user={user} title={group.name} back="/groups" tabs={<Tabs groupId={group.id} kind={group.kind} />} message={message} left={left}>
+        {/* A form has the page to itself on a phone, and so do the plans. */}
+        {!wide && !over && !plansTab && (
           <div className="mb-4 space-y-4">
             {/* A square group says so; an "owe"/"owed" group with nothing left to list has already said it all above. */}
             {(debts.length > 0 || standing.kind === "nothing" || standing.kind === "square" || standing.kind === "allSquare") && (

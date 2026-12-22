@@ -125,7 +125,7 @@ describe("creating a group", () => {
 });
 
 describe("the groups list", () => {
-  test("opens a household on its plans, and every other group, even one listed before kinds, on the group itself", async () => {
+  test("opens a household on its plans, and every other group, even one listed before kinds, on the group itself; every group's plans are a link away", async () => {
     get.mockReset().mockResolvedValue({
       data: [
         { id: "g1", name: "Flat 4B", baseCurrency: "ZAR", memberCount: 3, myNet: [], kind: "household", coordinatorMemberId: null },
@@ -136,8 +136,9 @@ describe("the groups list", () => {
     });
     const markup = renderToStaticMarkup(await GroupsPage());
     expect([...markup.matchAll(/href="([^"]*)"/g)].map(([, href]) => href)).toEqual([
-      "/groups/new", "/groups/g1/planning", "/groups/g2", "/groups/g3", "/groups/g4",
+      "/groups/new", "/plans", "/groups/g1/planning", "/groups/g2", "/groups/g3", "/groups/g4",
     ]);
+    expect(markup).toMatch(/<a href="\/plans"[^>]*>Your plans<\/a>/);
     expect(get).toHaveBeenCalledWith("/groups");
   });
 });

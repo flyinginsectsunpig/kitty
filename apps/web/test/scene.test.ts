@@ -1,5 +1,5 @@
 import { expect, test } from "vitest";
-import { sceneReducer, type SceneData, type SceneEvent, type SceneState } from "@/lib/scene";
+import { onPlans, sceneReducer, showsFridge, type SceneData, type SceneEvent, type SceneState } from "@/lib/scene";
 
 const data = (name: string) => ({ group: { name } }) as unknown as SceneData;
 const name = (d: SceneData) => d.group.name;
@@ -44,4 +44,25 @@ test("a second play ends the first: the latest shows before the new one starts",
 test("done always shows the latest, so a moment that failed or was cut short leaves no stale balance", () => {
   const s = run([{ type: "hold" }, { type: "play", note }, { type: "data", data: data("new") }, { type: "done" }]);
   expect(name(s.shown)).toBe("new");
+});
+
+test("the Plans tab is the group's planning page and what's under it, never another group's or a lookalike", () => {
+  expect(onPlans("/groups/g1/planning", "g1")).toBe(true);
+  expect(onPlans("/groups/g1/planning/anything", "g1")).toBe(true);
+  for (const path of ["/groups/g1", "/groups/g1/settle", "/groups/g1/planningx", "/groups/g2/planning", "/groups/g10/planning", "/plans"]) {
+    expect(onPlans(path, "g1")).toBe(false);
+  }
+});
+
+test("only a household's Plans tab swaps the table for the fridge, and only once its plans were asked for", () => {
+  const scene = (kind: string, fridge: SceneData["fridge"]) => ({ group: { id: "g1", kind } as SceneData["group"], fridge });
+  const read = { rows: [], error: null };
+  expect(showsFridge(scene("household", read), "/groups/g1/planning")).toBe(true);
+  expect(showsFridge(scene("household", { rows: null, error: "Couldn't load your plans." }), "/groups/g1/planning")).toBe(true);
+  // The casual table, Expenses and the other tabs keep the table.
+  expect(showsFridge(scene("casual", read), "/groups/g1/planning")).toBe(false);
+  expect(showsFridge(scene("household", read), "/groups/g1")).toBe(false);
+  expect(showsFridge(scene("household", read), "/groups/g1/settle")).toBe(false);
+  expect(showsFridge(scene("household", null), "/groups/g1/planning")).toBe(false);
+  expect(showsFridge(scene("household", undefined), "/groups/g1/planning")).toBe(false);
 });

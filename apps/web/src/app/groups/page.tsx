@@ -11,7 +11,10 @@ export default async function GroupsPage() {
 
   return (
     <PlainPage title="Your groups">
-      <Link href="/groups/new" className="btn-primary">New group</Link>
+      <div className="flex flex-wrap gap-2">
+        <Link href="/groups/new" className="btn-primary">New group</Link>
+        <Link href="/plans" className="btn-secondary">Your plans</Link>
+      </div>
 
       {groups.length > 0 && <PlainEntry />}
 

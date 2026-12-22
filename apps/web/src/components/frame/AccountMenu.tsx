@@ -10,6 +10,7 @@ export type User = { name: string; email: string };
 
 export const accountItems = (signOut: () => void): MenuItem[] => [
   { label: "Your groups", icon: "person", href: "/groups" },
+  { label: "Your plans", icon: "calendar", href: "/plans" },
   { label: "Notifications", icon: "bell", href: "/settings/notifications" },
   { label: "Sign out", icon: "signOut", onSelect: signOut },
 ];

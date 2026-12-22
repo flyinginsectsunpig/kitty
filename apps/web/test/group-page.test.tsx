@@ -24,23 +24,41 @@ const balances = (...currencies: ReturnType<typeof net>[]) => ({ currencies, con
 const middle = (b: BalancesDto, hasExpenses = true) =>
   words(renderToStaticMarkup(<AnswerMiddle groupId="g1" standing={standing({ balances: b, baseCurrency: "ZAR", meId: "me", nameOf, hasExpenses })} />));
 
-test("the tabs are links to the four addresses and mark the current one", () => {
-  const markup = renderToStaticMarkup(<TabLinks groupId="g1" active="/settle" />);
-  const links = [...markup.matchAll(/<a\b([^>]*)>(.*?)<\/a>/g)].map((m) => ({ href: /href="([^"]*)"/.exec(m[1]!)?.[1], label: m[2], current: m[1]!.includes('aria-current="page"') }));
-  expect(links).toEqual([
+const tabLinks = (markup: string) =>
+  [...markup.matchAll(/<a\b([^>]*)>(.*?)<\/a>/g)].map((m) => ({ href: /href="([^"]*)"/.exec(m[1]!)?.[1], label: m[2], current: m[1]!.includes('aria-current="page"') }));
+
+test("the tabs are links to the five addresses and mark the current one", () => {
+  expect(tabLinks(renderToStaticMarkup(<TabLinks groupId="g1" active="/settle" />))).toEqual([
     { href: "/groups/g1", label: "Expenses", current: false },
+    { href: "/groups/g1/planning", label: "Plans", current: false },
     { href: "/groups/g1/settle", label: "Settle up", current: true },
     { href: "/groups/g1/members", label: "People", current: false },
     { href: "/groups/g1/activity", label: "Activity", current: false },
   ]);
 });
 
-test("a form or a repeating expense is still under Expenses", () => {
+test("a household's Plans tab comes first; a casual group, or a kind this app doesn't know, keeps Expenses first", () => {
+  const order = (kind?: string) => tabLinks(renderToStaticMarkup(<TabLinks groupId="g1" active="/planning" kind={kind} />)).map((l) => l.label);
+  expect(order("household")).toEqual(["Plans", "Expenses", "Settle up", "People", "Activity"]);
+  for (const kind of ["casual", "personal", undefined]) expect(order(kind)).toEqual(["Expenses", "Plans", "Settle up", "People", "Activity"]);
+  expect(tabLinks(renderToStaticMarkup(<TabLinks groupId="g1" active="/planning" kind="household" />)).filter((l) => l.current)).toEqual([
+    { href: "/groups/g1/planning", label: "Plans", current: true },
+  ]);
+});
+
+test("the tabs are one labelled navigation that wraps rather than cutting a tab off", () => {
+  const markup = renderToStaticMarkup(<TabLinks groupId="g1" active="" />);
+  expect(markup).toMatch(/^<nav aria-label="This group" class="[^"]*\bflex-wrap\b/);
+  expect(markup).not.toMatch(/overflow-hidden|truncate/);
+});
+
+test("a form or a repeating expense is still under Expenses, and a plan or the old board under Plans", () => {
   expect(activeTab("/groups/g1", "g1")).toBe("");
   expect(activeTab("/groups/g1/expenses/new", "g1")).toBe("");
   expect(activeTab("/groups/g1/recurring/s1", "g1")).toBe("");
   expect(activeTab("/groups/g1/members", "g1")).toBe("/members");
   expect(activeTab("/groups/g1/activity", "g1")).toBe("/activity");
+  expect(activeTab("/groups/g1/planning", "g1")).toBe("/planning");
 });
 
 test("the middle follows where you stand", () => {

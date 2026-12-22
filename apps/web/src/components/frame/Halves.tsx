@@ -20,7 +20,7 @@ export function Halves({ colour, user, left, title, back, tabs, message = null, 
   title?: string;
   /** Where the arrow before the title goes. */
   back?: string;
-  /** Links between pages: on a phone under the title, on a wide screen level with the account button. */
+  /** Links between pages: under the title, or level with the account button on a screen with room for them there. */
   tabs?: ReactNode;
   message?: FrameMessage | null;
   children: ReactNode;
@@ -32,7 +32,8 @@ export function Halves({ colour, user, left, title, back, tabs, message = null, 
       <header className="flex items-center justify-between bg-(--band) px-4 transition-colors duration-200 wide:contents">
         <HomeLink user={user} className="wide:sticky wide:top-(--short) wide:z-10 wide:col-start-1 wide:row-start-1 wide:ml-7 wide:self-start wide:justify-self-start" />
         {tabs && (
-          <div className="hidden wide:z-30 wide:col-start-2 wide:row-start-1 wide:ml-[max(32px,(100%-900px)/2)] wide:mt-[14px] wide:block wide:self-start wide:justify-self-start">{tabs}</div>
+          // Only where there's room for them all short of the account button; narrower, they stay under the title.
+          <div className="hidden wide:z-30 wide:col-start-2 wide:row-start-1 wide:ml-[max(32px,(100%-900px)/2)] wide:mt-[14px] wide:max-w-[calc(100%-2*max(32px,(100%-900px)/2)-56px)] wide:self-start wide:justify-self-start min-[1100px]:block">{tabs}</div>
         )}
         {user && (
           // Level with the right edge of what's under it.
@@ -60,7 +61,7 @@ export function Halves({ colour, user, left, title, back, tabs, message = null, 
               <h1 className="line-clamp-2 min-w-0 text-[22px] leading-[1.2] font-bold tracking-[-.02em] wrap-anywhere wide:text-[length:calc(26*var(--u))]">{title}</h1>
             </div>
           )}
-          {tabs && <div className="mt-2 wide:hidden">{tabs}</div>}
+          {tabs && <div className="mt-2 shrink-0 min-[1100px]:hidden">{tabs}</div>}
           {left}
         </div>
 
