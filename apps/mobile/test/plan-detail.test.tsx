@@ -10,6 +10,7 @@ import { CLAIM_MESSAGES } from "../src/plans/billClaims";
 import { FINALISE_MESSAGES } from "../src/plans/billFinalise";
 import { MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
+import { MANAGE_MESSAGES } from "../src/plans/planManagementModel";
 import { CORRECTION_MESSAGES, CORRECTION_NAME } from "../src/plans/potCorrectionModel";
 import { POT_PEOPLE_MESSAGES } from "../src/plans/potPeopleModel";
 import { RETURN_MESSAGES } from "../src/plans/potReturnModel";
@@ -283,6 +284,23 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
       if (p.askPerMemberMinor !== null) p.askLeftMinor = Math.max(0, p.askPerMemberMinor - credited(ME));
     }, reversal, (body) => ({ amountMinor: 0, sourceId: body.entryId })),
     [`POST /groups/${G}/planning`]: planning,
+    // PlanWriter's rename (1 to 120 characters, trimmed) or close, for whoever recorded the plan's creation entry or a
+    // household's coordinator (Alice), on an open plan; a pot closes only once it holds nothing.
+    [`PATCH ${base}`]: write("rename", (_, body) => {
+      if (body.closed === true) state.plan.closed = true;
+      else state.plan.title = (body.title as string).trim();
+    }, (body) => {
+      const p = state.plan;
+      const made = state.activity.some((e) => ["collection", "goal", "bill", "budget", "scheduled"].includes(e.action as string) && e.actorId === ME);
+      const manager = made || kind === "household";
+      const title = typeof body.title === "string" ? body.title.trim() : null;
+      if (p.closed) return bad("This record is closed.");
+      if (title !== null && body.closed == null) {
+        return manager && title.length > 0 && title.length <= 120 ? null : bad("Only the creator or coordinator can rename it, up to 120 characters.");
+      }
+      if (body.title == null && body.closed === true) return manager && (p.usedMinor === 0 || p.kind !== "pot") ? null : bad("Return or allocate funds before closing.");
+      return bad("Send a new title, or closed as true to close the plan.");
+    }, (body) => ({ action: body.closed === true ? "cancel" : "rename", amountMinor: 0, date: "2026-12-21" })),
   };
   const ledger = fakeLedger(routes);
   return {
@@ -2309,6 +2327,267 @@ describe("who put in what on a pot", () => {
     expect(screen.queryByText(POT_PEOPLE_MESSAGES.withheld)).toBeNull();
     expect(screen.queryByLabelText(/^Needed by: /)).toBeNull();
     expect(people()).toEqual([]);
+  });
+});
+
+describe("renaming and closing", () => {
+  /** The plan's creation entry, as PlanWriter records it (the planning calendar, for a later month of a monthly bill). */
+  const created = (actorId: string, action = "collection", itemId = POT) => event({ itemId, action, actorId, amountMinor: 0, date: "2026-12-01" });
+  const emptyPot = (over: Partial<PlanResource> = {}) => pot({ usedMinor: 0, remainingMinor: 1200000, ...over });
+  const updates = (s: Server) => s.calls.filter((c) => c.method === "PATCH" && c.path === s.base);
+  const button = (name: string) => screen.queryByRole("button", { name });
+  const waitingChange = "Your change is waiting for an answer.";
+
+  /** A plan Alice started. */
+  function mine(plan: PlanResource, action = plan.kind === "pot" ? "collection" : plan.kind, opts?: Parameters<typeof planServer>[1]) {
+    const server = planServer(plan, opts);
+    server.state.activity = [created(ME, action, plan.id)];
+    return server;
+  }
+
+  /** Opens Rename on `noun`, types `text` and asks for the review. */
+  async function renaming(noun: string, text: string) {
+    await fireEvent.press(screen.getByRole("button", { name: `Rename ${noun}` }));
+    await fireEvent.changeText(await screen.findByLabelText("New name"), text);
+    await fireEvent.press(screen.getByRole("button", { name: "Review the new name" }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+  }
+
+  test("its creator renames it: the new name confirmed first; one update keyed by its operation ID; read again; history and actions kept", async () => {
+    const server = mine(pot());
+    server.state.activity.unshift(event({ amountMinor: 180000, date: "2026-12-05" }));
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await renaming("this pot", "  Japan trip ");
+    expect(screen.getByLabelText("Check before saving: Rename Cape Town trip to Japan trip. Everyone in the group will see the new name. " +
+      "Its figures and history stay as they are, and no money moves.")).toBeTruthy();
+    expect(updates(server)).toHaveLength(0);
+
+    await fireEvent.press(confirmButton("Rename Cape Town trip to Japan trip"));
+    expect(await screen.findByRole("header", { name: "Japan trip" })).toBeTruthy();
+    expect(screen.getByText("Renamed: Japan trip.")).toBeTruthy();
+    expect(updates(server)).toHaveLength(1);
+    const [call] = updates(server);
+    expect(call!.body).toEqual({ id: expect.any(String), version: 7, title: "Japan trip" });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    await waitFor(() => expect(server.planGets()).toBe(3)); // read again after the ledger's answer
+    expect(history()).toEqual([`You added ${R(180000)}, 5 Dec 2026`]);
+    expect(screen.getByLabelText(/^You renamed it, /)).toBeTruthy();
+    expect(headline(`Japan trip, Open, ${R(720000)} of ${R(1200000)}, 60% funded`)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Add money" })).not.toBeDisabled();
+    expect(queue.has("alice")).toBe(false); // a rename moves no money: no reaction
+  });
+
+  test("a pot holding money can't be closed: what it holds is said, and nothing is offered or sent", async () => {
+    const server = mine(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    expect(button("Close this pot")).toBeNull();
+    expect(screen.getByText(`This pot holds ${R(720000)}. Give it back or spend it before closing: only an empty pot can be closed.`)).toBeTruthy();
+    expect(button("Rename this pot")).toBeTruthy();
+    expect(updates(server)).toHaveLength(0);
+  });
+
+  test("an empty pot: that it can't be undone, and that pledges were never money, said first; closed once; then nothing more offered", async () => {
+    const server = mine(emptyPot({ pledgedMinor: 50000 }));
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: "Close this pot" }));
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+    for (const line of ["This can't be undone: a closed pot can't be reopened or renamed.",
+      "Nothing more can be added, pledged or spent. It holds nothing, so no money moves and nobody owes anything.",
+      `Pledges (${R(50000)}) were never money: nothing is collected or owed for them.`, "Its history stays as it is."]) {
+      expect(screen.getByText(line)).toBeTruthy();
+    }
+    expect(updates(server)).toHaveLength(0);
+
+    await fireEvent.press(confirmButton("Close Cape Town trip"));
+    expect(await screen.findByText("Closed: Cape Town trip.")).toBeTruthy();
+    expect(updates(server).map((c) => c.body)).toEqual([{ id: expect.any(String), version: 7, closed: true }]);
+    expect(screen.getByText("This plan is closed.")).toBeTruthy();
+    expect(screen.getByLabelText(/^You closed it, /)).toBeTruthy();
+    for (const name of ["Add money", "Pledge", "Rename this pot", "Close this pot"]) expect(button(name)).toBeNull();
+  });
+
+  test("the ledger says the pot holds money the screen didn't know of: its reason, never closed, the pot read again", async () => {
+    const server = mine(emptyPot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: "Close this pot" }));
+    server.state.refuseNext = { status: 400, body: { title: "validation_failed", code: "validation_failed", detail: "Return or allocate funds before closing." } };
+    await fireEvent.press(await screen.findByRole("button", { name: "Confirm: Close Cape Town trip" }));
+    expect(await screen.findByText("Return or allocate funds before closing.")).toBeTruthy();
+    expect(server.state.plan.closed).toBe(false);
+    await waitFor(() => expect(server.planGets()).toBe(3));
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
+    expect(screen.queryByText(waitingChange)).toBeNull();
+  });
+
+  test("one month of a monthly bill: only that month is renamed or closed, and the series carries on", async () => {
+    const server = mine(bill({ monthly: true }), "scheduled");
+    await mount(server);
+    await opened(server, "Electricity");
+    await renaming("this bill", "Power");
+    expect(screen.getByText("Only this month's bill gets the new name: other months keep theirs, and new months are named after the first month.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+
+    await fireEvent.press(screen.getByRole("button", { name: "Close this bill" }));
+    expect(await screen.findByText("Only this month's bill closes: the monthly bill carries on, and new months are still added.")).toBeTruthy();
+    expect(screen.getByText("Nothing more can be paid or claimed on it. No money moves: payments already recorded stay, and so does who owes whom from them.")).toBeTruthy();
+    await fireEvent.press(confirmButton("Close Electricity"));
+    expect(await screen.findByText("Closed: Electricity.")).toBeTruthy();
+    expect(updates(server).map((c) => c.body)).toEqual([{ id: expect.any(String), version: 7, closed: true }]);
+    for (const name of ["Record a payment", "I'll handle it", "Close this bill"]) expect(button(name)).toBeNull();
+  });
+
+  test.each<[string, string | null, string, boolean]>([
+    ["Bob started it", BOB, "standard", false],
+    ["nobody is named as starting it", null, "standard", false],
+    ["Bob started it, in a household Alice coordinates", BOB, "household", true],
+  ])("%s: offered only to its creator or the group's coordinator", async (_, creator, kind, offered) => {
+    const server = planServer(bill(), { kind });
+    if (creator) server.state.activity = [created(creator, "bill", BILL)];
+    await mount(server);
+    await opened(server, "Electricity");
+    expect(button("Rename this bill") !== null).toBe(offered);
+    expect(button("Close this bill") !== null).toBe(offered);
+    expect(screen.getByRole("button", { name: "Record a payment" })).toBeTruthy(); // the money actions as they were
+  });
+
+  test("a lost reply: only the very same change goes again, nothing else can start meanwhile, and it's saved once", async () => {
+    const server = mine(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    server.state.loseNextReply = true; // it lands; the answer never comes
+    await fireEvent.press(screen.getByRole("button", { name: "Close this bill" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Confirm: Close Electricity" }));
+    expect(await screen.findByText(MANAGE_MESSAGES.uncertain)).toBeTruthy();
+    expect(server.state.plan.closed).toBe(true);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Close the review" }));
+    expect(screen.getByText(waitingChange)).toBeTruthy();
+    for (const name of ["Record a payment", "I'll handle it", "Rename this bill", "Close this bill"]) expect(button(name)).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Check the change waiting for an answer" }));
+    expect(button("Confirm: Close Electricity")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same change again" }));
+    expect(await screen.findByText("Closed: Electricity.")).toBeTruthy();
+    expect(updates(server)).toHaveLength(2);
+    const [first, second] = updates(server);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.version).toBe(8); // closed once
+    expect(screen.queryByText(waitingChange)).toBeNull();
+  });
+
+  test("a money action waiting for an answer holds renaming and closing back", async () => {
+    const server = mine(emptyPot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await reviewing("Add money", "Amount to add", "100");
+    server.state.loseNextReply = true;
+    await fireEvent.press(confirmButton(`Add ${R(10000)} to Cape Town trip`));
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(button("Rename this pot")).toBeDisabled();
+    expect(screen.getByText(MANAGE_MESSAGES.held)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Rename this pot" }));
+    expect(screen.queryByLabelText("New name")).toBeNull();
+    expect(updates(server)).toHaveLength(0);
+  });
+
+  test("opening another action closes an open rename, and the other way round", async () => {
+    const server = mine(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await fireEvent.press(screen.getByRole("button", { name: "Rename this pot" }));
+    expect(await screen.findByLabelText("New name")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Pledge" }));
+    expect(screen.queryByLabelText("New name")).toBeNull();
+    expect(await screen.findByLabelText("Amount to pledge")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Rename this pot" }));
+    expect(screen.queryByLabelText("Amount to pledge")).toBeNull();
+    expect(await screen.findByLabelText("New name")).toBeTruthy();
+  });
+
+  test("the plan changed first: not saved, read again, and confirmed again as a new operation", async () => {
+    const server = mine(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await renaming("this pot", "Japan trip");
+    server.state.version = 8; // someone else's change, not yet on screen
+    await fireEvent.press(confirmButton("Rename Cape Town trip to Japan trip"));
+    expect(await screen.findByText(MANAGE_MESSAGES.stale)).toBeTruthy();
+    await waitFor(() => expect(server.planGets()).toBe(3));
+    expect(screen.getByLabelText("New name").props.value).toBe("Japan trip"); // back to the name as typed
+    await fireEvent.press(screen.getByRole("button", { name: "Review the new name" }));
+    await fireEvent.press(await screen.findByRole("button", { name: "Confirm: Rename Cape Town trip to Japan trip" }));
+    expect(await screen.findByRole("header", { name: "Japan trip" })).toBeTruthy();
+    const [stale, fresh] = updates(server);
+    expect([stale!.body.version, fresh!.body.version]).toEqual([7, 8]);
+    expect(fresh!.body.id).not.toBe(stale!.body.id);
+  });
+
+  test("a second tap while it's out sends nothing more", async () => {
+    const server = mine(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await renaming("this pot", "Japan trip");
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.press(confirmButton("Rename Cape Town trip to Japan trip"));
+    await fireEvent.press(confirmButton("Rename Cape Town trip to Japan trip"));
+    await act(async () => release());
+    expect(await screen.findByText("Renamed: Japan trip.")).toBeTruthy();
+    expect(updates(server)).toHaveLength(1);
+  });
+
+  test("offline: nothing is sent or started; back online it can be", async () => {
+    const server = mine(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await renaming("this pot", "Japan trip");
+    await connection(false);
+    await fireEvent.press(confirmButton("Rename Cape Town trip to Japan trip"));
+    expect(await screen.findByText(MANAGE_MESSAGES.offline)).toBeTruthy();
+    expect(updates(server)).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(button("Rename this pot")).toBeDisabled();
+    expect(screen.getByText(MANAGE_MESSAGES.offline)).toBeTruthy();
+    await connection(true);
+    await waitFor(() => expect(button("Rename this pot")).not.toBeDisabled());
+  });
+
+  test("removed from the group meanwhile: the plan is gone", async () => {
+    const server = mine(pot());
+    await mount(server);
+    await opened(server, "Cape Town trip");
+    await renaming("this pot", "Japan trip");
+    server.state.member = false;
+    await fireEvent.press(confirmButton("Rename Cape Town trip to Japan trip"));
+    expect(await screen.findByText(MESSAGES.gone)).toBeTruthy();
+    expect(server.state.plan.title).toBe("Cape Town trip");
+  });
+
+  test("another account signs in while it's out: its answer shows nowhere", async () => {
+    const server = mine(pot());
+    const { switchTo } = await mount(server);
+    await opened(server, "Cape Town trip");
+    await renaming("this pot", "Japan trip");
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.press(confirmButton("Rename Cape Town trip to Japan trip"));
+    await waitFor(() => expect(updates(server)).toHaveLength(1));
+
+    await switchTo("bob");
+    expect(await screen.findByRole("header", { name: "Cape Town trip" })).toBeTruthy();
+    await act(async () => release());
+    await waitFor(() => expect(server.state.answered).toBeGreaterThan(0));
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(screen.queryByText("Renamed: Japan trip.")).toBeNull();
+    expect(screen.queryByText(waitingChange)).toBeNull();
+    expect(screen.queryByRole("header", { name: "Check before saving" })).toBeNull();
   });
 });
 

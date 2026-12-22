@@ -76,7 +76,7 @@ function fakeLedger() {
     askPerMemberMinor: null, askLeftMinor: null, budgetPeriod: null, budgetEndsOn: null,
   });
   const detail = (board, planId) => ({
-    version: board.version, currency: "ZAR", month: "2026-12", meId: ME, plan: resource(planId), missingRates: 0,
+    version: board.version, currency: "ZAR", month: "2026-12", meId: ME, plan: { ...resource(planId), closed: board.closed.has(planId) }, missingRates: 0,
     activity: board.events.filter((e) => e.planId === planId).map(({ planId: _, ...e }) => e),
     items: structuredClone(board.lists.get(planId)),
   });
@@ -108,6 +108,8 @@ function fakeLedger() {
     const item = board.lists.get(planId).find((i) => i.id === itemId);
     if (init.body.version !== board.version || board.events.some((e) => e.id === init.body.id)) {
       result = { status: 409, error: problem(409, "plan_changed", "Refresh the plan before trying again.") };
+    } else if (board.closed.has(planId)) {
+      result = { status: 400, error: problem(400, "validation_failed", "This record is closed.") };
     } else if (!item) {
       result = { status: 400, error: problem(400, "validation_failed", "Choose an item on this list.") };
     } else {
@@ -127,7 +129,7 @@ function fakeLedger() {
     client: Object.fromEntries(["GET", "POST", "PATCH", "PUT"].map((m) => [m, (path, init) => handle(m, path, init)])),
     board(groupId, lists, version = V) {
       boards.set(groupId, {
-        version, member: true, events: [],
+        version, member: true, events: [], closed: new Set(),
         lists: new Map(Object.entries(lists).map(([planId, items]) => [planId, items.map((it, n) => ({
           id: it.id, text: it.text ?? `Item ${n + 1}`, quantity: 1, estimatedPriceMinor: 2999, addedById: ME, position: n, ticked: it.ticked ?? false,
         }))])),
@@ -150,6 +152,12 @@ function fakeLedger() {
       board.version += 1;
     },
     removeMember: (groupId = G) => void (boards.get(groupId).member = false),
+    /** Its creator or the coordinator closes a list: the board moves on, and it takes no more ticks. */
+    close(planId = P, groupId = G) {
+      const board = boards.get(groupId);
+      board.closed.add(planId);
+      board.version += 1;
+    },
     gets: () => calls.filter((c) => c.method === "GET"),
     patches: () => calls.filter((c) => c.method === "PATCH"),
   };
@@ -415,6 +423,22 @@ describe("conflicts", () => {
     assert.equal(result.sent, 1);
     assert.equal(ledger.ticked(I2), true);
     assert.deepEqual(await ticks.pending("alice"), []);
+  });
+
+  test("a list closed while ticks waited: each is refused once and let go, the ledger's items stand, and the copy says it's closed", async () => {
+    const { ticks, ledger, transport, storage } = setup();
+    await ticks.tick("alice", tick(I1, true));
+    await ticks.tick("alice", tick(I3, false));
+    await ticks.tick("alice", tick(I1, true, false, P2));
+    ledger.close(P);
+    const result = await ticks.replay("alice", transport);
+    assert.deepEqual(result.dropped, [{ groupId: G, planId: P, itemId: I1, reason: "refused" }, { groupId: G, planId: P, itemId: I3, reason: "refused" }]);
+    assert.equal(result.sent, 1, "another list in the group still takes its tick");
+    assert.deepEqual([ledger.ticked(I1), ledger.ticked(I3), ledger.ticked(I1, P2)], [false, true, true]);
+    assert.equal(result.lists[listKey(G, P)].plan.closed, true);
+    assert.deepEqual(stored(storage, "alice"), []);
+    assert.equal((await ticks.replay("alice", transport)).sent, 0, "nothing is retried");
+    assert.equal(ledger.patches().filter((c) => c.params.path.planId === P).length, 2);
   });
 
   test("a request that landed and was undone by someone else isn't applied again", async () => {

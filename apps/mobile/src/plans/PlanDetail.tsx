@@ -65,6 +65,8 @@ import {
 } from "./planActions";
 import { BillInvoices, EntryProof } from "./PlanEvidence";
 import { localDay, type PlanReactions } from "./planFeed";
+import { PlanManagement, usePlanManagement } from "./PlanManagement";
+import { MANAGE_MESSAGES, manageContext } from "./planManagementModel";
 import { planReactions, PotBar } from "./PlannerKitty";
 import { PlanPeople } from "./PlanPeople";
 import { PotCorrections } from "./PotCorrections";
@@ -129,7 +131,8 @@ export type PlanDetailProps = {
  * (PlanEvidence). A pot says who put in what and who holds it, from the same read (PotPeople), and its holder can give
  * money back, or each person take out or spend what they hold, up to what that says (PotReturns), all only recorded. Each
  * person can reverse an entry of their own on a pot that nothing later depends on (PotCorrections), kept in the history as
- * reversed. Online only: nothing is kept on the phone or queued. It stays live
+ * reversed. Its creator or the group's coordinator can rename it or close it for good (PlanManagement), a pot only once it
+ * holds nothing; every other action waits while that's out. Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed. With `onPeople`, it says who's in the group, from the group it already read,
  * and leads to the group's People page.
@@ -264,13 +267,44 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 
   const pull = usePullToRefresh(load);
 
-  // One write at a time on this screen: a money action, a claim change or a bill's total, never two, and nothing new while one waits.
-  const claimBusy = () => claimer?.sending === true || claimer?.pending != null;
-  const actionBusy = () => submitter?.sending === true || submitter?.pending != null;
-  const finaliseBusy = () => finaliser?.sending === true || finaliser?.pending != null;
+  // Renaming or closing: held back while any other write here is out or waiting, and holding every other one back in turn.
+  const othersOut = sending || claimSending || finaliseSending || submitter?.pending != null || claimer?.pending != null || finaliser?.pending != null;
+  const manage = usePlanManagement({
+    plans,
+    planId,
+    ctx: ctx ? manageContext(ctx, ctx.coordinatorId) : null,
+    online,
+    held: othersOut ? MANAGE_MESSAGES.held : null,
+    money,
+    onBegin: () => {
+      setSaved(null);
+      setError(null);
+      setAction(null);
+      setDraft(null);
+      setBack(null);
+      setFixing(null);
+      setClaim(null);
+      setTotal(null);
+      setFinalise(null);
+    },
+    // Saved by the ledger's word: its answer straight away, then the plan and its group read again.
+    onDone: (detail) => {
+      show(detail);
+      void load();
+    },
+    onGone: goneNow,
+    onReload: () => void load(),
+  });
+
+  // One write at a time on this screen: a money action, a claim change, a bill's total, a rename or a close, never two, and
+  // nothing new while one waits.
+  const claimBusy = () => claimer?.sending === true || claimer?.pending != null || manage.isBusy();
+  const actionBusy = () => submitter?.sending === true || submitter?.pending != null || manage.isBusy();
+  const finaliseBusy = () => finaliser?.sending === true || finaliser?.pending != null || manage.isBusy();
 
   const begin = (kind: ActionKind) => {
     if (claimBusy() || finaliseBusy()) return;
+    manage.reset();
     setSaved(null);
     setError(null);
     setAction(null);
@@ -284,6 +318,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 
   const beginReturn = (kind: ReturnKind) => {
     if (claimBusy() || finaliseBusy()) return;
+    manage.reset();
     setSaved(null);
     setError(null);
     setAction(null);
@@ -297,6 +332,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 
   const beginFix = () => {
     if (claimBusy() || finaliseBusy()) return;
+    manage.reset();
     setSaved(null);
     setError(null);
     setAction(null);
@@ -310,6 +346,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 
   const beginClaim = (kind: ClaimKind) => {
     if (!ctx || actionBusy() || claimBusy() || finaliseBusy()) return;
+    manage.reset();
     setSaved(null);
     setAction(null);
     setDraft(null);
@@ -369,6 +406,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 
   const beginFinalise = () => {
     if (!ctx || actionBusy() || claimBusy() || finaliseBusy()) return;
+    manage.reset();
     setSaved(null);
     setError(null);
     setAction(null);
@@ -594,7 +632,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const finalisable = finaliseFor(ctx);
   const finaliseWaiting = finaliser?.pending ?? null;
   // Any write out or waiting holds every other one back.
-  const held = waiting !== null || claimWaiting !== null || finaliseWaiting !== null || sending || claimSending || finaliseSending;
+  const held = waiting !== null || claimWaiting !== null || finaliseWaiting !== null || sending || claimSending || finaliseSending || manage.busy;
   const preview = draft ? sharePreview(ctx, draft, money) : null;
   const entries = new Map(ctx.activity.map((e) => [e.id, e]));
 
@@ -782,7 +820,12 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
             <>
               <ErrorBanner message={error} />
               {can.map((k) => (
-                <Button key={k} title={ACTION_NAMES[k]} onPress={() => begin(k)} disabled={!online || waiting !== null || claimWaiting !== null || claimSending || finaliseWaiting !== null || finaliseSending} />
+                <Button
+                  key={k}
+                  title={ACTION_NAMES[k]}
+                  onPress={() => begin(k)}
+                  disabled={!online || waiting !== null || claimWaiting !== null || claimSending || finaliseWaiting !== null || finaliseSending || manage.busy}
+                />
               ))}
               {outs.map((k) => (
                 <Button key={k} title={RETURN_NAMES[k]} variant="secondary" onPress={() => beginReturn(k)} disabled={!online || held} />
@@ -819,6 +862,8 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
           )}
         </Card>
       )}
+
+      <PlanManagement manage={manage} />
 
       {view.kind === "bill" && (
         <Card>

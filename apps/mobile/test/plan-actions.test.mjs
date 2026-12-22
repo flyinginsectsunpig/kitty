@@ -16,6 +16,10 @@ import { CLAIM_MESSAGES, CLAIM_NAMES, claimCommand, claimFor, claimReview, claim
 import {
   createFinaliseSubmitter, dueText, FINALISE_MESSAGES, finaliseCommand, finaliseFor, finaliseReview, finaliseScope, finaliseStale, finaliseWithheld, MAX_TOTAL,
 } from "../src/plans/billFinalise.ts";
+import {
+  closeReview, createManageSubmitter, creationOf, isManager, listManageContext, MANAGE_MESSAGES, manageContext, manageFor, manageShown, manageStale,
+  manageWithheld, MAX_TITLE, renameReview,
+} from "../src/plans/planManagementModel.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real plan details and actions model, over the real typed plan
 // client and the real reactions queue, against a stub ledger.
@@ -2295,5 +2299,393 @@ describe("finalise: a monthly bill, one month at a time", () => {
       assert.equal(ledger.state.applied.length, 0);
       assert.deepEqual([ledger.state.plan.estimated, ledger.state.plan.targetMinor], [true, 124000]);
     }
+  });
+});
+
+// Renaming and closing ---------------------------------------------------------------------------------------------------
+
+/** A plan's creation entry, as PlanWriter records it (or the planning calendar, for a later month of a monthly bill). */
+const created = (actorId = ME, action = "collection", itemId = POT) => event({ itemId, action, actorId, amountMinor: 0 });
+const emptyPot = (over = {}) => resource({ usedMinor: 0, remainingMinor: 1200000, ...over });
+/** What renaming and closing check against: `plan` as read, its history, and the group's coordinator. */
+const manageOf = (plan = emptyPot(), { activity = [created(ME, plan.kind === "pot" ? "collection" : plan.kind, plan.id)], coordinator = null, ...over } = {}) =>
+  manageContext(detail(plan, { activity, ...over }), coordinator);
+const renamed = (m, text) => {
+  const r = renameReview(m, text);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+const closing = (m) => {
+  const r = closeReview(m, money);
+  assert.ok(!("error" in r), `no review: ${r.error}`);
+  return r;
+};
+
+/**
+ * PATCH /groups/{groupId}/plans/{planId} as openapi-fetch hands it back, by PlanWriter's rules: the creator (`creator`) or the
+ * coordinator (`coordinator`) renames to 1 to 120 characters after trimming, or closes, a pot only once it holds nothing; a
+ * closed plan takes neither, a stale version is 409 plan_changed, and an Idempotency-Key replays its stored answer (422 with
+ * another body). `script` as fakeLedger's.
+ */
+function fakeUpdates(plan, { creator = ME, coordinator = null } = {}) {
+  const state = { version: V, plan: { ...plan }, calls: [], script: [], replies: new Map(), applied: [] };
+  const reply = (status, data, error) => {
+    const response = new Response(null, { status });
+    return response.ok ? { data, response } : { error, response };
+  };
+  async function PATCH(path, init) {
+    state.calls.push({ path, params: init.params, headers: init.headers, body: init.body });
+    const next = state.script.shift() ?? {};
+    if (next.hold) await next.hold;
+    if (next.before === "network") throw new TypeError("fetch failed");
+    if (next.status) return reply(next.status, next.data, next.error);
+    const key = init.headers["Idempotency-Key"];
+    const request = JSON.stringify(init.body);
+    const seen = state.replies.get(key);
+    if (seen) return seen.request === request ? reply(seen.status, seen.data, seen.error) : reply(422, undefined, problem(422, "idempotency_key_reused"));
+    const p = state.plan;
+    const b = init.body;
+    const manager = creator === ME || coordinator === ME;
+    const bad = (why) => ({ status: 400, error: problem(400, "validation_failed", why) });
+    let result = null;
+    if (b.version !== state.version) result = { status: 409, error: problem(409, "plan_changed") };
+    else if (p.closed) result = bad("This record is closed.");
+    else if (typeof b.title === "string" && b.closed == null) {
+      const title = b.title.trim();
+      if (manager && title.length > 0 && title.length <= 120) p.title = title;
+      else result = bad("Only the creator or coordinator can rename it, up to 120 characters.");
+    } else if (b.title == null && b.closed === true) {
+      if (manager && (p.usedMinor === 0 || p.kind === "bill" || p.kind === "budget")) p.closed = true;
+      else result = bad("Return or allocate funds before closing.");
+    } else result = bad("Send a new title, or closed as true to close the plan.");
+    if (result === null) {
+      state.version += 1;
+      state.applied.push({ path, body: b });
+      result = { status: 200, data: detail({ ...p }, { version: state.version }) };
+    }
+    state.replies.set(key, { request, ...result });
+    if (next.after === "network") throw new TypeError("fetch failed");
+    return reply(result.status, result.data, result.error);
+  }
+  return { state, client: { PATCH } };
+}
+
+/** One screen's rename-and-close submitter over `ledger`. */
+function managing({ plan = emptyPot(), ledger = fakeUpdates(plan) } = {}) {
+  const made = [];
+  const uuid = () => {
+    made.push(id(operations++));
+    return made[made.length - 1];
+  };
+  const plans = planResources(ledger.client, G, uuid);
+  const net = { online: true };
+  const submitter = createManageSubmitter({ update: plans.update, planId: plan.id, online: () => net.online });
+  return { ledger, made, net, submitter, m: manageOf(plan) };
+}
+
+describe("renaming and closing: the module", () => {
+  test("imports only types, so Node and the app load it as is", () => {
+    const code = source("../src/plans/planManagementModel.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
+  });
+
+  test("a submitter needs the typed update, its plan and a way to know it's online", () => {
+    const plans = planResources(fakeUpdates(emptyPot()).client, G, () => id(1));
+    const deps = { update: plans.update, planId: POT, online: () => true };
+    assert.throws(() => createManageSubmitter(undefined), TypeError);
+    assert.throws(() => createManageSubmitter({ ...deps, update: undefined }), TypeError);
+    assert.throws(() => createManageSubmitter({ ...deps, online: undefined }), TypeError);
+    assert.throws(() => createManageSubmitter({ ...deps, planId: " " }), TypeError);
+    assert.ok(createManageSubmitter(deps));
+  });
+});
+
+describe("renaming and closing: who may", () => {
+  test("the creator, from the plan's own creation entry; the coordinator, from the group read; nobody else, and never guessed", () => {
+    assert.deepEqual(manageFor(manageOf()), ["rename", "close"], "I started it");
+    assert.deepEqual(manageFor(manageOf(emptyPot(), { activity: [created(BOB)] })), [], "Bob started it");
+    assert.deepEqual(manageFor(manageOf(emptyPot(), { activity: [created(BOB)], coordinator: ME })), ["rename", "close"], "I coordinate");
+    assert.deepEqual(manageFor(manageOf(emptyPot(), { activity: [created(BOB)], coordinator: BOB })), [], "Bob started it and coordinates");
+    // No creation entry, or two by different people: the creator is unknown, so only the coordinator.
+    for (const activity of [[], [created(ME), created(BOB)], [event({ action: "contribute" })], [created(ME, "collection", BILL)]]) {
+      const m = manageOf(emptyPot(), { activity });
+      assert.equal(m.creatorId, null, JSON.stringify(activity.map((e) => [e.action, e.itemId])));
+      assert.deepEqual(manageFor(m), []);
+      assert.deepEqual(manageFor(manageOf(emptyPot(), { activity, coordinator: ME })), ["rename", "close"]);
+    }
+    // The creator is named by the entry, whatever else happened since: a later contribution by Bob changes nothing.
+    assert.equal(manageOf(emptyPot(), { activity: [event({ actorId: BOB }), created(ME)] }).creatorId, ME);
+    // A month the planning calendar added is in its creator's name.
+    const later = manageOf(resource({ id: BILL, kind: "bill", monthly: true, custody: null }), { activity: [created(ME, "scheduled", BILL)] });
+    assert.deepEqual([later.creatorId, later.series, isManager(later)], [ME, "later", true]);
+    // Another account reading the same plan isn't its creator.
+    assert.deepEqual(manageFor(manageOf(emptyPot(), { meId: BOB })), []);
+  });
+
+  test("a closed plan offers nothing, and says why if asked", () => {
+    const m = manageOf(emptyPot({ closed: true }), { coordinator: ME });
+    assert.deepEqual(manageFor(m), []);
+    assert.equal(manageWithheld(m, money), null);
+    assert.deepEqual(renameReview(m, "Japan trip"), { error: MANAGE_MESSAGES.closed });
+    assert.deepEqual(closeReview(m, money), { error: MANAGE_MESSAGES.closed });
+    const nobody = manageOf(emptyPot(), { activity: [created(BOB)] });
+    assert.deepEqual(renameReview(nobody, "Japan trip"), { error: MANAGE_MESSAGES.unavailable });
+    assert.deepEqual(closeReview(nobody, money), { error: MANAGE_MESSAGES.unavailable });
+  });
+
+  test("a pot closes only once it holds nothing: a minor unit in it holds it back, with what it holds said", () => {
+    const full = manageOf(resource());
+    assert.deepEqual(manageFor(full), ["rename"]);
+    const why = "This pot holds R 7200,00. Give it back or spend it before closing: only an empty pot can be closed.";
+    assert.equal(manageWithheld(full, money), why);
+    assert.deepEqual(closeReview(full, money), { error: why });
+    assert.deepEqual(manageFor(manageOf(emptyPot({ usedMinor: 1 }))), ["rename"]);
+    assert.equal(manageWithheld(manageOf(emptyPot({ usedMinor: 1 })), money), "This pot holds R 0,01. Give it back or spend it before closing: only an empty pot can be closed.");
+    // Pledges were never money: a pot with nothing in but pledges closes.
+    assert.deepEqual(manageFor(manageOf(emptyPot({ pledgedMinor: 50000 }))), ["rename", "close"]);
+    // A figure that isn't one is never taken for empty.
+    for (const usedMinor of [-1, 0.5, Number.NaN, "0", null, undefined, 2 ** 60]) {
+      const m = manageOf(emptyPot({ usedMinor }));
+      assert.deepEqual(manageFor(m), ["rename"], String(usedMinor));
+      assert.equal(manageWithheld(m, money), MANAGE_MESSAGES.unknownHeld);
+    }
+    // Only a manager is told why: anyone else is offered nothing at all.
+    assert.equal(manageWithheld(manageOf(resource(), { activity: [created(BOB)] }), money), null);
+  });
+
+  test("a bill or budget closes whatever is paid or spent", () => {
+    const paid = manageOf(resource({ id: BILL, kind: "bill", usedMinor: 40000, remainingMinor: 84000, custody: null }));
+    assert.deepEqual(manageFor(paid), ["rename", "close"]);
+    assert.equal(manageWithheld(paid, money), null);
+    const spent = manageOf(resource({ id: BUDGET, kind: "budget", usedMinor: 210000, remainingMinor: 90000, custody: null }));
+    assert.deepEqual(manageFor(spent), ["rename", "close"]);
+  });
+
+  test("a list, from what its screen keeps", () => {
+    const list = (over = {}) => listManageContext({ planId: LIST, title: "Saturday shop", version: V, meId: ME, creatorId: ME, closed: false, ...over }, null);
+    assert.deepEqual(manageFor(list()), ["rename", "close"]);
+    assert.deepEqual(manageFor(list({ creatorId: BOB })), []);
+    assert.deepEqual(manageFor(list({ creatorId: null })), []);
+    assert.deepEqual(manageFor(listManageContext({ planId: LIST, title: "Saturday shop", version: V, meId: ME, creatorId: BOB, closed: false }, ME)), ["rename", "close"]);
+    assert.deepEqual(manageFor(list({ closed: true })), []);
+    assert.equal(creationOf(LIST, [created(ME, "list", LIST)]).actorId, ME);
+  });
+});
+
+describe("renaming: the review", () => {
+  test("the name trimmed, exactly what's sent, and what changes and what doesn't", () => {
+    const r = renamed(manageOf(), "  Japan trip  ");
+    assert.deepEqual([r.planId, r.kind, r.version, r.by, r.title, r.newTitle], [POT, "rename", V, ME, "Cape Town trip", "Japan trip"]);
+    assert.deepEqual(r.body, { version: V, title: "Japan trip" });
+    assert.equal(r.heading, "Rename Cape Town trip to Japan trip");
+    assert.deepEqual(r.consequences, ["Everyone in the group will see the new name. Its figures and history stay as they are, and no money moves."]);
+    assert.equal(r.summary, `Check before saving: ${r.heading}. ${r.consequences.join(" ")}`);
+  });
+
+  test("from 1 to 120 characters after trimming, as the ledger counts them, and never the name it already has", () => {
+    const m = manageOf();
+    for (const text of ["", "   ", "\n\t", "x".repeat(MAX_TITLE + 1), ` ${"x".repeat(MAX_TITLE + 1)} `, undefined, null, 42]) {
+      assert.deepEqual(renameReview(m, text), { error: MANAGE_MESSAGES.title }, JSON.stringify(text));
+    }
+    assert.equal(renamed(m, "x").newTitle, "x");
+    assert.equal(renamed(m, ` ${"x".repeat(MAX_TITLE)} `).newTitle, "x".repeat(120));
+    assert.equal(renamed(m, "😀".repeat(60)).newTitle.length, 120, "UTF-16 units, as the ledger's string length");
+    assert.deepEqual(renameReview(m, "😀".repeat(61)), { error: MANAGE_MESSAGES.title });
+    assert.deepEqual(renameReview(m, "  Cape Town trip "), { error: MANAGE_MESSAGES.same });
+    assert.equal(renamed(m, "cape town trip").newTitle, "cape town trip", "a change of case is a change");
+  });
+
+  test("a monthly bill: which months take the new name, by its place in the series", () => {
+    const monthly = resource({ id: BILL, kind: "bill", title: "Electricity", monthly: true, custody: null, dueOn: "2026-12-24" });
+    const series = (action) => renamed(manageOf(monthly, { activity: action ? [created(ME, action, BILL)] : [], coordinator: ME }), "Power").consequences[0];
+    assert.equal(series("bill"), "This is the first month of a monthly bill: months already added keep their names, and months added from now on take the new one.");
+    assert.equal(series("scheduled"), "Only this month's bill gets the new name: other months keep theirs, and new months are named after the first month.");
+    assert.equal(series(null), "Only this month's bill gets the new name: months already added keep theirs.");
+    assert.equal(renamed(manageOf(resource({ id: BILL, kind: "bill", custody: null }), { activity: [created(ME, "bill", BILL)] }), "Power").consequences.length, 1);
+  });
+
+  test("a list says its items, shops and history stay", () => {
+    const list = listManageContext({ planId: LIST, title: "Saturday shop", version: V, meId: ME, creatorId: ME, closed: false }, null);
+    assert.deepEqual(renamed(list, "Sunday shop").consequences, [
+      "Everyone in the group will see the new name. Its items, shops and history stay as they are, and no money moves.",
+    ]);
+  });
+});
+
+describe("closing: the review", () => {
+  test("an empty pot: can't be undone, no money moves, pledges were never money, and its history stays", () => {
+    const r = closing(manageOf(emptyPot({ pledgedMinor: 50000 })));
+    assert.deepEqual([r.kind, r.newTitle, r.heading], ["close", null, "Close Cape Town trip"]);
+    assert.deepEqual(r.body, { version: V, closed: true });
+    assert.deepEqual(r.consequences, [
+      "This can't be undone: a closed pot can't be reopened or renamed.",
+      "Nothing more can be added, pledged or spent. It holds nothing, so no money moves and nobody owes anything.",
+      "Pledges (R 500,00) were never money: nothing is collected or owed for them.",
+      "Its history stays as it is.",
+    ]);
+    assert.equal(r.summary, `Check before saving: Close Cape Town trip. ${r.consequences.join(" ")}`);
+  });
+
+  test("a bill part paid: payments and who owes whom stay; a monthly one closes only that month", () => {
+    const once = closing(manageOf(resource({ id: BILL, kind: "bill", title: "Electricity", usedMinor: 40000, remainingMinor: 84000, custody: null })));
+    assert.deepEqual(once.consequences, [
+      "This can't be undone: a closed bill can't be reopened or renamed.",
+      "Nothing more can be paid or claimed on it. No money moves: payments already recorded stay, and so does who owes whom from them.",
+      "Its history stays as it is.",
+    ]);
+    const monthly = closing(manageOf(resource({ id: BILL, kind: "bill", title: "Electricity", monthly: true, custody: null }), { activity: [created(ME, "scheduled", BILL)] }));
+    assert.equal(monthly.consequences[2], "Only this month's bill closes: the monthly bill carries on, and new months are still added.");
+  });
+
+  test("a budget and a list", () => {
+    const budget = closing(manageOf(resource({ id: BUDGET, kind: "budget", title: "Groceries", custody: null })));
+    assert.deepEqual(budget.consequences.slice(1), ["No money moves: expenses already recorded stay as they are, and nobody owes anything new.", "Its history stays as it is."]);
+    const list = closing(listManageContext({ planId: LIST, title: "Saturday shop", version: V, meId: ME, creatorId: ME, closed: false }, null));
+    assert.deepEqual(list.consequences, [
+      "This can't be undone: a closed list can't be reopened or renamed.",
+      "Nothing more can be added, ticked, reordered or shopped. Its items stay as they are, and shops already recorded stay with their expenses.",
+    ]);
+  });
+});
+
+describe("renaming and closing: stale and shown", () => {
+  test("a review goes only against the plan as on screen, by the same person, who may still do it", () => {
+    const r = renamed(manageOf(), "Japan trip");
+    assert.equal(manageStale(r, manageOf()), false);
+    assert.equal(manageStale(r, manageOf(emptyPot(), { version: V + 1 })), true, "a newer version");
+    assert.equal(manageStale(r, manageOf(emptyPot({ title: "Cape Town" }))), true, "renamed meanwhile");
+    assert.equal(manageStale(r, manageOf(emptyPot(), { meId: BOB, activity: [created(BOB)] })), true, "another account");
+    assert.equal(manageStale(r, manageOf(emptyPot(), { activity: [created(BOB)] })), true, "no longer a manager");
+    assert.equal(manageStale(r, manageOf(emptyPot({ closed: true }))), true, "closed meanwhile");
+    const c = closing(manageOf());
+    assert.equal(manageStale(c, manageOf(emptyPot({ usedMinor: 100 }))), true, "money in it now");
+  });
+
+  test("saved only when the ledger's answer shows exactly that change at a newer version", () => {
+    const r = renamed(manageOf(), "Japan trip");
+    const after = (plan, version = V + 1) => detail(plan, { version });
+    assert.equal(manageShown(r, after(emptyPot({ title: "Japan trip" }))), true);
+    assert.equal(manageShown(r, after(emptyPot({ title: "Japan trip" }), V)), false, "same version");
+    assert.equal(manageShown(r, after(emptyPot())), false, "old name");
+    assert.equal(manageShown(r, after(emptyPot({ id: BILL, title: "Japan trip" }))), false, "another plan");
+    const c = closing(manageOf());
+    assert.equal(manageShown(c, after(emptyPot({ closed: true }))), true);
+    assert.equal(manageShown(c, after(emptyPot())), false, "still open");
+    assert.equal(manageShown(c, undefined), false);
+  });
+});
+
+describe("renaming and closing: sending", () => {
+  test("sent once on the typed update: only the new name, against the version on screen, keyed by its operation ID", async () => {
+    const { ledger, made, submitter, m } = managing();
+    const r = renamed(m, " Japan trip ");
+    const result = await submitter.submit(r);
+    assert.equal(result.kind, "done");
+    assert.deepEqual([result.review, result.operationId, result.detail.plan.title, result.detail.version], [r, made[0], "Japan trip", V + 1]);
+    const [call] = ledger.state.calls;
+    assert.equal(call.path, "/groups/{groupId}/plans/{planId}");
+    assert.deepEqual(call.params, { path: { groupId: G, planId: POT } });
+    assert.deepEqual(call.body, { id: made[0], version: V, title: "Japan trip" });
+    assert.deepEqual(call.headers, { "Idempotency-Key": made[0] });
+    assert.equal(submitter.pending, null);
+    assert.equal(ledger.state.applied.length, 1);
+  });
+
+  test("closing sends closed as true and nothing else", async () => {
+    const { ledger, made, submitter, m } = managing();
+    assert.equal((await submitter.submit(closing(m))).kind, "done");
+    assert.deepEqual(ledger.state.calls[0].body, { id: made[0], version: V, closed: true });
+    assert.equal(ledger.state.plan.closed, true);
+  });
+
+  test("a lost reply: frozen as sent, nothing else goes, and only the very same one goes again, applied once", async () => {
+    const { ledger, made, submitter, m } = managing();
+    const r = renamed(m, "Japan trip");
+    ledger.state.script.push({ after: "network" });
+    assert.deepEqual(await submitter.submit(r), { kind: "uncertain", message: MANAGE_MESSAGES.uncertain });
+    assert.deepEqual(submitter.pending, r);
+    assert.ok(Object.isFrozen(submitter.pending) && Object.isFrozen(submitter.pending.body));
+    assert.throws(() => submitter.submit(closing(m)), /still waiting/);
+    assert.equal((await submitter.retry()).kind, "done");
+    const [a, b] = ledger.state.calls;
+    assert.deepEqual([b.body, b.headers], [a.body, a.headers]);
+    assert.equal(ledger.state.applied.length, 1);
+    assert.equal(made.length, 1);
+    assert.equal(submitter.pending, null);
+    assert.throws(() => submitter.retry(), /no change waiting/);
+  });
+
+  test("no reply at all, a server failure, or the same write still running: kept to send again as it was", async () => {
+    for (const step of [{ before: "network" }, { status: 500, error: problem(500, "server_error") }, { status: 409, error: problem(409, "request_in_progress") },
+      { status: 200 }, { status: 401 }, { status: 429 }]) {
+      const { ledger, submitter, m } = managing();
+      ledger.state.script.push(step);
+      const result = await submitter.submit(renamed(m, "Japan trip"));
+      assert.equal(result.kind, "uncertain", JSON.stringify(step));
+      assert.equal(result.message, step.error?.code === "request_in_progress" ? MANAGE_MESSAGES.busy : MANAGE_MESSAGES.uncertain);
+      assert.notEqual(submitter.pending, null);
+    }
+  });
+
+  test("definite answers let it go: moved on, refused with the ledger's reason, gone, or saved without showing it", async () => {
+    const moved = managing();
+    moved.ledger.state.version += 1;
+    assert.deepEqual(await moved.submitter.submit(renamed(moved.m, "Japan trip")), { kind: "stale", message: MANAGE_MESSAGES.stale });
+
+    // The screen saw an empty pot; the ledger holds money in it: refused, never closed.
+    const held = managing({ ledger: fakeUpdates(resource()) });
+    assert.deepEqual(await held.submitter.submit(closing(held.m)), { kind: "refused", message: "Return or allocate funds before closing." });
+    assert.equal(held.ledger.state.plan.closed, false);
+
+    // The screen took the caller for the creator; the ledger doesn't.
+    const notMine = managing({ ledger: fakeUpdates(emptyPot(), { creator: BOB }) });
+    assert.deepEqual(await notMine.submitter.submit(renamed(notMine.m, "Japan trip")),
+      { kind: "refused", message: "Only the creator or coordinator can rename it, up to 120 characters." });
+
+    const removed = managing();
+    removed.ledger.state.script.push({ status: 404, error: problem(404, "not_found") });
+    assert.deepEqual(await removed.submitter.submit(renamed(removed.m, "Japan trip")), { kind: "gone" });
+
+    const quiet = managing();
+    quiet.ledger.state.script.push({ status: 200, data: detail(emptyPot(), { version: V + 1 }) });
+    assert.deepEqual(await quiet.submitter.submit(renamed(quiet.m, "Japan trip")), { kind: "unconfirmed", message: MANAGE_MESSAGES.unconfirmed });
+
+    for (const { submitter } of [moved, held, notMine, removed, quiet]) assert.equal(submitter.pending, null);
+  });
+
+  test("offline: nothing is sent, and one waiting stays waiting", async () => {
+    const { ledger, submitter, net, m } = managing();
+    net.online = false;
+    assert.deepEqual(await submitter.submit(renamed(m, "Japan trip")), { kind: "offline", message: MANAGE_MESSAGES.offline });
+    assert.equal(ledger.state.calls.length, 0);
+    assert.equal(submitter.pending, null);
+    net.online = true;
+    ledger.state.script.push({ before: "network" });
+    await submitter.submit(renamed(m, "Japan trip"));
+    net.online = false;
+    assert.deepEqual(await submitter.retry(), { kind: "offline", message: MANAGE_MESSAGES.offline });
+    assert.notEqual(submitter.pending, null);
+    assert.equal(ledger.state.calls.length, 1);
+  });
+
+  test("a second tap while it's out gets the same answer and sends nothing more; a closed screen hears nothing", async () => {
+    const { ledger, submitter, m } = managing();
+    let release;
+    ledger.state.script.push({ hold: new Promise((r) => (release = r)) });
+    const first = submitter.submit(renamed(m, "Japan trip"));
+    assert.equal(submitter.sending, true);
+    assert.equal(submitter.submit(closing(m)), first);
+    submitter.close();
+    release();
+    assert.deepEqual(await first, { kind: "closed" });
+    assert.equal(ledger.state.calls.length, 1);
+    assert.deepEqual(await submitter.submit(renamed(m, "Other")), { kind: "closed" });
+  });
+
+  test("another plan's review is refused before anything is sent", () => {
+    const { ledger, submitter } = managing();
+    assert.throws(() => submitter.submit(renamed(manageOf(resource({ id: BILL, kind: "bill", custody: null }), { activity: [created(ME, "bill", BILL)] }), "Power")), /another plan/);
+    assert.equal(ledger.state.calls.length, 0);
   });
 });

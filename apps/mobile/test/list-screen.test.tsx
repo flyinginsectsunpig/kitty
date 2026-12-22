@@ -10,6 +10,7 @@ import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { readJson, writeJson } from "../src/offline/storage";
 import { ListScreen } from "../src/plans/ListScreen";
 import { MESSAGES } from "../src/plans/listCheckoutModel";
+import { MANAGE_MESSAGES } from "../src/plans/planManagementModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
 import { fakeAccessToken } from "./support/token";
@@ -105,15 +106,22 @@ type Item = { id: string; text: string; quantity: number | null; estimatedPriceM
 /**
  * One list on the ledger: `down` drops every request, `member` false is a removed member's 404, `hold` keeps every read
  * waiting until it settles, `holdWrites` every write, and `gets` scripts the next reads' answers. `answered` goes up as
- * the app reads a write's reply: what it does with the reply follows within that turn.
+ * the app reads a write's reply: what it does with the reply follows within that turn. `activity` is the list's history
+ * (its creation entry names who started it), `coordinator` the group's, and a rename or close follows PlanWriter's rules
+ * for them, replaying its stored answer for the same Idempotency-Key; `loseNextReply` lands the next one and drops its reply.
  */
 function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{ id: MILK, text: "Milk" }, { id: EGGS, text: "Eggs", ticked: true }]) {
   const state = {
     version: 7,
+    title: "Saturday shop",
+    closed: false,
+    activity: [] as Record<string, unknown>[],
+    coordinator: null as string | null,
     down: false,
     member: true,
     tickConflict: false,
     dropNextWrite: false,
+    loseNextReply: false,
     hold: null as Promise<void> | null,
     holdWrites: null as Promise<void> | null,
     answered: 0,
@@ -123,11 +131,54 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
     items: items.map((it, n): Item => ({ id: it.id, text: it.text, quantity: 1, estimatedPriceMinor: 2999, addedById: ME, position: n, ticked: it.ticked ?? false })),
   };
   const detail = () => ({
-    version: state.version, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [], items: state.items.map((i) => ({ ...i })),
-    plan: { id: P, kind: "list", title: "Saturday shop", category: "groceries", targetMinor: null, usedMinor: 0, remainingMinor: null, dueOn: null,
-      monthly: false, estimated: false, claimedBy: null, holderId: null, closed: false, custody: null, pledgedMinor: 0, askPerMemberMinor: null,
+    version: state.version, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: state.activity.map((e) => ({ ...e })),
+    items: state.items.map((i) => ({ ...i })),
+    plan: { id: P, kind: "list", title: state.title, category: "groceries", targetMinor: null, usedMinor: 0, remainingMinor: null, dueOn: null,
+      monthly: false, estimated: false, claimedBy: null, holderId: null, closed: state.closed, custody: null, pledgedMinor: 0, askPerMemberMinor: null,
       askLeftMinor: null, budgetPeriod: null, budgetEndsOn: null },
   });
+  const stored = new Map<string, { request: string; status: number; body: unknown }>();
+  /** PATCH /plans/{planId}: PlanWriter's rename (1 to 120 characters, trimmed) or close, for the creator or coordinator, on an open list. */
+  const update: Handler = async (req) => {
+    await state.holdWrites;
+    const refused = reach();
+    if (refused) return refused;
+    if (state.dropNextWrite) {
+      state.dropNextWrite = false;
+      throw new TypeError("Network request failed");
+    }
+    const text = await req.text();
+    const key = req.headers.get("Idempotency-Key") ?? "";
+    let reply = stored.get(key);
+    if (reply && reply.request !== text) reply = { request: text, status: 422, body: { code: "idempotency_key_reused" } };
+    if (!reply) {
+      const body = JSON.parse(text);
+      const manager = state.activity.some((e) => e.action === "list" && e.actorId === ME) || state.coordinator === ME;
+      const bad = (detail: string) => ({ request: text, status: 400, body: { title: "validation_failed", code: "validation_failed", detail } });
+      const title = typeof body.title === "string" ? body.title.trim() : null;
+      if (body.version !== state.version) reply = { request: text, status: 409, body: { code: "plan_changed" } };
+      else if (state.closed) reply = bad("This record is closed.");
+      else if (title !== null && body.closed == null) {
+        reply = manager && title.length > 0 && title.length <= 120 ? undefined : bad("Only the creator or coordinator can rename it, up to 120 characters.");
+        if (!reply) state.title = title;
+      } else if (body.title == null && body.closed === true) {
+        reply = manager ? undefined : bad("Return or allocate funds before closing.");
+        if (!reply) state.closed = true;
+      } else reply = bad("Send a new title, or closed as true to close the plan.");
+      if (!reply) {
+        state.activity.unshift({ id: body.id, itemId: P, action: body.closed ? "cancel" : "rename", actorId: ME, amountMinor: 0, date: "2026-12-21",
+          sourceId: null, reversed: false, note: "", memberId: null, listItemId: null });
+        state.version += 1;
+        reply = { request: text, status: 200, body: detail() };
+      }
+      stored.set(key, reply);
+    }
+    if (state.loseNextReply) {
+      state.loseNextReply = false;
+      throw new TypeError("Network request failed");
+    }
+    return answered(json(reply.status, reply.body));
+  };
   const reach = () => {
     if (state.down) throw new TypeError("Network request failed");
     return state.member ? null : json(404, { code: "not_found" });
@@ -148,6 +199,7 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
     }
     const body = await req.json();
     if (body.version !== state.version) return json(409, { code: "plan_changed" });
+    if (state.closed) return json(400, { title: "validation_failed", code: "validation_failed", detail: "This record is closed." });
     apply(body);
     state.version += 1;
     return json(200, detail());
@@ -161,6 +213,7 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
       await state.hold;
       return reach() ?? (await state.gets.shift()?.()) ?? json(200, detail());
     },
+    [`PATCH ${base}`]: update,
     [`POST ${base}/items`]: write((body) => state.items.push({ id: body.id, text: body.text, quantity: null, estimatedPriceMinor: null, addedById: ME,
       position: state.items.length, ticked: false })),
     [`PUT ${base}/items/order`]: write((body) => {
@@ -168,7 +221,7 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
     }),
     // Done shopping: the group and its plans as the checkout reads them, and the checkout taking the ticked items off.
     [`GET /groups/${G}`]: async () => reach() ?? json(200, {
-      id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind: "standard", coordinatorMemberId: null,
+      id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind: state.coordinator ? "household" : "standard", coordinatorMemberId: state.coordinator,
       members: [ME, BOB].map((id, n) => ({ id, displayName: n === 0 ? "Alice" : "Bob", userId: id, isPlaceholder: false, paymentDetails: null })),
     }),
     [`GET /groups/${G}/plans`]: async () => reach() ?? json(200, {
@@ -186,7 +239,13 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
     };
   }
   const ledger = fakeLedger(routes);
-  return { ...ledger, state, detail, gets: () => ledger.calls.filter((c) => c.method === "GET").length };
+  return {
+    ...ledger, state, detail,
+    /** Reads of the list itself; the group is read beside them for who coordinates it. */
+    gets: () => ledger.calls.filter((c) => c.method === "GET" && c.path === base).length,
+    groupGets: () => ledger.calls.filter((c) => c.method === "GET" && c.path === `/groups/${G}`).length,
+    updates: () => ledger.calls.filter((c) => c.method === "PATCH" && c.path === base),
+  };
 }
 
 async function mount(server: ReturnType<typeof listServer>, { sub = "alice", online = true } = {}) {
@@ -645,5 +704,256 @@ describe("done shopping", () => {
     expect(await screen.findByText("This list is no longer available.")).toBeTruthy();
     expect(checkouts(server)).toHaveLength(0);
     await waitFor(async () => expect(await readCache("alice", listCacheName(G, P))).toBeNull());
+  });
+});
+
+describe("renaming and closing", () => {
+  const BREAD = "44444444-4444-4444-8444-444444444443";
+  /** The list's creation entry, as PlanWriter records it: whoever made it. */
+  const started = (actorId: string) => ({ id: "66666666-6666-4666-8666-666666666661", itemId: P, action: "list", actorId, amountMinor: 0,
+    date: "2026-12-01", sourceId: null, reversed: false, note: "", memberId: null, listItemId: null });
+  /** A list Alice started. */
+  const mine = () => {
+    const server = listServer();
+    server.state.activity = [started(ME)];
+    return server;
+  };
+  const rename = () => screen.queryByRole("button", { name: "Rename this list" });
+  const close = () => screen.queryByRole("button", { name: "Close this list" });
+  const confirmRename = () => screen.findByRole("button", { name: "Confirm: Rename Saturday shop to Sunday shop" });
+  const itemPatches = (s: ReturnType<typeof listServer>) => patches(s).filter((c) => c.path !== base);
+  const disconnect = () => act(async () => networkListeners.forEach((l) => l({ isConnected: false, isInternetReachable: false })));
+
+  /** Opens Rename, types `text` and asks for the review. */
+  async function renaming(text: string) {
+    await fireEvent.press(await screen.findByRole("button", { name: "Rename this list" }));
+    await fireEvent.changeText(await screen.findByLabelText("New name"), text);
+    await fireEvent.press(screen.getByRole("button", { name: "Review the new name" }));
+  }
+
+  async function opened(server: ReturnType<typeof listServer>) {
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(server.gets()).toBe(2)); // the load, then the hub's catch-up
+  }
+
+  test("whoever started it: the new name confirmed first; one update keyed by its operation ID; the list read again", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    await renaming("  Sunday shop ");
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+    expect(screen.getByLabelText(/^Check before saving: Rename Saturday shop to Sunday shop\. Everyone in the group will see the new name\. Its items, shops and history stay as they are, and no money moves\.$/)).toBeTruthy();
+    expect(server.updates()).toHaveLength(0);
+
+    await fireEvent.press(await confirmRename());
+    expect(await screen.findByRole("header", { name: "Sunday shop" })).toBeTruthy();
+    expect(screen.getByText("Renamed: Sunday shop.")).toBeTruthy();
+    expect(server.updates()).toHaveLength(1);
+    const [call] = server.updates();
+    expect(call!.body).toEqual({ id: expect.any(String), version: 7, title: "Sunday shop" });
+    expect(call!.headers.get("Idempotency-Key")).toBe(call!.body.id);
+    await waitFor(() => expect(server.gets()).toBe(3)); // read again after the ledger's answer
+    expect(names()).toEqual(["Milk", "Eggs"]);
+    expect(server.groupGets()).toBe(0); // its creator needs no group read to know they may
+    await waitFor(async () => expect((await readCache<{ title: string }>("alice", listCacheName(G, P)))?.data.title).toBe("Sunday shop"));
+  });
+
+  test.each<[string, string | null, string | null, boolean]>([
+    ["Bob started it", BOB, null, false],
+    ["nobody is named as starting it", null, null, false],
+    ["Bob started it and coordinates", BOB, BOB, false],
+    ["Bob started it and I coordinate", BOB, ME, true],
+    ["nobody is named as starting it and I coordinate", null, ME, true],
+  ])("%s: offered only to its creator or the group's coordinator", async (_, creator, coordinator, offered) => {
+    const server = listServer();
+    if (creator) server.state.activity = [started(creator)];
+    server.state.coordinator = coordinator;
+    await mount(server);
+    await opened(server);
+    await waitFor(() => expect(server.groupGets()).toBeGreaterThan(0));
+    if (offered) {
+      expect(await screen.findByRole("button", { name: "Rename this list" })).toBeTruthy();
+      expect(close()).toBeTruthy();
+    } else {
+      await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+      expect(rename()).toBeNull();
+      expect(close()).toBeNull();
+    }
+  });
+
+  test("closing: that it can't be undone is said first; after, nothing more can be ticked, added, moved or shopped", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    await fireEvent.press(close()!);
+    expect(await screen.findByRole("header", { name: "Check before saving" })).toBeTruthy();
+    expect(screen.getByText("This can't be undone: a closed list can't be reopened or renamed.")).toBeTruthy();
+    expect(screen.getByText(/^Nothing more can be added, ticked, reordered or shopped\. Its items stay as they are/)).toBeTruthy();
+    expect(server.updates()).toHaveLength(0);
+
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: Close Saturday shop" }));
+    expect(await screen.findByText("This list is closed: nothing more can be added, ticked, reordered or shopped.")).toBeTruthy();
+    expect(screen.getByText("Closed: Saturday shop.")).toBeTruthy();
+    expect(server.updates().map((c) => c.body)).toEqual([{ id: expect.any(String), version: 7, closed: true }]);
+    expect(names()).toEqual(["Milk", "Eggs"]); // its items stay
+    expect(box("Milk")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Milk down" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Done shopping" })).toBeDisabled();
+    expect(rename()).toBeNull();
+    expect(close()).toBeNull();
+    await fireEvent.press(box("Milk"));
+    expect(itemPatches(server)).toHaveLength(0);
+  });
+
+  test("a name that's blank, over 120 characters or the one it has is refused before anything is sent; 120 is fine", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    await renaming("   ");
+    expect(await screen.findByText(MANAGE_MESSAGES.title)).toBeTruthy();
+    for (const [text, why] of [["x".repeat(121), MANAGE_MESSAGES.title], [" Saturday shop ", MANAGE_MESSAGES.same]] as const) {
+      await fireEvent.changeText(screen.getByLabelText("New name"), text);
+      expect(screen.queryByText(why)).toBeNull();
+      await fireEvent.press(screen.getByRole("button", { name: "Review the new name" }));
+      expect(await screen.findByText(why)).toBeTruthy();
+    }
+    await fireEvent.changeText(screen.getByLabelText("New name"), "y".repeat(120));
+    await fireEvent.press(screen.getByRole("button", { name: "Review the new name" }));
+    expect(await screen.findByRole("button", { name: `Confirm: Rename Saturday shop to ${"y".repeat(120)}` })).toBeTruthy();
+    expect(server.updates()).toHaveLength(0);
+  });
+
+  test("a lost reply: only the very same change goes again, nothing else on the list goes meanwhile, and it's renamed once", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    server.state.loseNextReply = true;
+    await renaming("Sunday shop");
+    await fireEvent.press(await confirmRename());
+    expect(await screen.findByText(MANAGE_MESSAGES.uncertain)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Close the review" }));
+    expect(screen.getByText("Your change is waiting for an answer.")).toBeTruthy();
+    expect(box("Milk")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Move Milk down" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Done shopping" })).toBeDisabled();
+    expect(rename()).toBeDisabled();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Check the change waiting for an answer" }));
+    expect(screen.queryByRole("button", { name: "Confirm: Rename Saturday shop to Sunday shop" })).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same change again" }));
+    expect(await screen.findByRole("header", { name: "Sunday shop" })).toBeTruthy();
+    expect(server.updates()).toHaveLength(2);
+    const [first, second] = server.updates();
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.version).toBe(8); // renamed once
+    expect(screen.queryByText("Your change is waiting for an answer.")).toBeNull();
+    await waitFor(() => expect(box("Milk")).not.toBeDisabled());
+  });
+
+  test("ticks still to sync, or a shop open, hold it back", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await fireEvent.press(box("Milk"));
+    expect(await screen.findByText(MANAGE_MESSAGES.ticks)).toBeTruthy();
+    expect(rename()).toBeDisabled();
+    expect(close()).toBeDisabled();
+    await act(async () => release());
+    await waitFor(() => expect(rename()).not.toBeDisabled());
+
+    await fireEvent.press(screen.getByRole("button", { name: "Done shopping" }));
+    expect(await screen.findByLabelText("Total paid")).toBeTruthy();
+    expect(rename()).toBeDisabled();
+    expect(screen.getByText(MANAGE_MESSAGES.held)).toBeTruthy();
+    expect(server.updates()).toHaveLength(0);
+  });
+
+  test("the list changed between the review and the confirm: nothing sent; confirmed again against the new one", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    await renaming("Sunday shop");
+    await confirmRename();
+    server.state.items.push({ ...server.state.items[0]!, id: BREAD, text: "Bread", position: 2 });
+    server.state.version = 8;
+    await act(async () => hub.connections[0]!.emit("PlanChanged", { groupId: G, version: 8 }));
+    expect(await screen.findByRole("checkbox", { name: "Bread" })).toBeTruthy();
+    await fireEvent.press(await confirmRename());
+    expect(await screen.findByText(MANAGE_MESSAGES.stale)).toBeTruthy();
+    expect(server.updates()).toHaveLength(0);
+    expect(screen.getByLabelText("New name").props.value).toBe("Sunday shop"); // back to the name as typed
+    await fireEvent.press(screen.getByRole("button", { name: "Review the new name" }));
+    await fireEvent.press(await confirmRename());
+    expect(await screen.findByRole("header", { name: "Sunday shop" })).toBeTruthy();
+    expect(server.updates().map((c) => c.body.version)).toEqual([8]);
+  });
+
+  test("someone changed it first on the ledger: not saved, read again, and a second confirm is a new operation", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    await renaming("Sunday shop");
+    server.state.version = 8; // unseen: no live update
+    await fireEvent.press(await confirmRename());
+    expect(await screen.findByText(MANAGE_MESSAGES.stale)).toBeTruthy();
+    await waitFor(() => expect(server.gets()).toBe(3));
+    expect(screen.getByRole("header", { name: "Saturday shop" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Review the new name" }));
+    await fireEvent.press(await confirmRename());
+    expect(await screen.findByRole("header", { name: "Sunday shop" })).toBeTruthy();
+    const [stale, fresh] = server.updates();
+    expect([stale!.body.version, fresh!.body.version]).toEqual([7, 8]);
+    expect(fresh!.body.id).not.toBe(stale!.body.id);
+  });
+
+  test("offline: nothing goes, and nothing new starts", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    await renaming("Sunday shop");
+    await confirmRename();
+    await disconnect();
+    await fireEvent.press(await confirmRename());
+    expect(await screen.findByText(MANAGE_MESSAGES.offline)).toBeTruthy();
+    expect(server.updates()).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Cancel" }));
+    expect(rename()).toBeDisabled();
+    expect(close()).toBeDisabled();
+    expect(screen.getByText(MANAGE_MESSAGES.offline)).toBeTruthy();
+  });
+
+  test("removed from the group meanwhile: the list is gone", async () => {
+    const server = mine();
+    await mount(server);
+    await opened(server);
+    await fireEvent.press(close()!);
+    server.state.member = false;
+    await fireEvent.press(await screen.findByRole("button", { name: "Confirm: Close Saturday shop" }));
+    expect(await screen.findByText("This list is no longer available.")).toBeTruthy();
+    expect(server.state.closed).toBe(false);
+  });
+
+  test("the next account never sees or sends the last one's waiting change", async () => {
+    const server = mine();
+    const { switchTo } = await mount(server);
+    await opened(server);
+    server.state.dropNextWrite = true;
+    await renaming("Sunday shop");
+    await fireEvent.press(await confirmRename());
+    expect(await screen.findByText(MANAGE_MESSAGES.uncertain)).toBeTruthy();
+
+    await switchTo("bob");
+    await screen.findByRole("checkbox", { name: "Milk" });
+    expect(screen.queryByText(MANAGE_MESSAGES.uncertain)).toBeNull();
+    expect(screen.queryByText("Your change is waiting for an answer.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send the same change again" })).toBeNull();
+    expect(server.updates()).toHaveLength(1);
+    expect(server.state.title).toBe("Saturday shop");
   });
 });

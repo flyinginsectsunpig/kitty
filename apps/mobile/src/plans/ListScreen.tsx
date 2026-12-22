@@ -1,4 +1,5 @@
 import { planResources, PlanRequestError, type PlanResourceDetail, type PlanWrite } from "@kitty/core";
+import { formatMoney } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
@@ -19,22 +20,33 @@ import { ListCheckout } from "./ListCheckout";
 import { blocked, createCheckoutSubmitter, type CheckoutReview } from "./listCheckoutModel";
 import { listAddSignal } from "./planActions";
 import type { PlanReactions } from "./planFeed";
+import { PlanManagement, usePlanManagement } from "./PlanManagement";
+import { creationOf, listManageContext, MANAGE_MESSAGES } from "./planManagementModel";
 import { planReactions } from "./PlannerKitty";
 import { PlanPeople } from "./PlanPeople";
 
-/** What the screen keeps of a list, on screen and on the phone: no prices, no activity, nothing about money. */
+/**
+ * What the screen keeps of a list, on screen and on the phone: no prices, no activity, nothing about money. Who the caller
+ * is, who started the list (from its own creation entry) and whether it's closed say who may rename or close it.
+ */
 type ListItemCopy = { id: string; text: string; quantity: number | null; position: number; ticked: boolean };
-type ListCopy = { version: number; title: string; items: ListItemCopy[] };
+type ListCopy = { version: number; title: string; items: ListItemCopy[]; meId: string | null; creatorId: string | null; closed: boolean };
 
 function copyOf(detail: PlanResourceDetail): ListCopy {
   const items = (detail.items ?? []).map(({ id, text, quantity, position, ticked }) => ({ id, text, quantity, position, ticked }));
-  return { version: detail.version, title: detail.plan.title, items: items.sort((a, b) => a.position - b.position) };
+  return {
+    version: detail.version, title: detail.plan.title, items: items.sort((a, b) => a.position - b.position), meId: detail.meId,
+    creatorId: creationOf(detail.plan.id, detail.activity)?.actorId ?? null, closed: detail.plan.closed === true,
+  };
 }
 
-const isCopy = (v: unknown): v is ListCopy => {
-  const c = v as ListCopy | null;
-  return typeof c === "object" && c !== null && Number.isInteger(c.version) && typeof c.title === "string" && Array.isArray(c.items);
-};
+/** A copy from the phone, or null; one saved before it kept who's who says nobody, and open. */
+function copyFrom(v: unknown): ListCopy | null {
+  const c = v as Partial<ListCopy> | null;
+  if (typeof c !== "object" || c === null || !Number.isInteger(c.version) || typeof c.title !== "string" || !Array.isArray(c.items)) return null;
+  const id = (s: unknown) => (typeof s === "string" && s.trim() !== "" ? s : null);
+  return { version: c.version!, title: c.title, items: c.items, meId: id(c.meId), creatorId: id(c.creatorId), closed: c.closed === true };
+}
 
 const kindOf = (e: unknown) => (e instanceof PlanRequestError ? e.kind : "network");
 const messageOf = (e: unknown) => (e instanceof PlanRequestError ? e.message : new PlanRequestError("network", 0, undefined, undefined).message);
@@ -45,6 +57,8 @@ const label = (item: ListItemCopy) => (item.quantity !== null && item.quantity >
  * and sync on reconnect, foreground or pull to refresh, shown as waiting until then. Adding, reordering and finishing
  * the shop need a connection. It stays live through the plan hub, re-reading on each change, and never shows an older
  * copy over a newer one. An item the ledger confirmed adding goes to `reactions` (the app's one queue by default), once.
+ * Whoever started the list, or the group's coordinator (read from the group), can rename it or close it for good
+ * (PlanManagement), never beside another change to it; a closed list takes no more ticks, items, moves or shops.
  * With `people`, it leads to the group's People page, without reading the group for it.
  */
 export function ListScreen(props: ListScreenProps) {
@@ -84,6 +98,8 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
   const adding = useRef<{ text: string; write: PlanWrite } | null>(null);
   const [shopping, setShopping] = useState(false);
   const [shopNote, setShopNote] = useState<string | null>(null);
+  const [leadId, setLeadId] = useState<string | null>(null);
+  const leads = useRef(0);
   const reachable = useRef(false);
   // One per screen, so a shop sent without an answer stays the one to send again, however often the form closes.
   const [submitter] = useState(() =>
@@ -111,6 +127,18 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
     void forgetList(groupId, planId).catch((e) => console.warn("list: couldn't forget it", e));
   }, [forgetList, groupId, planId]);
 
+  /** The group's coordinator, who may rename or close the list too: read from the group, never assumed, none when unread. */
+  const readLead = useCallback(async () => {
+    const request = ++leads.current;
+    const current = () => alive.current && request === leads.current;
+    try {
+      const reply = await ledger.GET("/groups/{groupId}", { params: { path: { groupId } } });
+      if (current()) setLeadId(typeof reply.data?.coordinatorMemberId === "string" ? reply.data.coordinatorMemberId : null);
+    } catch {
+      if (current()) setLeadId(null);
+    }
+  }, [ledger, groupId]);
+
   const load = useCallback(async () => {
     const request = ++latest.current;
     const current = () => alive.current && request === latest.current;
@@ -118,7 +146,9 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
       const detail = await plans.get(planId);
       if (!current()) return;
       if (detail.plan.kind !== "list") return goneNow();
-      accept(copyOf(detail), null);
+      const next = copyOf(detail);
+      // Only someone who didn't start it needs the group read to know whether they coordinate it.
+      if (accept(next, null) && (next.creatorId === null || next.creatorId !== next.meId)) void readLead();
     } catch (e) {
       if (!current()) return;
       const kind = kindOf(e);
@@ -126,10 +156,11 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
       if (kind === "network" && fromCache.current) return; // still offline: the note already says so
       const copy = kind === "network" && userKey ? await readCache<unknown>(userKey, cacheName).catch(() => null) : null;
       if (!current()) return;
-      if (copy && isCopy(copy.data) && accept(copy.data, copy.savedAt)) return;
+      const kept = copy ? copyFrom(copy.data) : null;
+      if (copy && kept && accept(kept, copy.savedAt)) return;
       setLoadError(messageOf(e));
     }
-  }, [plans, planId, userKey, cacheName, accept, goneNow]);
+  }, [plans, planId, userKey, cacheName, accept, goneNow, readLead]);
 
   // Keyed by account, group and list (ListScreen), so this runs once per screen: it starts from nothing.
   useEffect(() => {
@@ -175,6 +206,32 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
     setShopNote(`Shop recorded: ${shop.amountText} · ${shop.destination}${shop.budget === null ? "" : ` · Budget: ${shop.budget}`}.`);
   }, [accept]);
 
+  // Renaming or closing: only against a copy the ledger just gave, and never beside another write to the list. A shop open,
+  // sent or waiting, an add or move out, or ticks still to sync hold it back; while it's out or waiting, they all wait.
+  const pendingTicks = waiting.size;
+  const manage = usePlanManagement({
+    plans,
+    planId,
+    ctx: list && list.meId !== null && offlineSince === null
+      ? listManageContext({ planId, title: list.title, version: list.version, meId: list.meId, creatorId: list.creatorId, closed: list.closed }, leadId)
+      : null,
+    online: connected,
+    held: busy !== null || shopping || submitter.sending || submitter.pending !== null ? MANAGE_MESSAGES.held
+      : pendingTicks > 0 ? MANAGE_MESSAGES.ticks : null,
+    money: { format: formatMoney },
+    onBegin: () => {
+      setShopNote(null);
+      setActionError(null);
+    },
+    // Saved by the ledger's word: its answer straight away, then the list read again.
+    onDone: (detail) => {
+      accept(copyOf(detail), null);
+      void load();
+    },
+    onGone: goneNow,
+    onReload: () => void load(),
+  });
+
   const fail = (e: unknown) => {
     const kind = kindOf(e);
     if (kind === "forbidden" || kind === "not-found") return goneNow();
@@ -183,6 +240,7 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
   };
 
   const toggle = async (item: ListItemCopy) => {
+    if (list?.closed || manage.isBusy()) return;
     setActionError(null);
     const now = waiting.get(item.id) ?? item.ticked;
     try {
@@ -194,7 +252,8 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
 
   const add = async () => {
     const text = draft.trim();
-    if (!text || !list || busy) return;
+    if (!text || !list || busy || list.closed || manage.isBusy()) return;
+    manage.reset();
     // A retry of the same words resends the same write, so a lost reply can't add it twice.
     if (adding.current?.text !== text) adding.current = { text, write: plans.addItem(planId, { version: list.version, text }) };
     const { write } = adding.current;
@@ -220,7 +279,8 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
   };
 
   const move = async (index: number, by: -1 | 1) => {
-    if (!list || busy) return;
+    if (!list || busy || list.closed || manage.isBusy()) return;
+    manage.reset();
     const order = list.items.map((i) => i.id);
     const [moved] = order.splice(index, 1);
     if (moved === undefined) return;
@@ -264,12 +324,15 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
   }
 
   const note = listNotes[key];
-  const pendingCount = waiting.size;
+  const pendingCount = pendingTicks;
   const unanswered = submitter.pending !== null;
   const why = blocked({ connected, waitingTicks: pendingCount, ticked: list.items.filter((i) => i.ticked).length });
+  // A closed list takes no more changes; while a rename or close is out or waiting, nothing else on it goes either.
+  const shut = list.closed || manage.busy;
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <Text accessibilityRole="header" style={styles.title}>{list.title}</Text>
+      {list.closed && <Text style={styles.small}>{CLOSED}</Text>}
       {offlineSince !== null && <OfflineNote since={offlineSince} />}
       {offlineSince === null && !online && (
         <View style={styles.offline} accessibilityRole="alert">
@@ -308,14 +371,15 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
                     checked={ticked}
                     accessibilityLabel={pending ? `${label(item)}, waiting to sync` : label(item)}
                     onChange={() => void toggle(item)}
+                    disabled={shut}
                   />
                   {pending && <Text style={styles.small}>Waiting to sync</Text>}
                 </View>
-                <Mover label={`Move ${item.text} up`} glyph="↑" disabled={!connected || busy !== null || i === 0} onPress={() => void move(i, -1)} />
+                <Mover label={`Move ${item.text} up`} glyph="↑" disabled={!connected || busy !== null || shut || i === 0} onPress={() => void move(i, -1)} />
                 <Mover
                   label={`Move ${item.text} down`}
                   glyph="↓"
-                  disabled={!connected || busy !== null || i === list.items.length - 1}
+                  disabled={!connected || busy !== null || shut || i === list.items.length - 1}
                   onPress={() => void move(i, 1)}
                 />
               </View>
@@ -325,8 +389,8 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
       )}
 
       <Card>
-        <TextField label="New item" value={draft} onChangeText={setDraft} editable={connected} returnKeyType="done" onSubmitEditing={() => void add()} />
-        <Button title="Add" onPress={() => void add()} disabled={!connected || draft.trim() === ""} busy={busy === "add"} />
+        <TextField label="New item" value={draft} onChangeText={setDraft} editable={connected && !list.closed} returnKeyType="done" onSubmitEditing={() => void add()} />
+        <Button title="Add" onPress={() => void add()} disabled={!connected || shut || draft.trim() === ""} busy={busy === "add"} />
         {!connected && <Text style={styles.small}>Adding and reordering need a connection.</Text>}
         {connected && status === "offline" && <Text style={styles.small}>Live updates paused · pull to refresh</Text>}
       </Card>
@@ -350,13 +414,26 @@ function ListView({ groupId, planId, reactions = planReactions, people }: ListSc
       ) : (
         <Card>
           {shopNote && <Text style={styles.body} accessibilityLiveRegion="polite">{shopNote}</Text>}
-          <Button title="Done shopping" onPress={() => { setShopNote(null); setShopping(true); }} disabled={!unanswered && why !== null} />
+          <Button
+            title="Done shopping"
+            onPress={() => {
+              if (manage.isBusy()) return;
+              manage.reset();
+              setShopNote(null);
+              setShopping(true);
+            }}
+            disabled={manage.busy || (!unanswered && (why !== null || list.closed))}
+          />
           {unanswered ? <Text style={styles.small}>Your last shop is waiting for an answer.</Text> : why && <Text style={styles.small}>{why}</Text>}
         </Card>
       )}
+
+      <PlanManagement manage={manage} />
     </Screen>
   );
 }
+
+const CLOSED = "This list is closed: nothing more can be added, ticked, reordered or shopped.";
 
 function Mover({ label: name, glyph, disabled, onPress }: { label: string; glyph: string; disabled: boolean; onPress: () => void }) {
   const styles = useStyles();
