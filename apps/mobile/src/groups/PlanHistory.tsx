@@ -5,21 +5,28 @@ import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Loaded } from "../hooks/useLoad";
 import { useLedger } from "../ledger";
+import { useOffline } from "../offline/OfflineProvider";
+import { entryProof } from "../plans/PlanEvidence";
 
 /**
  * A group's plan history for Activity's Plans filter, read from the typed plan routes: the group's plans (GET /plans,
  * closed ones included while the ledger still lists them), then each one's own history (GET /plans/{planId}). Nothing is
  * written and nothing is made up: a line is an entry the ledger keeps, with the plan it belongs to. Plans never reach the
- * group's activity feed, so the two filters can't show the same thing twice.
+ * group's activity feed, so the two filters can't show the same thing twice. A payment the caller made or was paid says
+ * so, for its private proof (PlanEvidence).
  */
 
 type PlanEvent = PlanResourceDetail["activity"][number];
 type Part = ActivityLine["parts"][number];
 export type HistoryPeople = { members: readonly { id: string; displayName: string }[] };
 
-export type PlanHistoryEntry = { id: string; planId: string; date: string; line: ActivityLine };
-/** Newest day first; `missing` plans whose history couldn't be read this time. */
-export type PlanHistory = { entries: PlanHistoryEntry[]; missing: number };
+/** `proof`: the caller may see and attach this entry's private proof (entryProof). */
+export type PlanHistoryEntry = { id: string; planId: string; date: string; line: ActivityLine; proof: boolean };
+/**
+ * Newest day first; `missing` plans whose history couldn't be read this time. `groupId` and `user` are whose it was read
+ * for, so nothing in it is acted on for another group or account.
+ */
+export type PlanHistory = { groupId: string; user: string | null; entries: PlanHistoryEntry[]; missing: number };
 
 export const HISTORY_MESSAGES = {
   failed: "Couldn't load the plans' history. Try again in a moment.",
@@ -84,7 +91,7 @@ export const HISTORY_READS = 4;
  * Reads the group's plans, then each one's history, a few at a time; one that can't be read is counted, not guessed at.
  * Once `current` says the read is no longer wanted, no further history is asked for and the answer is null.
  */
-export async function readPlanHistory(ledger: LedgerClient, groupId: string, people: HistoryPeople, current: () => boolean = () => true): Promise<PlanHistory | null> {
+export async function readPlanHistory(ledger: LedgerClient, groupId: string, people: HistoryPeople, current: () => boolean = () => true): Promise<Omit<PlanHistory, "user"> | null> {
   const plans = planResources(ledger, groupId, randomUUID);
   const board = await plans.list();
   if (!current()) return null;
@@ -118,17 +125,18 @@ export async function readPlanHistory(ledger: LedgerClient, groupId: string, peo
     for (const e of detail.activity ?? []) {
       if (seen.has(e.id) || e.itemId !== detail.plan.id) continue;
       seen.add(e.id);
-      entries.push({ id: e.id, planId: detail.plan.id, date: e.date, line: planHistoryLine(e, detail.plan, ctx) });
+      entries.push({ id: e.id, planId: detail.plan.id, date: e.date, line: planHistoryLine(e, detail.plan, ctx), proof: entryProof(e, detail.plan.id, detail.meId) });
     }
   });
   // The ledger lists each plan's newest first; across plans, by day (a stable sort keeps each plan's own order).
   entries.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0));
-  return { entries, missing };
+  return { groupId, entries, missing };
 }
 
 /** The history, read each time `wanted` turns true and again on `reload`; only the newest read lands. */
 export function usePlanHistory(groupId: string, people: HistoryPeople, wanted: boolean): Loaded<PlanHistory> {
   const ledger = useLedger();
+  const { userKey } = useOffline();
   const [state, setState] = useState<Omit<Loaded<PlanHistory>, "reload">>({ data: null, error: null, notFound: false, loading: false });
   const latest = useRef(0); // a newer read, or none being wanted any more, stops the one before from asking for more
   useEffect(
@@ -146,13 +154,13 @@ export function usePlanHistory(groupId: string, people: HistoryPeople, wanted: b
     setState((s) => ({ ...s, loading: true, error: null }));
     try {
       const data = await readPlanHistory(ledger, groupId, peopleNow.current, current);
-      if (data && current()) setState({ data, error: null, notFound: false, loading: false });
+      if (data && current()) setState({ data: { ...data, user: userKey }, error: null, notFound: false, loading: false });
     } catch (e) {
       if (!current()) return;
       if (e instanceof PlanRequestError && e.kind === "not-found") setState((s) => ({ ...s, notFound: true, loading: false }));
       else setState((s) => ({ ...s, error: e instanceof PlanRequestError ? e.message : HISTORY_MESSAGES.failed, loading: false }));
     }
-  }, [ledger, groupId]);
+  }, [ledger, groupId, userKey]);
 
   // Opening the filter reads it afresh (again after Group activity); closing it, another group or leaving the screen
   // supersedes whatever was still being read.

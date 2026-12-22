@@ -332,6 +332,22 @@ describe("showing a plan", () => {
     expect(screen.getByText("Nothing recorded yet.")).toBeTruthy();
   });
 
+  test("a bill's invoices, and proof only for my own payments on it, are offered; nothing is read for them unasked", async () => {
+    const server = planServer(bill({ usedMinor: 80000, remainingMinor: 44000 }));
+    server.state.activity = [
+      event({ itemId: BILL, action: "pay", actorId: ME, amountMinor: 50000, date: "2026-12-05" }),
+      event({ itemId: BILL, action: "pay", actorId: BOB, amountMinor: 30000, date: "2026-12-04" }),
+      event({ itemId: POT, action: "pay", actorId: ME, amountMinor: 1000, date: "2026-12-03" }), // not this plan's
+    ];
+    await mount(server);
+    await opened(server, "Electricity");
+    expect(screen.getByRole("header", { name: "Documents" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Invoices" })).toBeTruthy();
+    const proof = screen.getAllByRole("button").map((b) => String(b.props.accessibilityLabel)).filter((l) => l.startsWith("Supporting proof"));
+    expect(proof).toEqual([`Supporting proof, You paid ${R(50000)}, 5 Dec 2026`]);
+    expect(server.calls.filter((c) => c.path.includes("/documents/"))).toEqual([]);
+  });
+
   test("a budget: what the ledger counted against its limit, what's left out, and nothing to add or pay", async () => {
     await mount(planServer(budget(), { missingRates: 2 }));
     expect(await screen.findByRole("header", { name: "Groceries" })).toBeTruthy();
@@ -1010,10 +1026,10 @@ describe("claiming and releasing a bill", () => {
     expect(server.posts().map((c) => c.body.action)).toEqual(["release"]);
   });
 
-  test("a paid bill offers no claim", async () => {
+  test("a paid bill offers no claim, only its invoices", async () => {
     await mount(planServer(bill({ usedMinor: 124000, remainingMinor: 0, closed: true })));
     expect(await screen.findByLabelText(`Electricity, Paid, ${R(124000)} paid`)).toBeTruthy();
-    expect(screen.queryAllByRole("button")).toEqual([]);
+    expect(screen.getAllByRole("button")).toEqual([screen.getByRole("button", { name: "Invoices" })]);
   });
 
   test("a pot offers no claim", async () => {

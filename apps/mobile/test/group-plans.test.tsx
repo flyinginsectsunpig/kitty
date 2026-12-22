@@ -4,7 +4,7 @@ import { localToday, type PlanResource } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { Text } from "react-native";
+import { Alert, Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Activity from "../src/app/(app)/groups/[id]/activity";
 import Overview from "../src/app/(app)/groups/[id]/index";
@@ -366,6 +366,40 @@ describe("Activity's Plans filter", () => {
 
   const detailOf = (plan: PlanResource, activity: unknown[]) =>
     json(200, { version: 7, currency: "ZAR", month: "2026-12", meId: ME, plan, activity, missingRates: 0, items: null });
+
+  test("proof only on my own payment and what was paid to me, read only when asked, and asked who sees it before anything goes", async () => {
+    const paidByMe = event("7", POWER, "pay", ME, 40000, 0);
+    const paidToMe = event("8", TRIP, "refund", SAM, 5000, 0, { memberId: ME });
+    const { client, calls } = history({
+      [`GET /groups/${G}/plans/${POWER}`]: () => detailOf(power, [paidByMe, ...histories[POWER]!]),
+      [`GET /groups/${G}/plans/${TRIP}`]: () => detailOf(away, [paidToMe, ...histories[TRIP]!]),
+      [`GET /groups/${G}/documents/entry/${paidByMe.id}`]: () =>
+        json(200, { version: 0, canUpload: true, canRespond: false, recipientId: null, status: "pending", responseVersion: 0, documents: [] }),
+    });
+    const alert = jest.spyOn(Alert, "alert").mockImplementation(() => {});
+    try {
+      await renderApp(routes, client, `/groups/${G}/activity`);
+      await shown();
+      await choosePlans();
+      await waitFor(() => expect(now()).toHaveLength(7));
+      const mine = `You paid ${R(40000)} for Electricity, Today`;
+      const proof = () => screen.queryAllByRole("button").map((b) => String(b.props.accessibilityLabel)).filter((l) => /^(Supporting proof|Refresh documents), /.test(l));
+      // Not Sam's payment, nor my reversed contribution.
+      expect(proof()).toEqual([`Supporting proof, ${mine}`, `Supporting proof, Sam refunded ${R(5000)} to you from Weekend away, Today`]);
+      const documents = () => calls.filter((c) => c.path.includes("/documents/")).map((c) => `${c.method} ${c.path}`);
+      expect(documents()).toEqual([]);
+
+      await fireEvent.press(screen.getByRole("button", { name: `Supporting proof, ${mine}` }));
+      expect(await screen.findByText("No files to show.")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: `Share receipt with group, ${mine}` })).toBeNull();
+      await fireEvent.press(screen.getByRole("button", { name: `Attach proof, ${mine}` }));
+      expect(alert).toHaveBeenCalledWith("Upload for you only?", expect.any(String), expect.any(Array));
+      expect(documents()).toEqual([`GET /groups/${G}/documents/entry/${paidByMe.id}`]);
+      expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+    } finally {
+      alert.mockRestore();
+    }
+  });
   const board = (plans: PlanResource[]) =>
     json(200, { version: 7, currency: "ZAR", month: "2026-12", household: false, coordinatorId: null, meId: ME, plans, missingRates: 0 });
   /** More plans than are read at once, each with one payment today: only the ledger's order tells their entries apart. */

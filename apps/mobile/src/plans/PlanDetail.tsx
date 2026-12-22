@@ -62,6 +62,7 @@ import {
   type ActionReview,
   type DetailContext,
 } from "./planActions";
+import { BillInvoices, EntryProof } from "./PlanEvidence";
 import { localDay, type PlanReactions } from "./planFeed";
 import { planReactions, PotBar } from "./PlannerKitty";
 import { PlanPeople } from "./PlanPeople";
@@ -107,7 +108,8 @@ export type PlanDetailProps = {
 /**
  * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
  * pledging, spending what the caller holds or paying, claiming or releasing a bill, and confirming an estimated bill's total,
- * where the ledger allows it. Online only: nothing is kept on the phone or queued. It stays live
+ * where the ledger allows it. A bill's invoices, and proof for the caller's own payments in its history, are a tap away
+ * (PlanEvidence). Online only: nothing is kept on the phone or queued. It stays live
  * through the plan hub and never shows an older copy over a newer one. Each save the ledger confirms goes to `reactions`
  * once, for Kitty to react to on the feed. With `onPeople`, it says who's in the group, from the group it already read,
  * and leads to the group's People page.
@@ -491,6 +493,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   // Any write out or waiting holds every other one back.
   const held = waiting !== null || claimWaiting !== null || finaliseWaiting !== null || sending || claimSending || finaliseSending;
   const preview = draft ? sharePreview(ctx, draft, money) : null;
+  const entries = new Map(ctx.activity.map((e) => [e.id, e]));
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
@@ -681,15 +684,26 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
         </Card>
       )}
 
+      {view.kind === "bill" && (
+        <Card>
+          <Text accessibilityRole="header" style={styles.heading}>Documents</Text>
+          <BillInvoices groupId={groupId} plan={ctx.plan} />
+        </Card>
+      )}
+
       <Card>
         <Text accessibilityRole="header" style={styles.heading}>History</Text>
         {view.history.length === 0 ? (
           <Text style={styles.small}>Nothing recorded yet.</Text>
         ) : (
           view.history.map((h) => (
-            <View key={h.id} style={styles.entry} accessible accessibilityLabel={h.label}>
-              <Text style={[styles.body, h.reversed && styles.reversed]}>{h.text}</Text>
-              <Text style={styles.small}>{[h.date, h.reversed ? "Reversed" : null].filter(Boolean).join(" · ")}</Text>
+            <View key={h.id} style={styles.field}>
+              <View style={styles.entry} accessible accessibilityLabel={h.label}>
+                <Text style={[styles.body, h.reversed && styles.reversed]}>{h.text}</Text>
+                <Text style={styles.small}>{[h.date, h.reversed ? "Reversed" : null].filter(Boolean).join(" · ")}</Text>
+              </View>
+              {/* Its proof beside it, not inside it, so each button is reached on its own. */}
+              {entries.has(h.id) && <EntryProof groupId={groupId} planId={ctx.plan.id} meId={ctx.meId} entry={entries.get(h.id)!} about={h.label} />}
             </View>
           ))
         )}

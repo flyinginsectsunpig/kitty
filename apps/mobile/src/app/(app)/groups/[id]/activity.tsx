@@ -6,6 +6,7 @@ import { ErrorBanner } from "../../../../components/ErrorBanner";
 import { Icon, type IconName } from "../../../../components/Icon";
 import { Card, LoadState } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
+import { Documents } from "../../../../groups/Documents";
 import { GroupPage } from "../../../../groups/GroupPage";
 import { ListCard } from "../../../../groups/ListCard";
 import { HISTORY_MESSAGES, usePlanHistory } from "../../../../groups/PlanHistory";
@@ -13,6 +14,7 @@ import { useLoad } from "../../../../hooks/useLoad";
 import { usePullToRefresh } from "../../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../../ledger";
+import { useOffline } from "../../../../offline/OfflineProvider";
 import { font, makeStyles, SNUG, space, useColors } from "../../../../theme";
 
 const ICONS: Record<ActivityIcon, IconName> = {
@@ -38,6 +40,7 @@ export default function ActivityScreen() {
   const styles = useStyles();
   const ledger = useLedger();
   const { group, me } = useGroup();
+  const { userKey } = useOffline();
   const [show, setShow] = useState<Show>("all");
   const people = { meUserId: me.userId, members: group.members };
   const feed = useLoad(
@@ -61,7 +64,15 @@ export default function ActivityScreen() {
           node: (
             <ListCard>
               {d.items.map((e) => (
-                <Row key={e.id} line={e.line} />
+                <View key={e.id}>
+                  <Row line={e.line} />
+                  {/* Proof only for this group's history as read for whoever is signed in now. */}
+                  {e.proof && history.data?.groupId === group.id && history.data.user === userKey && (
+                    <View style={styles.proof}>
+                      <Documents groupId={group.id} kind="entry" parentId={e.id} about={`${words(e.line)}, ${d.title}`} />
+                    </View>
+                  )}
+                </View>
               ))}
             </ListCard>
           ),
@@ -126,6 +137,8 @@ export default function ActivityScreen() {
   );
 }
 
+const words = (line: ActivityLine) => line.parts.map((p) => p.text).join("");
+
 /** What happened, with the face of who did it and a small icon for what. A plan's entries have a day, not a time. */
 function Row({ line, time }: { line: ActivityLine; time?: string }) {
   const styles = useStyles();
@@ -171,6 +184,7 @@ const useStyles = makeStyles((c) => ({
   // The card's own colour around it cuts it out of the face.
   badge: { position: "absolute", right: -5, bottom: -5, width: 22, height: 22, borderRadius: 11, borderWidth: 2, borderColor: c.card, backgroundColor: c.subtle, alignItems: "center", justifyContent: "center" },
   grow: { flex: 1, gap: 2 },
+  proof: { paddingHorizontal: 14, paddingBottom: space.md },
   text: { fontSize: font.sm + 1, lineHeight: 21, color: c.text },
   strong: { fontWeight: "600" },
   small: { fontSize: 13, color: c.muted },
