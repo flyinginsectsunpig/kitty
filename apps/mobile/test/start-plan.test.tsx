@@ -6,7 +6,9 @@ import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Members from "../src/app/(app)/groups/[id]/members";
 import { PEOPLE_MESSAGES, peopleLabel } from "../src/plans/PlanPeople";
 import { PlansScreen } from "../src/plans/PlansScreen";
-import { ASK_NOTE, ESTIMATE_NOTE, MESSAGES, MONTHLY_NOTE } from "../src/plans/startPlanModel";
+import {
+  ASK_NOTE, CATEGORY_HINT, categoryName, countingNote, ESTIMATE_NOTE, MESSAGES, MONTHLY_NOTE, PLAN_CATEGORIES, type PlanCategory, type StartKind,
+} from "../src/plans/startPlanModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
@@ -214,11 +216,22 @@ async function openCards() {
   await screen.findByRole("header", { name: "What are we planning?" });
 }
 
-/** Picks a card and fills in its sheet: the name, then the group (by its name, or "New group"), then anything else. */
-async function fill(card: string, name: string, group: string | null, more: (() => Promise<void>) | null = null) {
+/** The category each test's person picks for its kind of plan, unless a test picks another. */
+const PICKED: Record<StartKind, PlanCategory> = { pot: "transport", budget: "groceries", bill: "utilities", list: "groceries" };
+const kindOf = (card: string) => card.split(":")[0]!.toLowerCase() as StartKind;
+/** The summary's category lines, as read out: what it is, and what that does to the budgets. */
+const counted = (kind: StartKind, category = PICKED[kind], period: "monthly" | "until" = "monthly") =>
+  `Category: ${categoryName(category)}. ${countingNote(kind, category, period)}.`;
+
+/**
+ * Picks a card and fills in its sheet: the name, then the group (by its name, or "New group"), then its category (the
+ * kind's usual pick, another, or none when null), then anything else.
+ */
+async function fill(card: string, name: string, group: string | null, more: (() => Promise<void>) | null = null, category: PlanCategory | null = PICKED[kindOf(card)]) {
   await fireEvent.press(screen.getByRole("button", { name: card, ...hidden }));
   await fireEvent.changeText(await screen.findByLabelText("Name"), name);
   if (group !== null) await fireEvent.press(await screen.findByRole("radio", { name: group }));
+  if (category !== null) await fireEvent.press(screen.getByRole("radio", { name: categoryName(category) }));
   if (more) await more();
 }
 
@@ -295,7 +308,7 @@ describe("an existing group", () => {
       await fireEvent.changeText(screen.getByLabelText("Target (optional)"), "1500");
     });
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. ${counted("pot")} In Flat 4 (ZAR).`))).toBeTruthy();
     expect(server.reads(`/groups/${FLAT}/plans`)).toBe(1); // the board's version, read just now
     expect(server.posts()).toHaveLength(0); // nothing sent before it's confirmed
     const feedReads = server.reads("/me/plans");
@@ -310,7 +323,9 @@ describe("an existing group", () => {
     expect(app.getPathname()).toBe("/plans");
     const [post] = server.posts();
     expect(post!.path).toBe(`/groups/${FLAT}/plans`);
-    expect(post!.body).toEqual({ kind: "pot", title: "Weekend away", targetMinor: 150000, dueOn: null, monthly: false, estimated: false, version: 4, id: post!.body.id });
+    expect(post!.body).toEqual({
+      kind: "pot", title: "Weekend away", category: "transport", targetMinor: 150000, dueOn: null, monthly: false, estimated: false, version: 4, id: post!.body.id,
+    });
     expect(post!.headers.get("Idempotency-Key")).toBe(post!.body.id);
     expect(server.posts()).toHaveLength(1);
     expect(server.state.applied).toHaveLength(1);
@@ -326,7 +341,7 @@ describe("an existing group", () => {
       expect(screen.getByRole("radio", { name: "Every month", selected: true })).toBeTruthy();
     });
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Budget · Groceries. Limit ${R(300000)} a month, from this month. In 17 Acacia Rd (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Budget · Groceries. Limit ${R(300000)} a month, from this month. ${counted("budget")} In 17 Acacia Rd (ZAR).`))).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Groceries in 17 Acacia Rd" }));
     expect((await screen.findByTestId("plan-dealt")).props.accessibilityLabel).toBe("Budget Groceries dealt to the Fridge, 17 Acacia Rd. Opening it.");
     expect(await screen.findByRole("header", { name: "Groceries" }, { timeout: 3000 })).toBeTruthy();
@@ -334,9 +349,40 @@ describe("an existing group", () => {
     expect(screen.queryByText("Planning board")).toBeNull(); // the retired board is never where a new plan opens
     expect(app.getPathname()).toBe("/board");
     const d = new Date();
-    expect(server.posts()[0]!.body).toMatchObject({ kind: "budget", targetMinor: 300000, budgetPeriod: "monthly", budgetEndsOn: null, version: 9,
+    expect(server.posts()[0]!.body).toMatchObject({ kind: "budget", category: "groceries", targetMinor: 300000, budgetPeriod: "monthly", budgetEndsOn: null, version: 9,
       month: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}` });
     expect(server.posts()[0]!.body).not.toHaveProperty("dueOn");
+  }, slow);
+
+  test("the category is the person's own pick: none to start, even named Groceries; asked for before anything is read; its counting said and sent", async () => {
+    const server = startServer();
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill("Budget: Keep spending in check", "Groceries", "17 Acacia Rd", () => fireEvent.changeText(screen.getByLabelText("Limit"), "3000"), null);
+    expect(screen.getByText("What's it for? (category)")).toBeTruthy();
+    for (const c of PLAN_CATEGORIES) expect(screen.getByRole("radio", { name: categoryName(c), selected: false })).toBeTruthy();
+    expect(screen.getByText(CATEGORY_HINT)).toBeTruthy();
+    await review();
+    expect(await screen.findByText(MESSAGES.category)).toBeTruthy();
+    expect(server.reads(`/groups/${HOME}/plans`)).toBe(0); // refused before anything is read or sent
+    expect(server.posts()).toHaveLength(0);
+
+    // Picked: what it counts is said under it, a monthly budget's apart from an until one's.
+    await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
+    expect(screen.getByRole("radio", { name: "Groceries", selected: true })).toBeTruthy();
+    expect(screen.getByText(countingNote("budget", "groceries"))).toBeTruthy();
+    await fireEvent.press(screen.getByRole("radio", { name: "Until a date" }));
+    expect(screen.getByText(countingNote("budget", "groceries", "until"))).toBeTruthy();
+    await fireEvent.press(screen.getByRole("radio", { name: "Every month" }));
+    await review();
+    expect(await screen.findByText("Category: Groceries")).toBeTruthy();
+    expect(screen.getByText(countingNote("budget", "groceries"))).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Groceries in 17 Acacia Rd" }));
+    expect(await screen.findByRole("header", { name: "Groceries" }, { timeout: 3000 })).toBeTruthy();
+    expect(server.posts()).toHaveLength(1);
+    expect(server.posts()[0]!.body).toMatchObject({ kind: "budget", title: "Groceries", category: "groceries", budgetPeriod: "monthly" });
+    expect(screen.getByLabelText("Category: Groceries")).toBeTruthy(); // as the ledger made it
   }, slow);
 
   test("a group's Start a plan: the cards with that group chosen, its currency at once, one create there once confirmed", async () => {
@@ -354,7 +400,7 @@ describe("an existing group", () => {
     expect(await screen.findByRole("header", { name: "Electricity" }, { timeout: 3000 })).toBeTruthy();
     expect(app.getPathname()).toBe("/plans");
     expect(server.posts().map((p) => p.path)).toEqual([`/groups/${HOME}/plans`]);
-    expect(server.posts()[0]!.body).toMatchObject({ kind: "bill", title: "Electricity", targetMinor: 124000, version: 9 });
+    expect(server.posts()[0]!.body).toMatchObject({ kind: "bill", title: "Electricity", category: "utilities", targetMinor: 124000, version: 9 });
   }, slow);
 
   test("checked in the group's currency before anything is sent", async () => {
@@ -398,7 +444,8 @@ describe("a new group with it", () => {
       await fireEvent.press(screen.getByRole("radio", { name: "EUR" }));
     });
     await review();
-    expect(await screen.findByLabelText("Check before starting: List · Saturday shop. A shared list: no money changes hands. In a new group: Flat 4 · Household · Fridge · EUR.")).toBeTruthy();
+    expect(await screen.findByLabelText(`Check before starting: List · Saturday shop. A shared list: no money changes hands. ${counted("list")} `
+      + "In a new group: Flat 4 · Household · Fridge · EUR.")).toBeTruthy();
     expect(server.posts()).toHaveLength(0);
 
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Saturday shop in the new group Flat 4" }));
@@ -412,7 +459,7 @@ describe("a new group with it", () => {
     if (post === undefined) throw new Error("the start was never sent");
     const { body, headers } = post;
     expect(body.group).toEqual({ name: "Flat 4", baseCurrency: "EUR", kind: "household", id: body.group.id });
-    expect(body.plan).toEqual({ kind: "list", title: "Saturday shop", monthly: false, estimated: false, id: body.plan.id, version: 0 });
+    expect(body.plan).toEqual({ kind: "list", title: "Saturday shop", category: "groceries", monthly: false, estimated: false, id: body.plan.id, version: 0 });
     expect(headers.get("Idempotency-Key")).toBe(body.group.id);
     expect(announced).toEqual(["List started: Saturday shop, in Flat 4."]);
   }, slow);
@@ -454,7 +501,9 @@ describe("a pot's ask of each person", () => {
     expect(screen.getByLabelText(ASK).props.value).toBe(R(250000));
     await fireEvent.changeText(screen.getByLabelText(ASK), "3000");
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Cape Town trip. Target ${R(1200000)}. Asked of each person ${R(300000)}. ${ASK_NOTE}. In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(
+      `Check before starting: Pot · Cape Town trip. Target ${R(1200000)}. Asked of each person ${R(300000)}. ${ASK_NOTE}. ${counted("pot")} In Flat 4 (ZAR).`,
+    ))).toBeTruthy();
     expect(screen.getByText(plain(`Target ${R(1200000)}`))).toBeTruthy();
     expect(screen.getByText(plain(`Asked of each person ${R(300000)}`))).toBeTruthy();
     expect(screen.getByText(ASK_NOTE)).toBeTruthy();
@@ -468,7 +517,8 @@ describe("a pot's ask of each person", () => {
     expect(server.posts()).toHaveLength(1);
     expect(post!.path).toBe(`/groups/${FLAT}/plans`);
     expect(post!.body).toEqual({
-      kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000, version: 4, id: post!.body.id,
+      kind: "pot", title: "Cape Town trip", category: "transport", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000,
+      version: 4, id: post!.body.id,
     });
     expect(server.state.applied).toHaveLength(1);
     // The plan as the ledger made it: asked of each person, nothing counted in, kept by its creator.
@@ -496,7 +546,7 @@ describe("a pot's ask of each person", () => {
     await fireEvent.changeText(screen.getByLabelText("Target (optional)"), "1500");
     await fireEvent.changeText(screen.getByLabelText(ASK), "   ");
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. ${counted("pot")} In Flat 4 (ZAR).`))).toBeTruthy();
     expect(screen.queryByText(ASK_NOTE)).toBeNull();
 
     // An ask typed on the pot, then a bill: it isn't shown, summarised or sent.
@@ -507,7 +557,8 @@ describe("a pot's ask of each person", () => {
     await fireEvent.changeText(await screen.findByLabelText("Amount"), "1240");
     expect(screen.queryByLabelText(ASK)).toBeNull();
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Weekend away. Amount ${R(124000)}. No due date. In Flat 4 (ZAR).`))).toBeTruthy();
+    // The pot's category stays as picked: a card changed never changes it for the person.
+    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Weekend away. Amount ${R(124000)}. No due date. ${counted("bill", "transport")} In Flat 4 (ZAR).`))).toBeTruthy();
     expect(screen.queryByText(ASK_NOTE)).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Weekend away in Flat 4" }));
     expect(await screen.findByRole("header", { name: "Weekend away" }, { timeout: 3000 })).toBeTruthy();
@@ -530,7 +581,8 @@ describe("a pot's ask of each person", () => {
     });
     await review();
     expect(await screen.findByLabelText(plain(
-      `Check before starting: Pot · Cape Town trip. Target ${EUR(1200000)}. Asked of each person ${EUR(300000)}. ${ASK_NOTE}. In a new group: Cape Town · Casual · Table · EUR.`,
+      `Check before starting: Pot · Cape Town trip. Target ${EUR(1200000)}. Asked of each person ${EUR(300000)}. ${ASK_NOTE}. ${counted("pot")} `
+      + "In a new group: Cape Town · Casual · Table · EUR.",
     ))).toBeTruthy();
     expect(screen.getByText("In EUR, the group's currency.")).toBeTruthy();
     expect(server.posts()).toHaveLength(0);
@@ -541,7 +593,8 @@ describe("a pot's ask of each person", () => {
     const { body, headers } = server.posts()[0]!;
     expect(body.group).toEqual({ name: "Cape Town", baseCurrency: "EUR", kind: "casual", id: body.group.id });
     expect(body.plan).toEqual({
-      kind: "pot", title: "Cape Town trip", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000, id: body.plan.id, version: 0,
+      kind: "pot", title: "Cape Town trip", category: "transport", targetMinor: 1200000, dueOn: null, monthly: false, estimated: false, askPerMemberMinor: 300000,
+      id: body.plan.id, version: 0,
     });
     expect(headers.get("Idempotency-Key")).toBe(body.group.id);
     expect(server.state.applied).toHaveLength(1);
@@ -577,7 +630,8 @@ describe("a household bill, monthly and estimated", () => {
     await pickDate("First due on", "2027-01-05");
     await review();
     expect(await screen.findByLabelText(plain(
-      `Check before starting: Bill · Electricity. Estimated ${R(124000)}. Every month, first due ${firstDue}. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. In 17 Acacia Rd (ZAR).`,
+      `Check before starting: Bill · Electricity. Estimated ${R(124000)}. Every month, first due ${firstDue}. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. ${counted("bill")} `
+      + "In 17 Acacia Rd (ZAR).",
     ))).toBeTruthy();
     expect(server.posts()).toHaveLength(0);
 
@@ -587,7 +641,9 @@ describe("a household bill, monthly and estimated", () => {
     expect(server.posts()).toHaveLength(1);
     const [post] = server.posts();
     expect(post!.path).toBe(`/groups/${HOME}/plans`);
-    expect(post!.body).toEqual({ kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true, version: 9, id: post!.body.id });
+    expect(post!.body).toEqual({
+      kind: "bill", title: "Electricity", category: "utilities", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true, version: 9, id: post!.body.id,
+    });
     expect(server.state.applied).toHaveLength(1);
     for (const fact of [`Estimated bill: ${R(124000)}`, "Repeats: Every month"]) expect(screen.getByLabelText(plain(fact))).toBeTruthy();
   }, slow);
@@ -605,10 +661,12 @@ describe("a household bill, monthly and estimated", () => {
     });
     expect(screen.queryByText(ESTIMATE_NOTE)).toBeNull();
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Water. Amount ${R(30000)}. No due date. In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Water. Amount ${R(30000)}. No due date. ${counted("bill")} In Flat 4 (ZAR).`))).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Water in Flat 4" }));
     expect(await screen.findByTestId("plan-dealt")).toBeTruthy();
-    expect(server.posts()[0]!.body).toEqual({ kind: "bill", title: "Water", targetMinor: 30000, dueOn: null, monthly: false, estimated: false, version: 4, id: server.posts()[0]!.body.id });
+    expect(server.posts()[0]!.body).toEqual({
+      kind: "bill", title: "Water", category: "utilities", targetMinor: 30000, dueOn: null, monthly: false, estimated: false, version: 4, id: server.posts()[0]!.body.id,
+    });
   }, slow);
 
   test("in a new Fridge: one /groups/with-plan; a lost reply goes again exactly as it was, and both are made once", async () => {
@@ -625,7 +683,8 @@ describe("a household bill, monthly and estimated", () => {
     });
     await review();
     expect(await screen.findByLabelText(plain(
-      `Check before starting: Bill · Electricity. Estimated ${R(124000)}. Every month, first due ${firstDue}. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. In a new group: Flat 4 · Household · Fridge · ZAR.`,
+      `Check before starting: Bill · Electricity. Estimated ${R(124000)}. Every month, first due ${firstDue}. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. ${counted("bill")} `
+      + "In a new group: Flat 4 · Household · Fridge · ZAR.",
     ))).toBeTruthy();
     server.state.drop = "after"; // it lands, and the reply is lost
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Electricity in the new group Flat 4" }));
@@ -638,7 +697,9 @@ describe("a household bill, monthly and estimated", () => {
     expect(server.posts().map((c) => c.path)).toEqual(["/groups/with-plan", "/groups/with-plan"]);
     expect(b!.body).toEqual(a!.body);
     expect(b!.headers.get("Idempotency-Key")).toBe(a!.headers.get("Idempotency-Key"));
-    expect(a!.body.plan).toEqual({ kind: "bill", title: "Electricity", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true, id: a!.body.plan.id, version: 0 });
+    expect(a!.body.plan).toEqual({
+      kind: "bill", title: "Electricity", category: "utilities", targetMinor: 124000, dueOn: "2027-01-05", monthly: true, estimated: true, id: a!.body.plan.id, version: 0,
+    });
     expect(a!.body.group).toEqual({ name: "Flat 4", baseCurrency: "ZAR", kind: "household", id: a!.body.group.id });
     expect(server.state.applied).toHaveLength(1);
   }, slow);
@@ -682,7 +743,7 @@ describe("when it goes wrong", () => {
     expect(screen.queryByRole("button", { name: "Send the same plan again" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "List: Shop together" })); // nothing new until it has an answer
     expect(await screen.findByRole("button", { name: "Send the same plan again" })).toBeTruthy();
-    expect(screen.getByLabelText(plain(`Check before starting: Bill · Electricity. Amount ${R(124000)}. No due date. In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(screen.getByLabelText(plain(`Check before starting: Bill · Electricity. Amount ${R(124000)}. No due date. ${counted("bill")} In Flat 4 (ZAR).`))).toBeTruthy();
 
     await fireEvent.press(screen.getByRole("button", { name: "Send the same plan again" }));
     expect(await screen.findByTestId("plan-dealt")).toBeTruthy();

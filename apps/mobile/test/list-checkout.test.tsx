@@ -28,6 +28,8 @@ const plansPath = `/groups/${G}/plans`;
 const checkoutPath = `${plansPath}/${P}/checkout`;
 const OFFLINE = "Couldn't reach Kitty. Check your connection, then try again.";
 const R = (minor: number) => formatMoney(minor, "ZAR");
+/** A groceries list's shop with no budget chosen, in a month with no monthly groceries budget. */
+const UNCOUNTED = "No budget chosen: it's Groceries spending, and no open monthly Groceries budget counts it this month.";
 /** Whitespace as the queries normalize it: the amount's no-break space is a plain one. */
 const plain = (text: string) => text.replace(/\s+/g, " ").trim();
 const d = new Date();
@@ -43,10 +45,13 @@ const plan = (over: Record<string, unknown>) => ({
   askLeftMinor: null, budgetPeriod: null, budgetEndsOn: null, ...over,
 });
 
-/** This month's groceries and a trip until today, both covering a shop today; an old month's and a closed one, neither. */
+/**
+ * This month's groceries and a transport budget for a trip until today, both covering a shop today; an old month's and a
+ * closed one, neither. The list is groceries.
+ */
 const budgets = () => [
   plan({ id: FOOD, kind: "budget", title: "Groceries", targetMinor: 300000, dueOn: MONTH, budgetPeriod: "monthly" }),
-  plan({ id: TRIP, kind: "budget", title: "Cape trip", targetMinor: 500000, dueOn: MONTH, budgetPeriod: "until", budgetEndsOn: TODAY }),
+  plan({ id: TRIP, kind: "budget", title: "Cape trip", category: "transport", targetMinor: 500000, dueOn: MONTH, budgetPeriod: "until", budgetEndsOn: TODAY }),
   plan({ id: OLD, kind: "budget", title: "Old food", targetMinor: 300000, dueOn: "2000-01-01", budgetPeriod: "monthly" }),
   plan({ id: SHUT, kind: "budget", title: "Shut food", targetMinor: 300000, dueOn: MONTH, budgetPeriod: "monthly", closed: true }),
 ];
@@ -89,7 +94,7 @@ function shopServer(kind = "standard") {
       id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind: state.kind, coordinatorMemberId: null, members: [member(ME, "Alice"), member(BOB, "Bob")],
     }),
     [`GET ${plansPath}`]: async () => reach() ?? json(200, {
-      version: state.version, currency: "ZAR", month: "2026-12", household: state.kind === "household", coordinatorId: null, meId: ME, missingRates: 0,
+      version: state.version, currency: "ZAR", month: TODAY.slice(0, 7), household: state.kind === "household", coordinatorId: null, meId: ME, missingRates: 0,
       plans: [plan({}), plan({ id: POT, kind: "pot", title: "Food kitty", custody: "holder", holderId: ME, usedMinor: 50000 }), ...state.budgets],
     }),
     [`GET ${plansPath}/${P}`]: async () => reach() ?? json(200, detail()),
@@ -281,8 +286,10 @@ describe("confirming", () => {
     expect(screen.getByText("1 unticked item stays on the list.")).toBeTruthy();
     // Labels are matched with whitespace normalized, so the amount's no-break space reads as a plain one.
     expect(
-      screen.getByLabelText("Check before recording: R 184,50 for Milk × 2, Eggs. Split equally between you and Bob. You paid. Everyone else owes you an equal share."),
+      screen.getByLabelText("Check before recording: R 184,50 for Milk × 2, Eggs. Split equally between you and Bob. "
+        + `${UNCOUNTED} You paid. Everyone else owes you an equal share.`),
     ).toBeTruthy();
+    expect(screen.getByText(UNCOUNTED)).toBeTruthy();
     expect(server.checkouts()).toHaveLength(0);
 
     await press(record);
@@ -490,6 +497,27 @@ describe("a budget", () => {
     expect(server.checkouts()[0]!.body.budgetId).toBeNull();
   });
 
+  test("says where the shop counts: by the list's category with none picked, the picked budget alone and as its category otherwise", async () => {
+    const server = shopServer();
+    server.state.budgets = budgets();
+    await open(server);
+    await screen.findByText("2 ticked items");
+    const byCategory = "No budget chosen: it's Groceries spending, so Groceries, this month's Groceries budget, counts it.";
+    expect(screen.getByText(byCategory)).toBeTruthy();
+    // An until budget counts only what's counted against it, filed under its own category, never the list's.
+    await fireEvent.press(screen.getByRole("radio", { name: "Cape trip" }));
+    expect(screen.getByText("Counts against Cape trip only, as Transport spending.")).toBeTruthy();
+    expect(screen.queryByText(byCategory)).toBeNull();
+    await total("184,50");
+    await press("Review");
+    expect(await screen.findByText("Counts against Cape trip only, as Transport spending.")).toBeTruthy();
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    // The tag is the budget's ID alone: the ledger files it under that budget's category.
+    expect(server.checkouts()[0]!.body).toMatchObject({ budgetId: TRIP });
+    expect(server.checkouts()[0]!.body).not.toHaveProperty("category");
+  });
+
   test("no budgets covering the date: nothing to pick", async () => {
     await open(shopServer());
     await screen.findByText("2 ticked items");
@@ -508,7 +536,7 @@ describe("a budget", () => {
     expect(await screen.findByText("Budget: Groceries")).toBeTruthy();
     expect(
       screen.getByLabelText(plain(`Check before recording: ${R(18450)} for Milk × 2, Eggs. Split equally between you and Bob. Budget: Groceries. `
-        + "You paid. Everyone else owes you an equal share.")),
+        + "Counts against Groceries only, as Groceries spending. You paid. Everyone else owes you an equal share.")),
     ).toBeTruthy();
     expect(server.checkouts()).toHaveLength(0);
 
@@ -583,7 +611,7 @@ describe("a household's split", () => {
     expect(screen.getByText("You paid. Everyone else owes you their share.")).toBeTruthy();
     expect(
       screen.getByLabelText(plain(`Check before recording: ${R(10001)} for Milk × 2, Eggs. Split by shares between you and Bob. `
-        + `You: ${R(6668)} · 2 shares. Bob: ${R(3333)} · 1 share. You paid. Everyone else owes you their share.`)),
+        + `You: ${R(6668)} · 2 shares. Bob: ${R(3333)} · 1 share. ${UNCOUNTED} You paid. Everyone else owes you their share.`)),
     ).toBeTruthy();
     expect(server.checkouts()).toHaveLength(0);
 

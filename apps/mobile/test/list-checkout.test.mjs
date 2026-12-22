@@ -5,7 +5,7 @@ import { describe, test } from "node:test";
 import { planResources } from "../../../packages/core/src/plan-resources.ts";
 import { previewSplit } from "../../../packages/money/src/split.ts";
 import {
-  blocked, budgetsFor, checkoutContext, covers, createCheckoutSubmitter, MAX_SHARES, MESSAGES, newDraft, review, shareLine, sharePreview,
+  blocked, budgetScope, budgetsFor, checkoutContext, covers, createCheckoutSubmitter, MAX_SHARES, MESSAGES, newDraft, review, shareLine, sharePreview,
   sharesText, stale, summary, withScan,
 } from "../src/plans/listCheckoutModel.ts";
 
@@ -75,7 +75,7 @@ const budget = (budgetId, title, over = {}) =>
 /** This month's groceries, a trip until the 10th, last month's, a closed one and one that ended before the shop. */
 const budgets = () => [
   budget(FOOD, "Groceries"),
-  budget(TRIP, "Cape trip", { budgetPeriod: "until", dueOn: "2026-11-01", budgetEndsOn: "2026-12-10" }),
+  budget(TRIP, "Cape trip", { category: "transport", budgetPeriod: "until", dueOn: "2026-11-01", budgetEndsOn: "2026-12-10" }),
   budget(NOVEMBER, "November food", { dueOn: "2026-11-01" }),
   budget(CLOSED, "Old groceries", { closed: true }),
   budget(ENDED, "Weekend away", { budgetPeriod: "until", dueOn: "2026-12-01", budgetEndsOn: "2026-12-04" }),
@@ -286,11 +286,33 @@ describe("a budget", () => {
 
   test("the group's open budgets, each with the dates it takes shops for", () => {
     assert.deepEqual(withBudgets().budgets, [
-      { id: FOOD, title: "Groceries", period: "monthly", startsOn: "2026-12-01", endsOn: null },
-      { id: TRIP, title: "Cape trip", period: "until", startsOn: "2026-11-01", endsOn: "2026-12-10" },
-      { id: NOVEMBER, title: "November food", period: "monthly", startsOn: "2026-11-01", endsOn: null },
-      { id: ENDED, title: "Weekend away", period: "until", startsOn: "2026-12-01", endsOn: "2026-12-04" },
+      { id: FOOD, title: "Groceries", category: "groceries", period: "monthly", startsOn: "2026-12-01", endsOn: null },
+      { id: TRIP, title: "Cape trip", category: "transport", period: "until", startsOn: "2026-11-01", endsOn: "2026-12-10" },
+      { id: NOVEMBER, title: "November food", category: "groceries", period: "monthly", startsOn: "2026-11-01", endsOn: null },
+      { id: ENDED, title: "Weekend away", category: "groceries", period: "until", startsOn: "2026-12-01", endsOn: "2026-12-04" },
     ]);
+    assert.deepEqual([withBudgets().category, withBudgets().month], ["groceries", "2026-12"], "the list's category, and the month the budgets are for");
+  });
+
+  test("where the shop counts, as the ledger counts it: a picked budget alone, as its category; otherwise by the list's category", () => {
+    const ctx = withBudgets();
+    const [food, trip] = ctx.budgets;
+    // Picked: counted against that budget only, filed under its category, which may not be the list's.
+    assert.equal(budgetScope(ctx, trip, DAY), "Counts against Cape trip only, as Transport spending.");
+    assert.equal(budgetScope(ctx, food, DAY), "Counts against Groceries only, as Groceries spending.");
+    // None picked: spending in the list's category, which this month's monthly budget for it counts; never an until one.
+    assert.equal(budgetScope(ctx, null, DAY), "No budget chosen: it's Groceries spending, so Groceries, this month's Groceries budget, counts it.");
+    const utilities = context({ detail: detail({ plan: resource({ category: "utilities" }) }), plans: plansList([pot(POT), ...budgets()]) });
+    assert.equal(budgetScope(utilities, null, DAY), "No budget chosen: it's Utilities spending, and no open monthly Utilities budget counts it this month.");
+    // Another month's budgets weren't read: said in general, never guessed.
+    assert.equal(budgetScope(ctx, null, "2026-11-15"), "No budget chosen: it's Groceries spending, so a monthly Groceries budget for that month counts it, if the group has one.");
+    // On the review and read out with it, the request carrying only the budget's ID as the tag.
+    const picked = shopFor({ budgetId: TRIP }, ctx);
+    assert.equal(picked.scope, "Counts against Cape trip only, as Transport spending.");
+    assert.match(summary(picked), /Budget: Cape trip\. Counts against Cape trip only, as Transport spending\. You paid/);
+    assert.equal(picked.request.budgetId, TRIP);
+    assert.ok(!("category" in picked.request), "the ledger takes the category from the budget");
+    assert.equal(shopFor({}, ctx).scope, budgetScope(ctx, null, DAY));
   });
 
   test("covers the shop's date as the ledger does: a monthly one its own month, an until one to its end inclusive", () => {
@@ -367,7 +389,8 @@ describe("a household's split", () => {
     ]);
     assert.deepEqual(shop.shares.map(shareLine), ["You: R 50,01 · 2 shares", "Bob: R 25,00 · 1 share", "Cat: R 25,00 · 1 share"]);
     assert.equal(summary(shop), "Check before recording: R 100,01 for Eggs, Milk × 2. Split by shares between you, Bob and Cat. "
-      + "You: R 50,01 · 2 shares. Bob: R 25,00 · 1 share. Cat: R 25,00 · 1 share. You paid. Everyone else owes you their share.");
+      + "You: R 50,01 · 2 shares. Bob: R 25,00 · 1 share. Cat: R 25,00 · 1 share. "
+      + "No budget chosen: it's Groceries spending, and no open monthly Groceries budget counts it this month. You paid. Everyone else owes you their share.");
   });
 
   test("leftover units go in the ledger's member order, not the order on screen", () => {

@@ -22,8 +22,11 @@ import { PlannerKitty } from "./PlannerKitty";
 import {
   ASK_NOTE,
   CARDS,
+  CATEGORY_HINT,
+  categoryName,
   check,
   confirmLabel,
+  countingNote,
   ESTIMATE_NOTE,
   createStartSubmitter,
   currencyOf,
@@ -33,10 +36,12 @@ import {
   MESSAGES,
   NEW_GROUP,
   newForm,
+  PLAN_CATEGORIES,
   review,
   START_KINDS,
   startGroups,
   summary,
+  type PlanCategory,
   type StartedPlan,
   type StartForm,
   type StartKind,
@@ -362,6 +367,16 @@ function PlanFields({ form, groups, loaded, onChange }: { form: StartForm; group
           <CurrencyPicker label="Currency" value={form.currency} onChange={(c) => onChange({ currency: c })} />
         </View>
       )}
+
+      {/* Never chosen for the person, nor guessed from the name: budgets count spending by it. */}
+      <Chips<PlanCategory | "">
+        label="What's it for? (category)"
+        options={PLAN_CATEGORIES}
+        value={form.category ?? ""}
+        onChange={(category) => onChange({ category: category || null })}
+        render={(c) => (c ? categoryName(c) : "")}
+      />
+      <Text style={styles.small}>{form.category === null ? CATEGORY_HINT : countingNote(form.kind, form.category, form.period)}</Text>
 
       {bill && (
         <>

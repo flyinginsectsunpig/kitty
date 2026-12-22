@@ -31,8 +31,11 @@ export type CheckoutItem = { id: string; label: string };
 export type CheckoutPerson = { id: string; name: string };
 /** A pot the shopper holds, with what it holds now. */
 export type CheckoutPot = { id: string; title: string; heldMinor: number };
-/** An open budget in the group: a monthly one starts on the first of its month, an until one runs to `endsOn`, inclusive. */
-export type CheckoutBudget = { id: string; title: string; period: "monthly" | "until"; startsOn: string; endsOn: string | null };
+/**
+ * An open budget in the group: a monthly one starts on the first of its month, an until one runs to `endsOn`, inclusive.
+ * `category` is what a shop counted against it is filed under.
+ */
+export type CheckoutBudget = { id: string; title: string; category: string; period: "monthly" | "until"; startsOn: string; endsOn: string | null };
 /** One person's part of a household split: their shares and exactly what the ledger will put on them. */
 export type ShareLine = { id: string; name: string; weight: number; minor: number; amountText: string };
 
@@ -43,6 +46,10 @@ export const MAX_SHARES = 1000;
 export type CheckoutContext = {
   version: number;
   title: string;
+  /** The list's category: a shop counted against no budget is spending in it. */
+  category: string;
+  /** The month the budgets were read for, YYYY-MM: only that month's monthly budgets are known. */
+  month: string;
   currency: string;
   meId: string;
   household: boolean;
@@ -85,6 +92,8 @@ export type CheckoutReview = {
   shares: ShareLine[] | null;
   /** The chosen budget's title, or null for none. */
   budget: string | null;
+  /** Which budget the shop counts in, and as what category: the chosen one alone, or by the list's category. */
+  scope: string;
   /** Who pays whom: never a debt for a pot or a household shop. */
   owing: string;
 };
@@ -121,6 +130,8 @@ export function checkoutContext(detail: PlanResourceDetail, group: GroupDto, pla
   return {
     version: detail.version,
     title: detail.plan.title,
+    category: detail.plan.category,
+    month: plans.month,
     currency: group.baseCurrency.trim(),
     meId,
     household: group.kind === "household",
@@ -134,7 +145,7 @@ export function checkoutContext(detail: PlanResourceDetail, group: GroupDto, pla
     // This group's open budgets; which of them cover the shop's date is decided against the date itself.
     budgets: plans.plans
       .filter((p) => p.kind === "budget" && !p.closed && p.dueOn !== null)
-      .map((p): CheckoutBudget => ({ id: p.id, title: p.title, period: p.budgetPeriod === "until" ? "until" : "monthly", startsOn: p.dueOn!, endsOn: p.budgetEndsOn })),
+      .map((p): CheckoutBudget => ({ id: p.id, title: p.title, category: p.category, period: p.budgetPeriod === "until" ? "until" : "monthly", startsOn: p.dueOn!, endsOn: p.budgetEndsOn })),
   };
 }
 
@@ -147,6 +158,27 @@ export function covers(budget: CheckoutBudget, date: string): boolean {
 /** The budgets a shop on `date` may count against, for the shopper to pick from; none is ever picked for them. */
 export function budgetsFor(ctx: CheckoutContext, date: string): CheckoutBudget[] {
   return ctx.budgets.filter((b) => covers(b, date));
+}
+
+const categoryText = (category: string) => {
+  const c = (typeof category === "string" ? category.trim() : "") || "other";
+  return c.charAt(0).toUpperCase() + c.slice(1);
+};
+
+/**
+ * Where a shop on `date` counts, as the ledger counts it (Shopping.cs, PlanningEndpoints.ViewAsync): counted against a
+ * chosen budget, it's filed under that budget's category and counts in that budget alone; otherwise it's spending in the
+ * list's category, which that month's monthly budget for the category counts. An until budget never counts a shop unless
+ * it's chosen. Only the month the budgets were read for is known; for another, it can only be said in general.
+ */
+export function budgetScope(ctx: CheckoutContext, budget: CheckoutBudget | null, date: string): string {
+  if (budget) return `Counts against ${budget.title} only, as ${categoryText(budget.category)} spending.`;
+  const name = categoryText(ctx.category);
+  if (date.slice(0, 7) !== ctx.month) return `No budget chosen: it's ${name} spending, so a monthly ${name} budget for that month counts it, if the group has one.`;
+  const monthly = ctx.budgets.find((b) => b.period === "monthly" && covers(b, date) && b.category === ctx.category);
+  return monthly
+    ? `No budget chosen: it's ${name} spending, so ${monthly.title}, this month's ${name} budget, counts it.`
+    : `No budget chosen: it's ${name} spending, and no open monthly ${name} budget counts it this month.`;
 }
 
 /** What's in a person's share box: what they typed, or 1. */
@@ -196,13 +228,14 @@ export function shareLine(line: ShareLine): string {
   return `${who}: ${line.amountText} · ${line.weight === 1 ? "1 share" : `${line.weight} shares`}`;
 }
 
-/** Everything on the review, read out as one: the total, the items, how it's paid, each share, the budget and who owes. */
+/** Everything on the review, read out as one: the total, the items, how it's paid, each share, the budget, where it counts and who owes. */
 export function summary(shop: CheckoutReview): string {
   return [
     `Check before recording: ${shop.amountText} for ${shop.items.map((i) => i.label).join(", ")}.`,
     `${shop.destination}.`,
     ...(shop.shares ?? []).map((l) => `${shareLine(l)}.`),
     ...(shop.budget === null ? [] : [`Budget: ${shop.budget}.`]),
+    shop.scope,
     shop.owing,
   ].join(" ");
 }
@@ -237,7 +270,7 @@ export function review(ctx: CheckoutContext, draft: CheckoutDraft, money: Checko
   if (budget === undefined) return { error: MESSAGES.budget };
   const amountText = money.format(amountMinor, ctx.currency);
   const base = { version: ctx.version, amountMinor, date: draft.date, tickedIds: ctx.items.map((i) => i.id), budgetId: budget?.id ?? null, note: null };
-  const shown = { amountText, items: ctx.items, keeping: ctx.keeping, shares: null, budget: budget?.title ?? null };
+  const shown = { amountText, items: ctx.items, keeping: ctx.keeping, shares: null, budget: budget?.title ?? null, scope: budgetScope(ctx, budget, draft.date) };
   const others = ctx.members.filter((m) => m.id !== ctx.meId);
 
   switch (draft.destination.kind) {

@@ -548,7 +548,8 @@ describe("showing a plan", () => {
     expect(await screen.findByRole("header", { name: "Groceries" })).toBeTruthy();
     expect(headline(`Groceries, On track, ${R(90000)} left of ${R(300000)}`)).toBeTruthy();
     for (const fact of [`Spent: ${R(210000)}`, `Limit: ${R(300000)}`, `Left: ${R(90000)}`, "Month: December 2026",
-      "Counts: Groceries spending this month, and anything recorded against this budget"]) {
+      "Category: Groceries",
+      "Counts: Groceries spending this month not counted against another budget, Groceries bills and pots paid from shared funds, and anything counted against this budget"]) {
       expect(screen.getByLabelText(fact)).toBeTruthy();
     }
     expect(screen.getByText(MESSAGES.missingRates)).toBeTruthy();

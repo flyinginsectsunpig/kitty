@@ -332,9 +332,18 @@ describe("what it shows", () => {
     assert.deepEqual(view.headline, { amount: "R 900,00", note: "left of R 3000,00" });
     assert.deepEqual(view.progress, { fraction: 0.7, percent: 70 });
     assert.deepEqual(facts(view), [
-      ["Spent", "R 2100,00"], ["Limit", "R 3000,00"], ["Left", "R 900,00"], ["Month", "December 2026"],
-      ["Counts", "Groceries spending this month, and anything recorded against this budget"],
+      ["Spent", "R 2100,00"], ["Limit", "R 3000,00"], ["Left", "R 900,00"], ["Month", "December 2026"], ["Category", "Groceries"],
+      ["Counts", "Groceries spending this month not counted against another budget, Groceries bills and pots paid from shared funds, and anything counted against this budget"],
     ]);
+  });
+
+  test("a monthly budget's category is its own: a utilities budget never says it counts groceries, and a blank one is the ledger's other", () => {
+    const power = facts(detailView(context(budget({ title: "Power", category: "utilities" })), money, TODAY));
+    assert.deepEqual(power.slice(-2), [
+      ["Category", "Utilities"],
+      ["Counts", "Utilities spending this month not counted against another budget, Utilities bills and pots paid from shared funds, and anything counted against this budget"],
+    ]);
+    assert.deepEqual(facts(detailView(context(budget({ category: " " })), money, TODAY)).at(-2), ["Category", "Other"]);
   });
 
   test("a budget over its limit says by how much", () => {
@@ -347,7 +356,10 @@ describe("what it shows", () => {
 
   test("an until budget runs between its dates and counts only what's recorded against it", () => {
     const view = detailView(context(budget({ budgetPeriod: "until", dueOn: "2026-11-01", budgetEndsOn: "2027-01-10" })), money, TODAY);
-    assert.deepEqual(facts(view).slice(3), [["Runs", "1 Nov 2026 to 10 Jan 2027"], ["Counts", "Spending recorded against this budget, up to its end"]]);
+    assert.deepEqual(facts(view).slice(3), [
+      ["Runs", "1 Nov 2026 to 10 Jan 2027"], ["Category", "Groceries"],
+      ["Counts", "Only spending counted against this budget, up to its end: other Groceries spending isn't included"],
+    ]);
   });
 
   test("spending with no exchange rate yet is said to be left out", () => {

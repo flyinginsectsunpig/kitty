@@ -13,6 +13,7 @@ import { TextField } from "../components/TextField";
 import { useLedger } from "../ledger";
 import { font, makeStyles, radius, space } from "../theme";
 import {
+  budgetScope,
   budgetsFor,
   checkoutContext,
   MESSAGES,
@@ -215,6 +216,7 @@ export function ListCheckout(props: Props) {
           <Text style={styles.body}>{shop.destination}</Text>
           {shop.shares?.map((l) => <Text key={l.id} style={styles.body}>{shareLine(l)}</Text>)}
           {shop.budget !== null && <Text style={styles.body}>{`Budget: ${shop.budget}`}</Text>}
+          <Text style={styles.small}>{shop.scope}</Text>
           <Text style={styles.small}>{shop.owing}</Text>
           {shop.keeping > 0 && <Text style={styles.small}>{shop.keeping === 1 ? "1 unticked item stays on the list." : `${shop.keeping} unticked items stay on the list.`}</Text>}
         </View>
@@ -260,6 +262,8 @@ export function ListCheckout(props: Props) {
   };
   const budgets = budgetsFor(ctx, draft.date);
   const budgetName = (key: string) => (key === NO_BUDGET ? "No budget" : (budgets.find((b) => b.id === key)?.title ?? "A budget"));
+  // While the picked budget still covers the date; one that no longer does is said on review, never swapped.
+  const picked = draft.budgetId === null ? null : budgets.find((b) => b.id === draft.budgetId);
   const splitting = ctx.household && draft.destination.kind === "split";
   const preview = sharePreview(ctx, draft, money);
   const setShares = (memberId: string, text: string) => {
@@ -330,6 +334,7 @@ export function ListCheckout(props: Props) {
           render={budgetName}
         />
       )}
+      {picked !== undefined && <Text style={styles.small}>{budgetScope(ctx, picked, draft.date)}</Text>}
 
       <ErrorBanner message={error} />
       <Button title="Review" onPress={toReview} disabled={ctx.items.length === 0} />

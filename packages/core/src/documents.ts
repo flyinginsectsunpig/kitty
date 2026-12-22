@@ -19,12 +19,27 @@ export function paymentStatus(folder: Folder) {
   return status + (folder.responseVersion && folder.version > folder.responseVersion ? " · Evidence changed since response" : "");
 }
 
+/**
+ * The HTTP status a failed documents request carries, or 0 for none (no reply came back). Read from any object with a
+ * whole-number status, not by `instanceof Response`: React Native's fetch hands back a Response from another realm than the
+ * global one, so an instanceof check misses every real status on Android. Nothing else of the error is read or shown.
+ */
+export function documentStatus(error: unknown): number {
+  if (typeof error !== "object" || error === null) return 0;
+  try {
+    const status = (error as { status?: unknown }).status;
+    return typeof status === "number" && Number.isInteger(status) && status >= 100 && status <= 599 ? status : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function documentError(error: unknown) {
-  const status = error instanceof Response ? error.status : 0;
+  const status = documentStatus(error);
   if (status === 409) return "This record changed. Refresh before trying again.";
   if (status === 413) return "File or storage limit reached. Use a smaller file or withdraw an old one.";
   if (status === 400) return "File rejected. Choose a simple PDF, JPEG, PNG or WebP up to 10 MiB.";
-  if (status === 503) return "File checks are unavailable. Try again later.";
+  if (status === 503) return "File checks are unavailable right now, so nothing was changed. Try again in a few minutes.";
   if (status === 404) return "This document or record is no longer available.";
   return "Couldn’t finish. Check your connection and refresh before retrying.";
 }

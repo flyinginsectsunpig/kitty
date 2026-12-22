@@ -91,6 +91,21 @@ export type StoredDoc = {
   withdrawn: boolean;
 };
 
+/**
+ * A reply as Android's fetch hands it back: a working Response, but from another realm than the test's, so
+ * `instanceof Response` is false, as it is on the phone.
+ */
+export function foreign(response: Response): Response {
+  class OtherRealmResponse {}
+  return new Proxy(response, {
+    getPrototypeOf: () => OtherRealmResponse.prototype,
+    get: (target, key) => {
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
 const ROUTE = /^(GET|POST|DELETE) \/groups\/([^/]+)\/documents\/([^/]+)\/([^/]+)(?:\/([^/]+))?$/;
 
 /**
@@ -99,7 +114,8 @@ const ROUTE = /^(GET|POST|DELETE) \/groups\/([^/]+)\/documents\/([^/]+)\/([^/]+)
  * `entries` is only for the member who made it and the one it was paid to, and only while it isn't reversed and has an
  * amount; only its payer uploads, never for the group, and its recipient sees what the payer shared with them. Any other
  * target, any other group, and any document not visible to the caller is 404. `down` drops every request, `hold` keeps
- * folder reads waiting.
+ * folder reads waiting, and `scanner` false answers uploads 503 inspection_unavailable, before anything is stored, from
+ * another realm as on Android.
  */
 export function documentsServer(groupId: string, start: { as: string; bills?: Record<string, string[]>; entries?: Record<string, LedgerEntry> }) {
   const state = {
@@ -109,6 +125,7 @@ export function documentsServer(groupId: string, start: { as: string; bills?: Re
     docs: [] as StoredDoc[],
     down: false,
     hold: null as Promise<void> | null,
+    scanner: true,
   };
 
   const access = (kind: string, parentId: string) => {
@@ -145,6 +162,7 @@ export function documentsServer(groupId: string, start: { as: string; bills?: Re
       const body = await req.json();
       if (kind === "entry" && body.groupVisible) return json(400, { code: "validation_failed" });
       if ((body.expectedRecipientId ?? null) !== a.recipient) return json(409, { code: "documents_changed" });
+      if (!state.scanner) return foreign(json(503, { status: 503, title: "inspection_unavailable", code: "inspection_unavailable" }));
       if (body.replaceId) {
         const old = visible(kind, parentId, a).find((d) => d.id === body.replaceId && d.ownerId === state.as);
         if (!old) return missing();

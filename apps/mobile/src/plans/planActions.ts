@@ -268,9 +268,14 @@ export function detailView(ctx: DetailContext, money: ActionMoney, today: string
   if (limit !== null) facts.push({ label: "Limit", value: show(limit) });
   if (left !== null) facts.push(left >= 0 ? { label: "Left", value: show(left) } : { label: "Over by", value: show(-left) });
   facts.push({ label: until ? "Runs" : "Month", value: period });
+  // Its category and what's counted against it (the tag) are told apart, as the ledger counts them (PlanningEndpoints.ViewAsync).
+  const category = capital((typeof p.category === "string" ? p.category.trim() : "") || "other");
+  facts.push({ label: "Category", value: category });
   facts.push({
     label: "Counts",
-    value: until ? "Spending recorded against this budget, up to its end" : `${capital(p.category || "uncategorised")} spending this month, and anything recorded against this budget`,
+    value: until
+      ? `Only spending counted against this budget, up to its end: other ${category} spending isn't included`
+      : `${category} spending this month not counted against another budget, ${category} bills and pots paid from shared funds, and anything counted against this budget`,
   });
   return view(
     "budget",

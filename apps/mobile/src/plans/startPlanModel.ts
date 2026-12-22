@@ -24,6 +24,25 @@ export const CARDS: Readonly<Record<StartKind, { name: string; blurb: string }>>
   list: { name: "List", blurb: "Shop together" },
 };
 
+/**
+ * What a plan is for, as the ledger takes it (Categories.All): never guessed from its title, and never left to the ledger's
+ * "other", since a monthly budget counts its category's spending and a bill's, pot's or list's spending counts by its own.
+ */
+export const PLAN_CATEGORIES = ["food", "groceries", "transport", "accommodation", "utilities", "rent", "entertainment", "shopping", "other"] as const;
+export type PlanCategory = (typeof PLAN_CATEGORIES)[number];
+
+export function isCategory(value: unknown): value is PlanCategory {
+  return typeof value === "string" && (PLAN_CATEGORIES as readonly string[]).includes(value);
+}
+
+/** Under the categories until one is picked. */
+export const CATEGORY_HINT = "Pick one: Kitty never guesses it from the name.";
+
+/** "Groceries" for groceries. */
+export function categoryName(category: PlanCategory): string {
+  return category.charAt(0).toUpperCase() + category.slice(1);
+}
+
 /** The group choice for a new group made with the plan. A group's ID is a UUID, so never this. */
 export const NEW_GROUP = "new";
 /** The ledger's limits: a plan's title, a group's name, and any amount (SplitCalculator.MaxTotalMinor). */
@@ -47,12 +66,13 @@ export type StartContext = { groups: readonly StartGroup[]; today: string; curre
  * The sheet as typed. Only what the kind takes is ever sent: `amount` is a pot's optional target, a budget's limit or a
  * bill's amount (its estimate when `estimated`); `ask` a pot's optional ask of each person; `date` a pot's optional
  * "needed by" or a bill's due date, optional unless it repeats `monthly`, when it's the first; `period` and `endsOn` a
- * budget's. `group` is an existing group's ID, NEW_GROUP, or null until chosen; the new group's fields count only for
- * NEW_GROUP.
+ * budget's. `category` is null until the person picks one. `group` is an existing group's ID, NEW_GROUP, or null until
+ * chosen; the new group's fields count only for NEW_GROUP.
  */
 export type StartForm = {
   kind: StartKind;
   title: string;
+  category: PlanCategory | null;
   amount: string;
   ask: string;
   date: string;
@@ -79,6 +99,7 @@ export type StartRequest =
 export type StartReview = {
   kind: StartKind;
   title: string;
+  category: PlanCategory;
   groupName: string;
   groupKind: GroupKind;
   currency: string;
@@ -97,6 +118,7 @@ export type StartSpec = Omit<StartReview, "request"> & ({ to: "existing"; groupI
 export const MESSAGES = {
   offline: "Starting a plan needs a connection.",
   title: `Give it a name, up to ${MAX_TITLE} characters.`,
+  category: "Choose what it's for: budgets count spending by category.",
   target: "Enter a target above zero, or leave it empty.",
   ask: "Enter what to ask each person, above zero, or leave it empty.",
   limit: "Enter the budget's limit, above zero.",
@@ -122,6 +144,28 @@ export const ASK_NOTE = "Only a request: it creates no debt and counts no money 
 export const ESTIMATE_NOTE = "An estimate: payments can go past it until its total is confirmed";
 /** What a monthly bill is, on the summary: the ledger adds each month's bill ahead of it, and adding one pays nothing. */
 export const MONTHLY_NOTE = "Each month's bill is added before it's due: adding one pays nothing and nobody owes anything";
+
+/**
+ * What its category does to the group's budgets, as the ledger counts them (PlanningEndpoints.ViewAsync): a monthly budget
+ * takes its category's spending that month not counted against another budget, its category's bills and pots paid from
+ * shared funds, and whatever is counted against it; an until budget only what's counted against it. A bill's payments, a
+ * pot's spending and a list's shops are spending in the plan's category, unless a shop is counted against a chosen budget.
+ */
+export function countingNote(kind: StartKind, category: PlanCategory, period: StartForm["period"] = "monthly"): string {
+  const name = categoryName(category);
+  switch (kind) {
+    case "budget":
+      return period === "until"
+        ? `It counts only spending counted against it, up to its end: other ${name} spending isn't included`
+        : `Each month it counts ${name} spending not counted against another budget, ${name} bills and pots paid from shared funds, and anything counted against it`;
+    case "bill":
+      return `Payments towards it count in a monthly ${name} budget, if the group has one`;
+    case "pot":
+      return `Spending from it counts in a monthly ${name} budget, if the group has one; money put in doesn't`;
+    case "list":
+      return `A shop from it counts in a monthly ${name} budget, if the group has one, unless it's counted against a budget you choose`;
+  }
+}
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -154,11 +198,11 @@ export function startGroups(list: unknown): StartGroup[] {
 
 /**
  * A new sheet for `kind`. With no groups at all it starts a new one; otherwise, or while `groups` is still unknown (null),
- * no group is chosen for the person.
+ * no group is chosen for the person. No category is ever chosen for them.
  */
 export function newForm(kind: StartKind, groups: readonly StartGroup[] | null, currency = "ZAR"): StartForm {
   return {
-    kind, title: "", amount: "", ask: "", date: "", period: "monthly", endsOn: "", monthly: false, estimated: false,
+    kind, title: "", category: null, amount: "", ask: "", date: "", period: "monthly", endsOn: "", monthly: false, estimated: false,
     group: groups !== null && groups.length === 0 ? NEW_GROUP : null, groupName: "", groupKind: "casual", currency,
   };
 }
@@ -210,13 +254,18 @@ export function check(form: StartForm, ctx: StartContext, money: StartMoney): St
     if (!group) return { error: MESSAGES.groupGone };
     where = { groupName: group.name, groupKind: group.kind, currency: group.currency, existing: group };
   }
-  const body = planOf(form, title, where.currency, ctx.today, money);
+  // Only one of the ledger's own values, as picked: anything else, a blank included, is asked for again.
+  const category = form.category;
+  if (!isCategory(category)) return { error: MESSAGES.category };
+  const body = planOf(form, title, category, where.currency, ctx.today, money);
   if ("error" in body) return body;
 
   const shown = {
-    kind: form.kind, title, groupName: where.groupName, groupKind: where.groupKind, currency: where.currency, amountText: body.amountText, askText: body.askText,
+    kind: form.kind, title, category, groupName: where.groupName, groupKind: where.groupKind, currency: where.currency, amountText: body.amountText,
+    askText: body.askText,
   };
-  const lines = [`${CARDS[form.kind].name} · ${title}`, ...body.lines];
+  const lines = [`${CARDS[form.kind].name} · ${title}`, ...body.lines, `Category: ${categoryName(category)}`,
+    countingNote(form.kind, category, form.period === "until" ? "until" : "monthly")];
   if (where.existing) {
     lines.push(`In ${where.groupName} (${where.currency})`);
     return { ...shown, newGroup: false, lines, to: "existing", groupId: where.existing.id, plan: body.plan };
@@ -227,7 +276,7 @@ export function check(form: StartForm, ctx: StartContext, money: StartMoney): St
 }
 
 /** The plan's body for its kind, and its lines on the summary: only the fields that kind takes. */
-function planOf(form: StartForm, title: string, currency: string, today: string, money: StartMoney):
+function planOf(form: StartForm, title: string, category: PlanCategory, currency: string, today: string, money: StartMoney):
   { plan: PlanBody; amountText: string | null; askText: string | null; lines: string[] } | { error: string } {
   const dated = (value: string) => value === "" || isDay(value);
   switch (form.kind) {
@@ -251,7 +300,7 @@ function planOf(form: StartForm, title: string, currency: string, today: string,
       if (askText !== null) lines.push(`Asked of each person ${askText}`, ASK_NOTE);
       if (form.date !== "") lines.push(`Needed by ${dayText(form.date)}`);
       // No ask is left out, so the pot goes exactly as one without an ask always did; the ledger reads it as none.
-      const plan: PlanBody = { kind: "pot", title, targetMinor: target, dueOn: form.date || null, monthly: false, estimated: false,
+      const plan: PlanBody = { kind: "pot", title, category, targetMinor: target, dueOn: form.date || null, monthly: false, estimated: false,
         ...(ask === null ? {} : { askPerMemberMinor: ask }) };
       return { plan, amountText, askText, lines };
     }
@@ -263,7 +312,7 @@ function planOf(form: StartForm, title: string, currency: string, today: string,
       if (until && (!isDay(form.endsOn) || form.endsOn < `${month}-01`)) return { error: MESSAGES.endsOn };
       const amountText = money.format(a, currency);
       // Placed in the phone's month, so "this month" and the earliest end are the ones the person sees.
-      const plan: PlanBody = { kind: "budget", title, targetMinor: a, monthly: false, estimated: false, budgetPeriod: until ? "until" : "monthly",
+      const plan: PlanBody = { kind: "budget", title, category, targetMinor: a, monthly: false, estimated: false, budgetPeriod: until ? "until" : "monthly",
         budgetEndsOn: until ? form.endsOn : null, month };
       return { plan, amountText, askText: null, lines: [until ? `Limit ${amountText} until ${dayText(form.endsOn)}` : `Limit ${amountText} a month, from this month`] };
     }
@@ -282,10 +331,10 @@ function planOf(form: StartForm, title: string, currency: string, today: string,
       ];
       if (estimated) lines.push(ESTIMATE_NOTE);
       if (monthly) lines.push(MONTHLY_NOTE);
-      return { plan: { kind: "bill", title, targetMinor: a, dueOn: form.date || null, monthly, estimated }, amountText, askText: null, lines };
+      return { plan: { kind: "bill", title, category, targetMinor: a, dueOn: form.date || null, monthly, estimated }, amountText, askText: null, lines };
     }
     case "list":
-      return { plan: { kind: "list", title, monthly: false, estimated: false }, amountText: null, askText: null, lines: ["A shared list: no money changes hands"] };
+      return { plan: { kind: "list", title, category, monthly: false, estimated: false }, amountText: null, askText: null, lines: ["A shared list: no money changes hands"] };
   }
 }
 
@@ -305,8 +354,11 @@ const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
  * board starts at 0, so it takes no board.
  */
 export function review(spec: StartSpec, board: Pick<PlanResourceList, "version" | "currency"> | null): StartReview | { error: string } {
+  // The category on the summary is the one sent, and one the ledger takes.
+  const sent = spec.to === "new" ? spec.draft.plan.category : spec.plan.category;
+  if (!isCategory(spec.category) || sent !== spec.category) return { error: MESSAGES.category };
   const shown = copy({
-    kind: spec.kind, title: spec.title, groupName: spec.groupName, groupKind: spec.groupKind, currency: spec.currency, newGroup: spec.newGroup,
+    kind: spec.kind, title: spec.title, category: spec.category, groupName: spec.groupName, groupKind: spec.groupKind, currency: spec.currency, newGroup: spec.newGroup,
     amountText: spec.amountText, askText: spec.askText, lines: spec.lines,
   });
   if (spec.to === "new") {

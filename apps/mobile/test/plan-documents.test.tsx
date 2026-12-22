@@ -326,6 +326,41 @@ describe("connection, failures and leaving", () => {
     expect(routed.getByRole("button", { name: "Invoices" })).not.toBeDisabled();
   });
 
+  test("the file checks down (a 503 from another realm, as Android hands it back): said as such, nothing kept; once they're back, the same steps work", async () => {
+    const SCANNER = "File checks are unavailable right now, so nothing was changed. Try again in a few minutes.";
+    const server = household();
+    server.docs.scanner = false;
+    await open(server);
+    await press("Invoices");
+    await routed.findByText("No files to show.");
+
+    native.files = [pickedFile("aW52b2ljZQ==")];
+    await press("Attach private receipt");
+    expect(lastAsked()).toBe("Upload for you only?"); // still asked who sees it first
+    await answer("Choose file");
+    expect(await routed.findByText(SCANNER)).toBeTruthy();
+    // Never a lost connection, nor the raw reply.
+    expect(routed.queryByText("Couldn’t finish. Check your connection and refresh before retrying.")).toBeNull();
+    expect(routed.queryByText(/inspection_unavailable|503/)).toBeNull();
+    expect(server.docs.docs).toEqual([]);
+    expect(routed.queryByText("No files to show.")).toBeNull(); // read again before anything more goes
+    expect(routed.getByRole("button", { name: "Invoices" })).not.toBeDisabled();
+
+    // Back up: the invoices read again, the same private upload, a new request that's stored once.
+    server.docs.scanner = true;
+    await press("Invoices");
+    await routed.findByText("No files to show.");
+    expect(routed.queryByText(SCANNER)).toBeNull();
+    native.files = [pickedFile("aW52b2ljZQ==")];
+    await press("Attach private receipt");
+    await answer("Choose file");
+    expect(await routed.findByText(`PNG · Only you · ${EXPIRES}`)).toBeTruthy();
+    const writes = server.writes();
+    expect(writes.map((c) => c.body.groupVisible)).toEqual([false, false]);
+    expect(writes[0]!.body.id).not.toBe(writes[1]!.body.id);
+    expect(server.docs.docs).toHaveLength(1);
+  });
+
   test("back to Plans with a question or a read open: nothing more is sent, and no answer shows", async () => {
     const server = household();
     await open(server);
