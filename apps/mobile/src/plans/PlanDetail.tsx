@@ -63,6 +63,8 @@ import {
   type ActionReview,
   type DetailContext,
 } from "./planActions";
+import { billPayments } from "./billPaymentModel";
+import { BillPayments } from "./BillPayments";
 import { BillInvoices, EntryProof } from "./PlanEvidence";
 import { localDay, type PlanReactions } from "./planFeed";
 import { PlanManagement, usePlanManagement } from "./PlanManagement";
@@ -128,7 +130,7 @@ export type PlanDetailProps = {
  * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
  * pledging, spending what the caller holds or paying, claiming or releasing a bill, and confirming an estimated bill's total,
  * where the ledger allows it. A bill's invoices, and proof for the caller's own payments in its history, are a tap away
- * (PlanEvidence). A pot says who put in what and who holds it, from the same read (PotPeople), and its holder can give
+ * (PlanEvidence). A bill says who paid what, by date, from the same read (BillPayments). A pot says who put in what and who holds it, from the same read (PotPeople), and its holder can give
  * money back, or each person take out or spend what they hold, up to what that says (PotReturns), all only recorded. Each
  * person can reverse an entry of their own on a pot that nothing later depends on (PotCorrections), kept in the history as
  * reversed. Its creator or the group's coordinator can rename it or close it for good (PlanManagement), a pot only once it
@@ -620,6 +622,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
 
   const view = detailView(ctx, money, localDay(new Date()));
   const potView = potPeople(ctx, money);
+  const billView = billPayments(ctx, money);
   const funds = potFunds(ctx);
   const outs = returnsFor(ctx, funds);
   const outsWithheld = returnsWithheld(ctx, funds);
@@ -663,6 +666,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
       {finaliseWithheld(ctx) && <Text style={styles.small}>{FINALISE_MESSAGES.monthly}</Text>}
 
       {potView && <PotPeople view={potView} />}
+      {billView && <BillPayments view={billView} />}
 
       {onPeople && (
         <PlanPeople

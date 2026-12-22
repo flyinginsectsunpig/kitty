@@ -8,6 +8,7 @@ import {
   ACTION_NAMES, actionSignal, actionsFor, createActionSubmitter, dayText, detailContext, detailView, heldByMe, listAddSignal, MAX_SHARES, MESSAGES, newDraft,
   PAID_AS_NAMES, paidAsName, paidAsOptions, review, shareLine, sharePreview, sharesText, splitStale, stale,
 } from "../src/plans/planActions.ts";
+import { BILL_PAYMENT_MESSAGES, billPayments } from "../src/plans/billPaymentModel.ts";
 import { createPlanReactions } from "../src/plans/planFeed.ts";
 import { potFunds } from "../src/plans/potPeopleModel.ts";
 import { newReturnDraft, returnReview } from "../src/plans/potReturnModel.ts";
@@ -2687,5 +2688,166 @@ describe("renaming and closing: sending", () => {
     const { ledger, submitter } = managing();
     assert.throws(() => submitter.submit(renamed(manageOf(resource({ id: BILL, kind: "bill", custody: null }), { activity: [created(ME, "bill", BILL)] }), "Power")), /another plan/);
     assert.equal(ledger.state.calls.length, 0);
+  });
+});
+
+describe("who paid what on a bill", () => {
+  const [EXPENSE, LINKED, UNDONE, NOVEMBER] = [0xe1, 0xe2, 0xe3, 0xb5].map(id);
+  /** A payment on the bill as PlanWriter records it: its expense the source, or none from household money. */
+  const paid = (over = {}) => event({ itemId: BILL, action: "pay", sourceId: EXPENSE, ...over });
+  const quiet = (action, over = {}) => event({ itemId: BILL, action, amountMinor: 0, ...over });
+  const payments = (plan, activity, over = {}) => billPayments(context(plan, { detail: detail(plan, { activity, ...over.detail }), group: over.group }), money);
+  const sums = (view) => view.summary.map((f) => [f.label, f.value]);
+  const labels = (view) => view.payers.map((p) => p.label);
+
+  /**
+   * R800 of R1240, newest first as the ledger lists it: mine as an expense on the 10th; Bob's, linked expense, all payers combined dated
+   * the 2nd; my R50 on the 6th, reversed; someone since removed, from household money on the 4th. Bob claimed it.
+   */
+  function mixed() {
+    const undone = paid({ amountMinor: 5000, date: "2026-12-06", reversed: true, sourceId: UNDONE });
+    return [
+      paid({ amountMinor: 30000, date: "2026-12-10" }),
+      event({ itemId: BILL, action: "link", actorId: BOB, amountMinor: 20000, date: "2026-12-02", sourceId: LINKED }),
+      quiet("reverse", { sourceId: undone.id }),
+      undone,
+      paid({ actorId: GONE, amountMinor: 30000, date: "2026-12-04", sourceId: null }),
+      quiet("claim", { actorId: BOB }),
+      quiet("bill"),
+    ];
+  }
+  const part = (over = {}) => bill({ usedMinor: 80000, remainingMinor: 44000, claimedBy: BOB, ...over });
+
+  test("imports only types, so Node and the app load it as is", () => {
+    const code = source("../src/plans/billPaymentModel.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
+  });
+
+  test("only a bill has one", () => {
+    assert.equal(billPayments(context(resource()), money), null);
+    assert.equal(billPayments(context(budget()), money), null);
+  });
+
+  test("each person's payments by date, how each was paid, reversed ones apart, and the claim apart from any payment", () => {
+    const view = payments(part(), mixed());
+    assert.equal(view.kind, "breakdown");
+    assert.deepEqual(sums(view), [["Bill total", "R 1240,00"], ["Total paid", "R 800,00"], ["Still to pay", "R 440,00"], ["Reversed, not counted", "R 50,00"]]);
+    assert.deepEqual(labels(view), [
+      "You: Recorded R 300,00 in 1 payment. R 300,00 on 10 Dec 2026, recorded as an expense. R 50,00 on 6 Dec 2026, reversed: not counted.",
+      "Bob: Recorded R 200,00 in 1 payment. Claimed this bill: a claim isn't a payment. R 200,00 on 2 Dec 2026, linked expense, all payers combined.",
+      "A former member: Recorded R 300,00 in 1 payment. R 300,00 on 4 Dec 2026, from household money.",
+    ]);
+    assert.deepEqual(view.payers.map((p) => [p.id, p.former]), [[ME, false], [BOB, false], [GONE, true]]);
+    // What's left is the bill's, never anyone's debt; Cat paid nothing and claimed nothing, so isn't listed.
+    assert.deepEqual(view.notes, [BILL_PAYMENT_MESSAGES.debts]);
+  });
+
+  test("several payments by one person: newest date first, the same day as the ledger lists them, adding up exactly", () => {
+    const view = payments(bill({ targetMinor: 100000, usedMinor: 100000, remainingMinor: 0, closed: true }), [
+      paid({ amountMinor: 33333, date: "2026-12-01" }),
+      paid({ amountMinor: 33334, date: "2026-12-15" }),
+      paid({ amountMinor: 33333, date: "2026-12-15", sourceId: null }),
+    ]);
+    assert.deepEqual(sums(view), [["Bill total", "R 1000,00"], ["Total paid", "R 1000,00"], ["Still to pay", "Nothing: paid in full"]]);
+    assert.deepEqual(labels(view), [
+      "You: Recorded R 1000,00 in 3 payments. R 333,34 on 15 Dec 2026, recorded as an expense. R 333,33 on 15 Dec 2026, from household money. " +
+        "R 333,33 on 1 Dec 2026, recorded as an expense.",
+    ]);
+  });
+
+  test("one month of a monthly bill: only its own payments, never another month's", () => {
+    const plan = bill({ monthly: true, dueOn: "2026-12-24", usedMinor: 30000, remainingMinor: 94000 });
+    const view = payments(plan, [
+      paid({ amountMinor: 30000, date: "2026-12-20" }),
+      paid({ itemId: NOVEMBER, actorId: BOB, amountMinor: 124000, date: "2026-11-20" }),
+      quiet("scheduled", { actorId: BOB }),
+    ]);
+    assert.deepEqual(sums(view), [["Bill total", "R 1240,00"], ["Total paid", "R 300,00"], ["Still to pay", "R 940,00"]]);
+    assert.deepEqual(labels(view), ["You: Recorded R 300,00 in 1 payment. R 300,00 on 20 Dec 2026, recorded as an expense."]);
+    assert.deepEqual(view.notes, ["Only payments toward the one due 24 Dec 2026.", BILL_PAYMENT_MESSAGES.debts]);
+  });
+
+  test("an estimate: what's left against it, or how far past it payments went", () => {
+    const under = payments(bill({ estimated: true, targetMinor: 100000, usedMinor: 40000, remainingMinor: 60000 }), [paid({ amountMinor: 40000 })]);
+    assert.deepEqual(sums(under), [["Estimated total", "R 1000,00"], ["Total paid", "R 400,00"], ["Left against the estimate", "R 600,00"]]);
+    const over = payments(bill({ estimated: true, targetMinor: 100000, usedMinor: 120000, remainingMinor: -20000 }),
+      [paid({ amountMinor: 70000 }), paid({ actorId: BOB, amountMinor: 50000 })]);
+    assert.deepEqual(sums(over), [["Estimated total", "R 1000,00"], ["Total paid", "R 1200,00"], ["Paid past the estimate", "R 200,00"]]);
+  });
+
+  test("a total confirmed: final, by whom and when", () => {
+    const view = payments(bill({ targetMinor: 114000, usedMinor: 114000, remainingMinor: 0, closed: true }), [
+      quiet("finalise", { actorId: BOB, date: "2026-12-21" }),
+      paid({ amountMinor: 114000, sourceId: null }),
+    ]);
+    assert.deepEqual(sums(view), [["Final total", "R 1140,00"], ["Total paid", "R 1140,00"], ["Still to pay", "Nothing: paid in full"]]);
+    assert.deepEqual(view.notes, ["Total confirmed as final by Bob on 21 Dec 2026.", BILL_PAYMENT_MESSAGES.debts]);
+  });
+
+  test("closed before it was paid: what was left unpaid, said as such", () => {
+    const view = payments(bill({ usedMinor: 30000, remainingMinor: 94000, closed: true }), [quiet("cancel"), paid({ amountMinor: 30000 })]);
+    assert.deepEqual(sums(view), [["Bill total", "R 1240,00"], ["Total paid", "R 300,00"], ["Unpaid when it closed", "R 940,00"]]);
+  });
+
+  test("nothing paid: said so, and a claim still isn't a payment", () => {
+    assert.deepEqual(payments(bill(), [quiet("bill")]), { kind: "breakdown", summary: [], payers: [], notes: [BILL_PAYMENT_MESSAGES.empty] });
+    const claimed = payments(bill({ claimedBy: ME }), [quiet("claim"), quiet("bill")]);
+    assert.deepEqual(labels(claimed), ["You: No payments recorded yet. Claimed this bill: a claim isn't a payment."]);
+    assert.deepEqual(claimed.summary, []);
+  });
+
+  test("every payment reversed: nothing counts, nothing owed", () => {
+    const undone = paid({ amountMinor: 5000, date: "2026-12-06", reversed: true });
+    const view = payments(bill(), [quiet("reverse", { sourceId: undone.id }), undone]);
+    assert.deepEqual(sums(view), [["Bill total", "R 1240,00"], ["Total paid", "R 0,00"], ["Still to pay", "R 1240,00"], ["Reversed, not counted", "R 50,00"]]);
+    assert.deepEqual(labels(view), ["You: No payment that counts. R 50,00 on 6 Dec 2026, reversed: not counted."]);
+    assert.deepEqual(view.notes, []);
+  });
+
+  test("a history that doesn't account for the ledger's figures exactly withholds the breakdown", () => {
+    const paidPart = bill({ usedMinor: 30000, remainingMinor: 94000 });
+    const p30 = (over = {}) => paid({ amountMinor: 30000, ...over });
+    const standing = p30();
+    const twice = p30();
+    const cases = [
+      ["a minor unit more paid than the history shows", bill({ usedMinor: 30001, remainingMinor: 93999 }), [p30()]],
+      ["left isn't the total less what's paid", bill({ usedMinor: 30000, remainingMinor: 94001 }), [p30()]],
+      ["an exact bill paid past its total", bill({ targetMinor: 20000, usedMinor: 30000, remainingMinor: -10000 }), [p30()]],
+      ["paid in full but not closed", bill({ targetMinor: 30000, usedMinor: 30000, remainingMinor: 0, closed: false }), [p30()]],
+      ["money moved some other way", paidPart, [p30(), event({ itemId: BILL, action: "spend", amountMinor: 0 })]],
+      ["a reversed payment nothing names", paidPart, [p30(), paid({ amountMinor: 5000, reversed: true })]],
+      ["a reversal naming a payment that stands", paidPart, [quiet("reverse", { sourceId: standing.id }), standing]],
+      ["a reversal naming nothing here", paidPart, [p30(), quiet("reverse", { sourceId: id(0x999) })]],
+      ["a link with no expense", paidPart, [p30({ action: "link", sourceId: null })]],
+      ["a payment of nothing", bill(), [paid({ amountMinor: 0 })]],
+      ["a payment that isn't whole minor units", paidPart, [p30({ amountMinor: 30000.5 })]],
+      ["a payment with no real date", paidPart, [p30({ date: "2026-02-30" })]],
+      ["a source that's neither an expense nor none", paidPart, [p30({ sourceId: "" })]],
+      ["a payment by nobody", paidPart, [p30({ actorId: "" })]],
+      ["one entry listed twice", paidPart, [twice, twice]],
+      ["a total confirmed while it's still an estimate", bill({ estimated: true, usedMinor: 30000, remainingMinor: 94000 }), [quiet("finalise"), p30()]],
+      ["a total confirmed twice", paidPart, [quiet("finalise"), quiet("finalise"), p30()]],
+    ];
+    for (const [why, plan, activity] of cases) {
+      assert.deepEqual(payments(plan, activity), { kind: "withheld", message: BILL_PAYMENT_MESSAGES.withheld }, why);
+    }
+    // Figures the ledger didn't give can't be accounted for at all.
+    for (const plan of [bill({ targetMinor: null }), bill({ remainingMinor: null })]) {
+      assert.deepEqual(payments(plan, []), { kind: "withheld", message: BILL_PAYMENT_MESSAGES.unknown });
+    }
+  });
+
+  test("a currency the app can't show is said as its code and minor units, never guessed at", () => {
+    const view = payments(bill({ usedMinor: 30000, remainingMinor: 94000 }), [paid({ amountMinor: 30000 })],
+      { detail: { currency: "EUR" }, group: group({ baseCurrency: "EUR" }) });
+    assert.deepEqual(sums(view)[1], ["Total paid", "30000 EUR minor units"]);
+  });
+
+  test("nothing is read or sent for it", () => {
+    const code = source("../src/plans/billPaymentModel.ts");
+    assert.doesNotMatch(code, /\b(fetch|GET|POST|submit|send)\(/);
+    const BillPaymentsUi = source("../src/plans/BillPayments.tsx");
+    assert.doesNotMatch(BillPaymentsUi, /useLedger|Button|Documents|EntryProof/);
   });
 });

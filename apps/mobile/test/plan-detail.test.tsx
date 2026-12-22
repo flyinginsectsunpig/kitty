@@ -8,7 +8,8 @@ import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { PlanDetail } from "../src/plans/PlanDetail";
 import { CLAIM_MESSAGES } from "../src/plans/billClaims";
 import { FINALISE_MESSAGES } from "../src/plans/billFinalise";
-import { MESSAGES } from "../src/plans/planActions";
+import { BILL_PAYMENT_MESSAGES } from "../src/plans/billPaymentModel";
+import { dayText, MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
 import { MANAGE_MESSAGES } from "../src/plans/planManagementModel";
 import { CORRECTION_MESSAGES, CORRECTION_NAME } from "../src/plans/potCorrectionModel";
@@ -248,7 +249,8 @@ function planServer(start: PlanResource, { kind = "standard", missingRates = 0 }
     }),
     [`POST ${base}/contributions`]: write("contribute", spend),
     [`POST ${base}/pledges`]: write("pledge", (n) => void (state.plan.pledgedMinor = n)),
-    [`POST ${base}/payments`]: write("pay", spend),
+    // As PlanWriter records it: a new expense the payer paid is the entry's source; household money has none.
+    [`POST ${base}/payments`]: write("pay", spend, undefined, (body) => ({ sourceId: body.pooled === true ? null : `expense-${body.id as string}` })),
     // The ledger's rule for a pot one holder keeps: only its holder, a new purchase with no expense, up to what's in it.
     // From a pot each person keeps: anyone's new purchase, up to what they hold, which puts it back to go.
     [`POST ${base}/spends`]: write("spend", (n) => (state.plan.custody === "members" ? out(n) : void (state.plan.usedMinor -= n)), (body) => {
@@ -2327,6 +2329,128 @@ describe("who put in what on a pot", () => {
     expect(screen.queryByText(POT_PEOPLE_MESSAGES.withheld)).toBeNull();
     expect(screen.queryByLabelText(/^Needed by: /)).toBeNull();
     expect(people()).toEqual([]);
+  });
+});
+
+describe("who paid what on a bill", () => {
+  const payers = () => screen.queryAllByTestId("bill-payer").map((e) => e.props.accessibilityLabel as string);
+  const heading = () => screen.queryByRole("header", { name: BILL_PAYMENT_MESSAGES.heading });
+  const refresh = () => act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+  const [EXPENSE, LINKED, UNDONE] = ["66666666-6666-4666-8666-666666666661", "66666666-6666-4666-8666-666666666662", "66666666-6666-4666-8666-666666666663"];
+  const NOVEMBER = "22222222-2222-4222-8222-222222222224";
+
+  test("each person's payments by date, a reversed one not counted, Bob's claim apart from any payment; the history and its proof as they were", async () => {
+    const server = planServer(bill({ usedMinor: 50000, remainingMinor: 74000, claimedBy: BOB }));
+    const undone = event({ itemId: BILL, action: "pay", actorId: ME, amountMinor: 5000, date: "2026-12-06", reversed: true, sourceId: UNDONE });
+    server.state.activity = [
+      event({ itemId: BILL, action: "pay", actorId: ME, amountMinor: 30000, date: "2026-12-10", sourceId: EXPENSE }),
+      event({ itemId: BILL, action: "link", actorId: BOB, amountMinor: 20000, date: "2026-12-02", sourceId: LINKED }),
+      event({ itemId: BILL, action: "reverse", actorId: ME, amountMinor: 0, date: "2026-12-07", sourceId: undone.id }),
+      undone,
+      event({ itemId: BILL, action: "claim", actorId: BOB, amountMinor: 0 }),
+    ];
+    await mount(server);
+    await opened(server, "Electricity");
+    expect(headline(`Electricity, Unpaid, ${R(74000)} left to pay`)).toBeTruthy();
+    expect(heading()).toBeTruthy();
+    for (const fact of [`Bill total: ${R(124000)}`, `Total paid: ${R(50000)}`, `Still to pay: ${R(74000)}`, `Reversed, not counted: ${R(5000)}`]) {
+      expect(screen.getByLabelText(fact)).toBeTruthy();
+    }
+    expect(payers()).toEqual([
+      `You: Recorded ${R(30000)} in 1 payment. ${R(30000)} on 10 Dec 2026, recorded as an expense. ${R(5000)} on 6 Dec 2026, reversed: not counted.`,
+      `Bob: Recorded ${R(20000)} in 1 payment. Claimed this bill: a claim isn't a payment. ${R(20000)} on 2 Dec 2026, linked expense, all payers combined.`,
+    ]);
+    expect(screen.getByText(BILL_PAYMENT_MESSAGES.debts)).toBeTruthy();
+    // The history is as it was, and proof is only there, only for my payment that stands.
+    expect(history()).toEqual([`You paid ${R(30000)}, 10 Dec 2026`, `You paid ${R(5000)}, 6 Dec 2026, reversed`]);
+    const proof = screen.getAllByRole("button").map((b) => String(b.props.accessibilityLabel)).filter((l) => l.startsWith("Supporting proof"));
+    expect(proof).toEqual([`Supporting proof, You paid ${R(30000)}, 10 Dec 2026`]);
+    expect(server.calls.filter((c) => c.method === "GET" && c.path !== server.base && c.path !== `/groups/${G}`)).toEqual([]); // nothing more read
+  });
+
+  test("recording payments: the ledger's answer shows at once; Bob's arrives live; a history that stops adding up withholds it, never the headline", async () => {
+    const server = planServer(bill(), { kind: "household" });
+    await mount(server);
+    await opened(server, "Electricity");
+    expect(heading()).toBeTruthy();
+    expect(screen.getByText(BILL_PAYMENT_MESSAGES.empty)).toBeTruthy();
+    expect(payers()).toEqual([]);
+
+    await reviewing("Record a payment", "Amount paid", "200", "Household money");
+    await fireEvent.press(confirmButton(`Pay ${R(20000)} towards Electricity`));
+    expect(await screen.findByText(`Saved: Pay ${R(20000)} towards Electricity.`)).toBeTruthy();
+    const day = dayText(server.posts()[0]!.body.date as string);
+    expect(day).not.toBeNull();
+    expect(screen.queryByText(BILL_PAYMENT_MESSAGES.empty)).toBeNull();
+    for (const fact of [`Total paid: ${R(20000)}`, `Still to pay: ${R(104000)}`]) expect(screen.getByLabelText(fact)).toBeTruthy();
+    expect(payers()).toEqual([`You: Recorded ${R(20000)} in 1 payment. ${R(20000)} on ${day}, from household money.`]);
+
+    await reviewing("Record a payment", "Amount paid", "100"); // just me: an expense of my own
+    await fireEvent.press(confirmButton(`Pay ${R(10000)} towards Electricity`));
+    expect(await screen.findByText(`Saved: Pay ${R(10000)} towards Electricity.`)).toBeTruthy();
+    expect(payers()).toEqual([
+      `You: Recorded ${R(30000)} in 2 payments. ${R(10000)} on ${day}, recorded as an expense. ${R(20000)} on ${day}, from household money.`,
+    ]);
+    expect(server.planGets()).toBe(2); // the ledger's answers, never a guess and never another read
+
+    const c = hub.connections[0]!;
+    server.state.version += 1;
+    server.state.plan = { ...server.state.plan, usedMinor: 34000, remainingMinor: 90000 };
+    server.state.activity.unshift(event({ itemId: BILL, action: "pay", actorId: BOB, amountMinor: 4000, date: "2026-12-01", sourceId: EXPENSE }));
+    await act(async () => c.emit("PlanChanged", { groupId: G, version: server.state.version }));
+    expect(await screen.findByLabelText(`Bob: Recorded ${R(4000)} in 1 payment. ${R(4000)} on 1 Dec 2026, recorded as an expense.`)).toBeTruthy();
+    expect(screen.getByLabelText(`Total paid: ${R(34000)}`)).toBeTruthy();
+
+    // Money paid that the history doesn't show: the last breakdown goes rather than stand beside figures it no longer matches.
+    server.state.version += 1;
+    server.state.plan = { ...server.state.plan, usedMinor: 34001, remainingMinor: 89999 };
+    await refresh();
+    expect(await screen.findByLabelText(`Electricity, Unpaid, ${R(89999)} left to pay`)).toBeTruthy();
+    expect(screen.getByText(BILL_PAYMENT_MESSAGES.withheld)).toBeTruthy();
+    expect(payers()).toEqual([]);
+    expect(screen.queryByLabelText(/^Total paid: /)).toBeNull();
+  });
+
+  test("an estimate confirmed: left against the estimate becomes left of the final total, once the ledger shows it", async () => {
+    const server = planServer(bill({ estimated: true, claimedBy: ME, usedMinor: 40000, remainingMinor: 84000 }));
+    server.state.activity = [event({ itemId: BILL, action: "pay", actorId: ME, amountMinor: 40000, date: "2026-12-05", sourceId: EXPENSE })];
+    await mount(server);
+    await opened(server, "Electricity");
+    expect(screen.getByLabelText(`Estimated total: ${R(124000)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`Left against the estimate: ${R(84000)}`)).toBeTruthy();
+
+    await fireEvent.press(screen.getByRole("button", { name: "Confirm the total" }));
+    await fireEvent.changeText(screen.getByLabelText("Final total"), "1312,40");
+    await fireEvent.press(screen.getByRole("button", { name: "Review the total" }));
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: Electricity's total is ${R(131240)}` }));
+    expect(await screen.findByLabelText(`Final total: ${R(131240)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`Still to pay: ${R(91240)}`)).toBeTruthy();
+    expect(screen.getByText("Total confirmed as final by you on 21 Dec 2026.")).toBeTruthy();
+    expect(screen.queryByLabelText(/^(Estimated total|Left against the estimate): /)).toBeNull();
+    expect(payers()).toEqual([`You: Recorded ${R(40000)} in 1 payment. Claimed this bill: a claim isn't a payment. ${R(40000)} on 5 Dec 2026, recorded as an expense.`]);
+  });
+
+  test("one month of a monthly bill, closed part paid: only its own payments, a former member's named as such, what was left unpaid", async () => {
+    const server = planServer(bill({ monthly: true, dueOn: "2099-12-24", usedMinor: 30000, remainingMinor: 94000, closed: true }));
+    server.state.activity = [
+      event({ itemId: BILL, action: "cancel", actorId: ME, amountMinor: 0 }),
+      event({ itemId: NOVEMBER, action: "pay", actorId: BOB, amountMinor: 124000, date: "2026-11-20", sourceId: EXPENSE }), // another month's
+      event({ itemId: BILL, action: "pay", actorId: CAT, amountMinor: 30000, date: "2026-12-03", sourceId: null }),
+      event({ itemId: BILL, action: "scheduled", actorId: ME, amountMinor: 0 }),
+    ];
+    await mount(server);
+    await opened(server, "Electricity");
+    for (const fact of [`Total paid: ${R(30000)}`, `Unpaid when it closed: ${R(94000)}`]) expect(screen.getByLabelText(fact)).toBeTruthy();
+    expect(screen.getByText("Only payments toward the one due 24 Dec 2099.")).toBeTruthy();
+    expect(payers()).toEqual([`A former member: Recorded ${R(30000)} in 1 payment. ${R(30000)} on 3 Dec 2026, from household money.`]);
+    expect(screen.queryByRole("button", { name: "Record a payment" })).toBeNull();
+  });
+
+  test.each([["a pot", pot(), "Cape Town trip"], ["a budget", budget(), "Groceries"]])("%s has none", async (_, plan, title) => {
+    await mount(planServer(plan));
+    expect(await screen.findByRole("header", { name: title })).toBeTruthy();
+    expect(heading()).toBeNull();
+    expect(payers()).toEqual([]);
   });
 });
 
