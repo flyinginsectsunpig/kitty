@@ -10,7 +10,6 @@ import { Icon } from "../components/Icon";
 import { OfflineNote } from "../components/OfflineNote";
 import { Card, Screen } from "../components/Screen";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
-import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useReloadOnReturn } from "../hooks/useReloadOnReturn";
 import { useLedger } from "../ledger";
 import { readCache, writeCache } from "../offline/cache";
@@ -24,9 +23,10 @@ import {
 } from "./planFeed";
 import { PlannerKitty, PotBar, Scribble, usePlanReaction, type Playing } from "./PlannerKitty";
 import { PlanMark } from "./PlanMark";
-import { BellRing, BudgetPeek, CoinDrop, FishConfetti, goalMarks, momentTap, PaidStamp, TornStub } from "./PlanMoments";
+import { BellRing, BudgetPeek, CoinDrop, FishConfetti, goalMarks, momentTap, PaidStamp, Picture, TornStub } from "./PlanMoments";
 import { budgetMood, momentTiming, type BudgetMood, type GoalMarks, type MomentTiming } from "./planMomentsModel";
 import { StartPlan, useStartSubmitter } from "./StartPlan";
+import { usePlanMotion } from "./usePlanMotion";
 import type { EditorAction } from "./planManagementModel";
 import type { StartedPlan } from "./startPlanModel";
 
@@ -167,7 +167,17 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   const { userKey, online, syncNow } = useOffline();
   const feed = usePlanFeed();
   const { reload, confirmed } = feed;
-  const reduceMotion = useReduceMotion();
+  const motion = usePlanMotion();
+  // Until the phone has said whether animations are removed, a moment waits; if it never says, nothing moves.
+  const reduceMotion = motion !== false;
+  // Only while the feed is the screen in view: a moment confirmed meanwhile plays on coming back, once.
+  const [focused, setFocused] = useState(false);
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
   const [open, setOpen] = useState<Open | null>(null);
   const [starting, setStarting] = useState(false);
   // The group a group's Start a plan chose for the cards, kept while they're out.
@@ -186,21 +196,33 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
 
   // The reaction whose pot reached its goal for the first time on this account (goalMarks): its fish confetti, once.
   const [confetti, setConfetti] = useState<string | null>(null);
+  const rows = useRef(model);
+  rows.current = model;
+  const now = useRef<string | null>(null);
   const playing = usePlanReaction({
     user: userKey,
-    paused: open !== null, // a list or plan saved to while open reacts once the feed is back
+    // A list or plan saved to while open, or a save while the feed is out of view or still loading, reacts once it's back.
+    paused: open !== null || !focused || motion === null || model === null,
     reduceMotion,
     reactions,
-    onStart: (r) => {
+    onStart: (r, timing) => {
+      now.current = r.id;
       confirmed(r.groupId, r.plan);
       void reload();
-      momentTap(); // one light haptic per confirmed save, as its moment starts
       if (r.kind === "pencil" && r.celebrate && userKey !== null) {
-        // Marked even with animations removed, so the goal never throws confetti later.
-        void marks.claim(userKey, r.key).then((first) => first && setConfetti(r.id));
+        // Marked even with animations removed, so the goal never throws confetti later. Thrown only if the mark is in
+        // while this reaction still plays and before the pencil has finished, so it's never late or on another row.
+        const by = Date.now() + timing.delay + timing.draw;
+        void marks.claim(userKey, r.key).then(
+          (first) => first && timing.animate && now.current === r.id && Date.now() <= by && setConfetti(r.id),
+          () => {},
+        );
       }
+      // One light haptic per confirmed save, as its moment starts on its row; a plan not on the feed is only announced.
+      if (rows.current !== null && findRow(rows.current, r.groupId, r.planId) !== null) momentTap();
     },
   });
+  now.current = playing?.reaction.id ?? null;
   const fish = useMemo(() => momentTiming("confetti", reduceMotion), [reduceMotion]);
   // What each budget's Kitty looks like, from the ledger's figures for that plan.
   const moods = useMemo(() => {
@@ -351,7 +373,9 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
   const reaction = playing?.reaction ?? null;
   // Kitty's down on a row (drawing a pot's bar or scribbling on a list), or dealing the cards; a bill's bell and stamp are the bill's own.
   const away = starting || (playing !== null && playing.timing.animate && (reaction?.kind === "pencil" || reaction?.kind === "scribble"));
-  const rowProps = (row: FeedRow) => ({ mood: moods.get(row.key) ?? null, confetti: confetti !== null && reaction?.id === confetti && reaction.key === row.key ? fish : null });
+  // Fish only while this pot's own reaction still moves: stilled halfway, they never come back.
+  const throwing = confetti !== null && reaction?.id === confetti && playing!.timing.animate;
+  const rowProps = (row: FeedRow) => ({ mood: moods.get(row.key) ?? null, confetti: throwing && reaction?.key === row.key ? fish : null });
   const cheering = reaction?.kind === "pencil" && reaction.celebrate && !playing!.timing.animate;
   const start = () => {
     if (onStartPlan) return onStartPlan();
@@ -384,7 +408,7 @@ function PlansView({ groupId, planId, onOpenPlan, onStartPlan, onTargetHandled, 
         </View>
       </View>
 
-      {starting && <StartPlan key={startGroup ?? ""} submitter={starter} online={online} reduceMotion={reduceMotion} groupId={startGroup} onClose={stopStarting} onStarted={started} />}
+      {starting && <StartPlan key={startGroup ?? ""} submitter={starter} online={online} reduceMotion={motion === true} groupId={startGroup} onClose={stopStarting} onStarted={started} />}
       {feed.savedAt !== null && feed.error === null && <OfflineNote since={feed.savedAt} />}
       {notice && (
         <View style={styles.notice} accessibilityRole="alert">
@@ -477,14 +501,15 @@ function PlanRow({ row, last, playing, onPress, mood, confetti }: RowProps) {
       style={({ pressed }) => [styles.row, last && styles.lastRow, pressed && styles.pressed]}
     >
       <View style={styles.line}>
-        <View style={[styles.tile, { backgroundColor: row.needsYou ? c.brand100 : c.successBg }]}>
+        {/* Pictures only, the mark and every moment on it: the row's label and the announcement say what happened. */}
+        <Picture testID={`tile-${row.key}`} style={[styles.tile, { backgroundColor: row.needsYou ? c.brand100 : c.successBg }]}>
           {reaction?.kind === "ring" ? <BellRing timing={mine!.timing}>{mark}</BellRing> : coin ? null : mark}
           {coin && <CoinDrop from={coin.from} to={coin.to} timing={mine!.timing} color={ink} />}
           {confetti && <FishConfetti timing={confetti} />}
           {reaction?.kind === "ring" && <TornStub timing={mine!.timing} />}
           {reaction?.kind === "check" && <PaidStamp animate={mine!.timing.animate} />}
           {mood && <BudgetPeek mood={mood} />}
-        </View>
+        </Picture>
         <View style={styles.middle}>
           <Text style={styles.title}>{row.title}</Text>
           <Text style={styles.sub}>{row.subtitle}</Text>
@@ -529,6 +554,7 @@ const useStyles = makeStyles((c) => ({
   middle: { flex: 1, gap: space.xs },
   end: { alignItems: "flex-end", gap: space.xs, flexShrink: 1, maxWidth: "45%" },
   title: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text },
-  amount: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text, textAlign: "right" },
+  // Grows with the phone's text and takes another line rather than be cut; even digits, so a new figure doesn't shift.
+  amount: { fontSize: font.base, fontWeight: "700", letterSpacing: -0.3, color: c.text, textAlign: "right", fontVariant: ["tabular-nums"] },
   sub: { fontSize: font.sm, color: c.muted },
 }));

@@ -1,5 +1,5 @@
 import { formatMoney } from "@kitty/money";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AccessibilityInfo, Animated, Easing, View } from "react-native";
 import Svg, { Circle, Ellipse, G, Path } from "react-native-svg";
 import { makeStyles, space, useColors } from "../theme";
@@ -73,12 +73,13 @@ export type PencilReaction = Extract<Reaction, { kind: "pencil" }>;
 export type Playing = { reaction: Reaction; timing: Timing };
 
 /**
- * Plays confirmed saves for `user`, one at a time: each is announced, `onStart` gets it (to show the ledger's figures
- * straight away), and it ends after its timing. Nothing plays while `paused` (a list is open over the feed); it waits.
- * Only what's confirmed from now on plays: a reaction is taken once, so a refresh or coming back never replays it.
+ * Plays confirmed saves for `user`, one at a time: each is announced, `onStart` gets it with its timing (to show the
+ * ledger's figures straight away), and it ends after its timing. Nothing plays while `paused` (a list or plan open over
+ * the feed, the feed out of view, or not ready to show it); it waits, and one playing then ends at once. Only what's
+ * confirmed from now on plays: a reaction is taken once, so a refresh or coming back never replays it.
  */
-export function usePlanReaction(opts: { user: string | null; paused: boolean; reduceMotion: boolean; onStart(reaction: Reaction): void; reactions?: PlanReactions }) {
-  const { user, paused, reactions = planReactions } = opts;
+export function usePlanReaction(opts: { user: string | null; paused: boolean; reduceMotion: boolean; onStart(reaction: Reaction, timing: Timing): void; reactions?: PlanReactions }) {
+  const { user, paused, reduceMotion, reactions = planReactions } = opts;
   const [playing, setPlaying] = useState<Playing | null>(null);
   const settings = useRef(opts);
   settings.current = opts;
@@ -91,13 +92,18 @@ export function usePlanReaction(opts: { user: string | null; paused: boolean; re
       const reaction = reactions.take(user);
       if (!reaction) return;
       taken = true;
-      settings.current.onStart(reaction);
+      const timing = reactionTiming(reaction, settings.current.reduceMotion);
+      settings.current.onStart(reaction, timing);
       AccessibilityInfo.announceForAccessibility(reaction.announcement);
-      setPlaying({ reaction, timing: reactionTiming(reaction, settings.current.reduceMotion) });
+      setPlaying({ reaction, timing });
     };
     pull();
     return reactions.subscribe(pull);
   }, [user, paused, playing, reactions]);
+
+  useEffect(() => {
+    if (paused) setPlaying(null);
+  }, [paused]);
 
   useEffect(() => {
     if (!playing) return;
@@ -105,8 +111,13 @@ export function usePlanReaction(opts: { user: string | null; paused: boolean; re
     return () => clearTimeout(timer);
   }, [playing]);
 
-  // Animations removed or not is read as each reaction starts (through `settings`), so one never changes halfway.
-  return playing && playing.reaction.user === user ? playing : null;
+  // Animations removed halfway: the end state at once, and it stays still if they come back (never played again).
+  const still = playing !== null && playing.timing.animate && reduceMotion;
+  useEffect(() => {
+    if (still) setPlaying((p) => (p === null || !p.timing.animate ? p : { reaction: p.reaction, timing: reactionTiming(p.reaction, true) }));
+  }, [still]);
+  const shown = useMemo(() => (playing && still ? { reaction: playing.reaction, timing: reactionTiming(playing.reaction, true) } : playing), [playing, still]);
+  return shown && shown.reaction.user === user ? shown : null;
 }
 
 /**

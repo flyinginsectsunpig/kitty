@@ -622,6 +622,26 @@ describe("reactions", () => {
     expect(await readJson("kitty:bob:plan-moments")).toEqual([`${TRIP}:${CAPE}`]);
   }, slow);
 
+  test("a save confirmed while another page is over the feed plays once back on it, never out of sight", async () => {
+    const server = plansServer();
+    await renderApp(routes, server.client, "/reacting");
+    await screen.findByRole("button", { name: LABELS.cape });
+    await act(async () => router.push(`/groups/${TRIP}/activity`));
+    expect(await screen.findByText(`Activity ${TRIP} - -`)).toBeTruthy();
+    server.state.plans = [cape({ usedMinor: 900000, remainingMinor: 300000, askLeftMinor: 60000 }), shop(), power(), food()];
+    await confirm(contribution());
+    await act(async () => {});
+    expect(screen.queryByTestId("pencil-kitty", hidden)).toBeNull();
+    expect(announced).toEqual([]);
+    expect(tap).not.toHaveBeenCalled();
+
+    await act(async () => router.back());
+    expect(await screen.findByTestId("pencil-kitty")).toBeTruthy();
+    expect(screen.getByRole("button", { name: drawn })).toBeTruthy();
+    expect(announced).toEqual([`${R(180000)} added · Cape Town trip is 75% funded.`]);
+    expect(tap).toHaveBeenCalledTimes(1);
+  }, slow);
+
   test("another account's save never plays here", async () => {
     await renderApp(routes, plansServer().client, "/reacting");
     await screen.findByRole("button", { name: LABELS.cape });
