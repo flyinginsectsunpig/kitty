@@ -1,4 +1,4 @@
-import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
+import { HubConnectionBuilder, HubConnectionState, LogLevel, type ILogger } from "@microsoft/signalr";
 import * as Network from "expo-network";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AppState } from "react-native";
@@ -10,6 +10,26 @@ export const planHubUrl = () => `${config.apiUrl}/hubs/plans`;
 
 export type LiveStatus = "connecting" | "live" | "offline";
 
+/** How SignalR reports a start, join or reconnect that stop() cut short ("Failed to start the HttpConnection before stop() was called."). */
+const CANCELLED = /stop\(\) was called|stopped during negotiation|stopped before the hub handshake|AbortError|An abort occurred|Invocation canceled/i;
+
+/**
+ * SignalR's console logging from warnings up, as its own logger writes it, for one connection. Leaving the screen stops the
+ * connection wherever it is, and SignalR reports a start or join cut short as an error: once `stopping` says this hook
+ * stopped it, only those reports are let go. Every other warning or error, before or after, is logged as it was.
+ */
+function hubLogger(stopping: () => boolean): ILogger {
+  return {
+    log(level, message) {
+      if (level < LogLevel.Warning || level >= LogLevel.None) return;
+      if (stopping() && CANCELLED.test(message)) return;
+      const line = `[${new Date().toISOString()}] ${LogLevel[level]}: ${message}`;
+      if (level >= LogLevel.Error) console.error(line);
+      else console.warn(line);
+    },
+  };
+}
+
 /**
  * Keeps a group's plans live (phase 4). It connects to the plan hub with the signed-in member's own token, joins the
  * group and calls `onChange` with the board version each PlanChanged event announces for it, and with null once it has
@@ -18,7 +38,9 @@ export type LiveStatus = "connecting" | "live" | "offline";
  *
  * SignalR's own reconnect is bounded. Once it gives up, or the hub refuses the join (not a member any more), nothing
  * retries on its own: it connects again when the app is foregrounded, the network comes back or `reconnect()` is called.
- * With `enabled` false (the list is gone) it doesn't connect.
+ * A join lost with the connection leaves it to SignalR's reconnect, which joins again; only the latest join's answer
+ * counts. With `enabled` false (the list is gone) it doesn't connect. Leaving stops the connection at once, even while
+ * it's still starting, and nothing from it reaches `onChange` after.
  */
 export function useLivePlan(groupId: string, onChange: (version: number | null) => void, enabled = true) {
   const { getAccessToken } = useAuth();
@@ -34,6 +56,7 @@ export function useLivePlan(groupId: string, onChange: (version: number | null) 
   useEffect(() => {
     if (!enabled) return;
     let stopped = false;
+    let joins = 0;
     const set = (next: LiveStatus) => {
       if (stopped) return;
       current.current = next;
@@ -42,18 +65,24 @@ export function useLivePlan(groupId: string, onChange: (version: number | null) 
     const connection = new HubConnectionBuilder()
       .withUrl(planHubUrl(), { accessTokenFactory: () => getAccessToken(), withCredentials: false })
       .withAutomaticReconnect()
-      .configureLogging(LogLevel.Warning)
+      .configureLogging(hubLogger(() => stopped))
       .build();
 
     const join = async () => {
+      const mine = ++joins;
+      const latest = () => !stopped && mine === joins; // a newer join, or leaving, outranks this one's answer
       try {
         await connection.invoke("JoinGroup", groupId);
+        if (!latest()) return;
         set("live");
       } catch {
-        set("offline"); // refused (no longer a member) or the hub went away mid-join
+        if (!latest()) return;
+        // Lost with the connection: SignalR's reconnect joins again, or its close says offline.
+        if (connection.state !== HubConnectionState.Connected) return;
+        set("offline"); // refused: no longer a member
         void connection.stop().catch(() => undefined);
       }
-      if (!stopped) changed.current(null); // catch up, and let REST settle whether this list is still theirs
+      changed.current(null); // catch up, and let REST settle whether this list is still theirs
     };
 
     connection.on("PlanChanged", (e: { groupId?: unknown; version?: unknown } | undefined) => {
@@ -66,7 +95,7 @@ export function useLivePlan(groupId: string, onChange: (version: number | null) 
     set("connecting");
     connection.start().then(
       () => (stopped ? undefined : join()),
-      () => set("offline"), // no connection, or no token: the next trigger tries again
+      () => set("offline"), // no connection, or no token (SignalR logs why): the next trigger tries again
     );
     return () => {
       stopped = true;

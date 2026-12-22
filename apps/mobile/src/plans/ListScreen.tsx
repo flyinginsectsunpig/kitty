@@ -231,11 +231,15 @@ function ListView({ groupId, planId, reactions = planReactions, strikes = tickMo
     else if (synced !== undefined) take(synced);
   }, [synced, take, goneNow]);
 
-  // Kitty's paw strike: only a tick the ledger applied, on this list, for this account, while it's open. Never on the tap.
+  // Kitty's paw strike: only a tick the ledger applied, on this list, for this account, while it's open with that item on
+  // screen (not still loading, nor gone). Never on the tap.
+  const onScreen = useRef(list);
+  onScreen.current = list;
   useEffect(
     () =>
       strikes.subscribe((t) => {
         if (!alive.current || t.user !== userKey || t.groupId !== groupId || t.planId !== planId) return;
+        if (!onScreen.current?.items.some((i) => i.id === t.itemId)) return;
         momentTap();
         setStrike({ id: t.operationId, itemId: t.itemId, timing: momentTiming("strike", motion.current) });
       }),

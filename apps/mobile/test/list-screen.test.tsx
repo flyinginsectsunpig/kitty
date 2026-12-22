@@ -1,7 +1,7 @@
 import { formatMoney } from "@kitty/money";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 import type { ReactNode } from "react";
-import { AccessibilityInfo } from "react-native";
+import { AccessibilityInfo, AppState } from "react-native";
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
 import { config } from "../src/config";
 import { LedgerProvider } from "../src/ledger";
@@ -20,20 +20,43 @@ import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
 import { fakeAccessToken } from "./support/token";
 
-// The plan hub, recording each connection's URL, options (the bearer token factory), joins and handlers.
+// The plan hub, recording each connection's URL, options (the bearer token factory), logger, joins and handlers.
+// `holdStart` keeps each start waiting; stopping one then is reported and refused as SignalR does. `failStart` fails it
+// as a lost connection does, reported as SignalR does.
 jest.mock("@microsoft/signalr", () => {
-  const settings = { refuseJoin: false };
+  const settings = { refuseJoin: false, holdStart: false, failStart: false };
+  const LEVELS = ["Trace", "Debug", "Information", "Warning", "Error", "Critical"];
   const connections: any[] = [];
   class Connection {
     url = "";
     options: any = null;
+    logger: { log(level: number, message: string): void } = { log: () => {} };
+    state = "Disconnected";
     stopped = false;
     invoked: { method: string; args: unknown[] }[] = [];
     handlers = new Map<string, (...args: any[]) => void>();
     reconnected: (() => void)[] = [];
-    async start() {}
+    private starting: ((e?: Error) => void) | null = null;
+    async start() {
+      this.state = "Connecting";
+      if (settings.failStart) {
+        const message = "Failed to complete negotiation with the server: TypeError: Network request failed";
+        this.logger.log(4, `Failed to start the connection: Error: ${message}`);
+        this.state = "Disconnected";
+        throw new Error(message);
+      }
+      if (settings.holdStart) await new Promise<void>((resolve, reject) => (this.starting = (e) => (e ? reject(e) : resolve())));
+      this.state = "Connected";
+    }
     async stop() {
       this.stopped = true;
+      if (this.starting) {
+        const message = "Failed to start the HttpConnection before stop() was called.";
+        this.logger.log(4, message);
+        this.starting(Object.assign(new Error(message), { name: "AbortError" }));
+        this.starting = null;
+      }
+      this.state = "Disconnected";
     }
     async invoke(method: string, ...args: unknown[]) {
       this.invoked.push({ method, args });
@@ -53,6 +76,7 @@ jest.mock("@microsoft/signalr", () => {
   class HubConnectionBuilder {
     private url = "";
     private options: unknown = null;
+    private logger: Connection["logger"] | null = null;
     withUrl(url: string, options: unknown) {
       this.url = url;
       this.options = options;
@@ -61,18 +85,28 @@ jest.mock("@microsoft/signalr", () => {
     withAutomaticReconnect() {
       return this;
     }
-    configureLogging() {
+    /** A level is SignalR's own console logger, from that level up. */
+    configureLogging(logging: number | Connection["logger"]) {
+      this.logger = typeof logging !== "number" ? logging : {
+        log: (level, message) => {
+          if (level >= logging) (level >= 4 ? console.error : console.warn)(`[${new Date().toISOString()}] ${LEVELS[level]}: ${message}`);
+        },
+      };
       return this;
     }
     build() {
       const c = new Connection();
       c.url = this.url;
       c.options = this.options;
+      if (this.logger) c.logger = this.logger;
       connections.push(c);
       return c;
     }
   }
-  return { HubConnectionBuilder, LogLevel: { Warning: 3 }, connections, settings };
+  const LogLevel: Record<string, number | string> = {};
+  [...LEVELS, "None"].forEach((name, n) => Object.assign(LogLevel, { [name]: n, [n]: name }));
+  const HubConnectionState = { Disconnected: "Disconnected", Connecting: "Connecting", Connected: "Connected", Disconnecting: "Disconnecting", Reconnecting: "Reconnecting" };
+  return { HubConnectionBuilder, HubConnectionState, LogLevel, connections, settings };
 });
 
 // The slip reader's native edge: the image picker and the on-phone recogniser (modules/kitty-slip). Everything between
@@ -87,7 +121,7 @@ const hidden = { includeHiddenElements: true };
 const hub = jest.requireMock("@microsoft/signalr") as {
   connections: { url: string; options: { accessTokenFactory: () => Promise<string> }; stopped: boolean; invoked: { method: string; args: unknown[] }[];
     reconnected: (() => void)[]; emit(event: string, payload: unknown): void }[];
-  settings: { refuseJoin: boolean };
+  settings: { refuseJoin: boolean; holdStart: boolean; failStart: boolean };
 };
 const network = jest.requireMock("expo-network");
 let networkListeners: ((s: { isConnected: boolean; isInternetReachable: boolean }) => void)[] = [];
@@ -95,6 +129,8 @@ let networkListeners: ((s: { isConnected: boolean; isInternetReachable: boolean 
 beforeEach(() => {
   hub.connections.splice(0);
   hub.settings.refuseJoin = false;
+  hub.settings.holdStart = false;
+  hub.settings.failStart = false;
   tap.mockReset();
   networkListeners = [];
   network.addNetworkStateListener.mockImplementation((cb: (typeof networkListeners)[number]) => {
@@ -431,6 +467,72 @@ describe("live", () => {
   });
 });
 
+describe("live, as the list is left, switched and woken", () => {
+  /** What SignalR's logging wrote: its own lines only, never React's. */
+  const hubLines = (spy: jest.SpyInstance) => spy.mock.calls.map((c) => String(c[0])).filter((l) => /\] (Warning|Error|Critical): /.test(l));
+  let errors: jest.SpyInstance;
+  beforeEach(() => void (errors = jest.spyOn(console, "error").mockImplementation(() => {})));
+  afterEach(() => errors.mockRestore());
+
+  test("left while the hub is still starting (a quick exit from a new list): stopped at once, no error, nothing read after", async () => {
+    hub.settings.holdStart = true;
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    const [c] = hub.connections;
+    await screen.unmount();
+    expect(c!.stopped).toBe(true);
+    await act(async () => {});
+    expect(hubLines(errors)).toEqual([]); // "Failed to start the HttpConnection before stop() was called." is the leaving itself
+    expect(c!.invoked).toHaveLength(0); // never joined
+    const reads = server.gets();
+    await act(async () => c!.emit("PlanChanged", { groupId: G, version: 8 }));
+    expect(server.gets()).toBe(reads);
+  });
+
+  test("a hub that can't be reached is still reported, and the list says live updates are paused", async () => {
+    hub.settings.failStart = true;
+    await mount(listServer());
+    expect(await screen.findByText("Live updates paused · pull to refresh")).toBeTruthy();
+    expect(hubLines(errors)).toEqual([expect.stringMatching(/Error: Failed to start the connection: .*Network request failed$/)]);
+  });
+
+  test("back in the foreground: what changed meanwhile, with no event, is read once", async () => {
+    // React Native's jest setup already mocks AppState.addEventListener: the listeners this screen registered.
+    const appState = AppState.addEventListener as jest.Mock;
+    const before = appState.mock.calls.length;
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(server.gets()).toBe(2));
+    server.state.items.push({ ...server.state.items[0]!, id: "44444444-4444-4444-8444-444444444443", text: "Bread", position: 2 });
+    server.state.version = 8;
+    const listeners = appState.mock.calls.slice(before).filter(([type]) => type === "change").map(([, l]) => l as (s: string) => void);
+    await act(async () => listeners.forEach((l) => l("active")));
+    expect(await screen.findByRole("checkbox", { name: "Bread" })).toBeTruthy();
+    expect(hub.connections).toHaveLength(1); // the same connection, still live
+  });
+
+  test("another account signs in: the last one's connection is stopped, and its late events and ticks reach nothing", async () => {
+    const server = listServer();
+    const { switchTo } = await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(server.gets()).toBe(2));
+    await switchTo("bob");
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(hub.connections[1]?.invoked).toHaveLength(1));
+    expect(hub.connections[0]!.stopped).toBe(true);
+    expect(hub.connections[1]!.stopped).toBe(false);
+    await waitFor(() => expect(server.gets()).toBe(4)); // bob's load and catch-up
+    await act(async () => hub.connections[0]!.emit("PlanChanged", { groupId: G, version: 8 }));
+    await act(async () => void tickMoments.confirm({ user: "alice", groupId: G, planId: P, itemId: MILK, operationId: "66666666-6666-4666-8666-666666666671", ticked: true }));
+    expect(server.gets()).toBe(4);
+    expect(screen.queryByTestId("paw-strike", hidden)).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+    expect(hubLines(errors)).toEqual([]);
+  });
+});
+
 describe("ticking", () => {
   test("online: sent straight away as the state wanted, with its operation ID as the key", async () => {
     const server = listServer();
@@ -567,6 +669,40 @@ describe("Kitty's paw strike", () => {
     await act(async () => void tickMoments.confirm({ ...confirmed, operationId: "66666666-6666-4666-8666-666666666663" }));
     expect(strike()).toBeTruthy();
     await act(async () => void tickMoments.confirm({ ...confirmed, operationId: "66666666-6666-4666-8666-666666666663" }));
+    expect(tap).toHaveBeenCalledTimes(1);
+  });
+
+  test("confirmed before the list is on screen, or once it's gone: no strike and no haptic", async () => {
+    const server = listServer();
+    let release!: () => void;
+    server.state.hold = new Promise<void>((r) => (release = r));
+    await mount(server);
+    expect(await screen.findByLabelText("Loading the list")).toBeTruthy();
+    const confirmed = { user: "alice", groupId: G, planId: P, itemId: MILK, ticked: true };
+    await act(async () => void tickMoments.confirm({ ...confirmed, operationId: "66666666-6666-4666-8666-666666666681" }));
+    expect(tap).not.toHaveBeenCalled();
+    await act(async () => release());
+    await screen.findByRole("checkbox", { name: "Milk" });
+    expect(strike()).toBeNull(); // nothing kept for later either
+
+    await waitFor(() => expect(server.gets()).toBe(2));
+    server.state.member = false;
+    await act(async () => hub.connections[0]!.emit("PlanChanged", { groupId: G, version: 8 }));
+    expect(await screen.findByText("This list is no longer available.")).toBeTruthy();
+    await act(async () => void tickMoments.confirm({ ...confirmed, operationId: "66666666-6666-4666-8666-666666666682" }));
+    expect(strike()).toBeNull();
+    expect(tap).not.toHaveBeenCalled();
+  });
+
+  test("an item that isn't on the list on screen never strikes; the next confirmed tick on one that is strikes once", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    const confirmed = { user: "alice", groupId: G, planId: P, ticked: true };
+    await act(async () => void tickMoments.confirm({ ...confirmed, itemId: "44444444-4444-4444-8444-444444444449", operationId: "66666666-6666-4666-8666-666666666683" }));
+    expect(tap).not.toHaveBeenCalled();
+    await act(async () => void tickMoments.confirm({ ...confirmed, itemId: MILK, operationId: "66666666-6666-4666-8666-666666666684" }));
+    expect(strike()).toBeTruthy();
     expect(tap).toHaveBeenCalledTimes(1);
   });
 });
@@ -856,6 +992,24 @@ describe("done shopping", () => {
     expect(tap).toHaveBeenCalledTimes(1);
     const [first, second] = checkouts(server);
     expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+  });
+
+  test("a shop whose answer lands after the list was left: no slip and no haptic, and nothing on the phone changes", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(async () => expect((await readCache<typeof cachedMilk>("alice", listCacheName(G, P)))?.data.version).toBe(7));
+    let release!: () => void;
+    server.state.holdWrites = new Promise<void>((r) => (release = r));
+    await shop();
+    await waitFor(() => expect(checkouts(server)).toHaveLength(1));
+    await screen.unmount();
+    await act(async () => release());
+    await waitFor(() => expect(server.state.answered).toBeGreaterThan(0)); // recorded, and the reply read
+    await act(() => new Promise<void>((r) => setTimeout(r, 0)));
+    expect(server.state.version).toBe(8);
+    expect(tap).not.toHaveBeenCalled();
+    expect((await readCache<typeof cachedMilk>("alice", listCacheName(G, P)))?.data.version).toBe(7);
   });
 
   test("refused as stale by the ledger: no slip, no haptic", async () => {
