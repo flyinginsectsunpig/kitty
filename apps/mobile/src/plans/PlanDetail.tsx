@@ -10,7 +10,6 @@ import { Chips } from "../components/Chips";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Card, Screen } from "../components/Screen";
 import { TextField } from "../components/TextField";
-import { setWidth } from "../groups/HouseholdFridge";
 import { useLivePlan } from "../hooks/useLivePlan";
 import { usePullToRefresh } from "../hooks/usePullToRefresh";
 import { useLedger } from "../ledger";
@@ -78,9 +77,10 @@ import { PlanMark } from "./PlanMark";
 import { BudgetPeek } from "./PlanMoments";
 import { budgetMood } from "./planMomentsModel";
 import { PlanPeople } from "./PlanPeople";
+import { figureTitle, fit } from "./planTextFit";
 import { PotCorrections } from "./PotCorrections";
 import { CORRECTION_MESSAGES, CORRECTION_NAME, correctionReview, correctionsFor, correctionsWithheld } from "./potCorrectionModel";
-import { FactRow, fit, PotPeople, useRoom } from "./PotPeople";
+import { FactRow, PotPeople, useRoom } from "./PotPeople";
 import { potFunds, potPeople } from "./potPeopleModel";
 import { PotReturns } from "./PotReturns";
 import {
@@ -771,8 +771,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const finaliseIntro = total !== null && finalisable
     ? `The estimate was ${money.format(ctx.plan.targetMinor!, ctx.currency)} and ${money.format(ctx.plan.usedMinor, ctx.currency)} is paid so far. Enter the bill's actual total: at least what's paid.`
     : "";
-  const confirmTitle = (amountText: string) =>
-    setWidth(amountText, font.base) * room.scale <= room.width - 2 * (space.lg + 1) ? `Confirm ${amountText}` : "Confirm";
+  const confirmTitle = (amountText: string) => figureTitle("Confirm", amountText, font.base, room, room.width - 2 * (space.lg + 1));
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>

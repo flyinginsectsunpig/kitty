@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { Card } from "../components/Screen";
-import { keepWhole, setWidth, unbroken } from "../groups/HouseholdFridge";
 import { font, makeStyles, space } from "../theme";
+import { fit, roomFor, setWidth, type Room } from "./planTextFit";
 import { POT_PEOPLE_MESSAGES, type PotPeopleView } from "./potPeopleModel";
 
-/** The width inside a details card, and the phone's text scale (never under 1): where its words and figures have to fit. */
-export type Room = { width: number; scale: number };
+// Still offered from here, as the details' other cards size their text with them.
+export { fit, type Room };
 
 /** A card's border and padding, each side. */
 const CARD_INSET = space.lg + 1;
@@ -18,24 +18,8 @@ const CARD_INSET = space.lg + 1;
 export function useRoom(): { room: Room; onLayout: (e: LayoutChangeEvent) => void } {
   const screenSize = useWindowDimensions();
   const [measured, setMeasured] = useState(0);
-  const room = {
-    width: measured || Math.max(0, screenSize.width - 2 * (space.lg + CARD_INSET)),
-    scale: Math.max(1, screenSize.fontScale),
-  };
+  const room = roomFor(measured || screenSize.width - 2 * (space.lg + CARD_INSET), screenSize.fontScale);
   return { room, onLayout: (e) => setMeasured(Math.max(0, Math.round(e.nativeEvent.layout.width) - 2 * CARD_INSET)) };
-}
-
-/**
- * How `text`, set at `size` points, keeps every figure's digits (held together by their no-break spaces) and every word whole
- * in `width` at the phone's text size: as it is while its widest stretch fits. Past that, a figure on its own is kept on one
- * line, smaller (keepWhole); words with figures among them grow only as far as that stretch still fits, wrapping between
- * words. Nothing is cut, and what's read out is the text as it is.
- */
-export function fit(text: string, size: number, room: Room, width = room.width) {
-  const widest = unbroken(text, size);
-  if (widest * room.scale <= width) return {};
-  if (text.split(/[ \n-]+/).filter(Boolean).length <= 1) return keepWhole(false);
-  return { maxFontSizeMultiplier: Math.max(1, width / widest) };
 }
 
 /**

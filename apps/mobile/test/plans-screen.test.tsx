@@ -4,12 +4,12 @@ import { router, useLocalSearchParams } from "expo-router";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { AccessibilityInfo, BackHandler, Dimensions, Text } from "react-native";
 import Plans from "../src/app/(app)/(tabs)/plans";
-import { setWidth, unbroken } from "../src/groups/HouseholdFridge";
 import { HomeNextUp } from "../src/home/NextUp";
 import { readCache, writeCache } from "../src/offline/cache";
 import { readJson, writeJson } from "../src/offline/storage";
 import { createPlanReactions, FEED_MESSAGES, localDay, planFeed, PLANS_CACHE, type FeedRow, type SaveSignal } from "../src/plans/planFeed";
 import { PlansScreen } from "../src/plans/PlansScreen";
+import { setWidth, unbroken } from "../src/plans/planTextFit";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 

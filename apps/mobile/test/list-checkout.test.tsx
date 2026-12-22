@@ -1,12 +1,14 @@
 import { planResources } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react-native";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react-native";
 import { randomUUID } from "expo-crypto";
 import type { ComponentProps } from "react";
+import { Dimensions, StyleSheet } from "react-native";
 import { AuthProvider } from "../src/auth/AuthProvider";
 import { LedgerProvider } from "../src/ledger";
 import { ListCheckout } from "../src/plans/ListCheckout";
 import { createCheckoutSubmitter, MESSAGES, type CheckoutSubmitter } from "../src/plans/listCheckoutModel";
+import { unbroken } from "../src/plans/planTextFit";
 import { SLIP_MESSAGES, type SlipRead, type SlipSource } from "../src/plans/slipTotal";
 import { fakeLedger, json } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
@@ -68,6 +70,8 @@ function shopServer(kind = "standard") {
     version: 7,
     kind,
     currency: "ZAR",
+    /** The group's other member's name. */
+    bob: "Bob",
     member: true,
     down: false,
     budgets: [] as ReturnType<typeof plan>[],
@@ -93,7 +97,7 @@ function shopServer(kind = "standard") {
   };
   const ledger = fakeLedger({
     [`GET /groups/${G}`]: async () => reach() ?? json(200, {
-      id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind: state.kind, coordinatorMemberId: null, members: [member(ME, "Alice"), member(BOB, "Bob")],
+      id: G, name: "Flat 4", baseCurrency: "ZAR", colour: null, kind: state.kind, coordinatorMemberId: null, members: [member(ME, "Alice"), member(BOB, state.bob)],
     }),
     [`GET ${plansPath}`]: async () => reach() ?? json(200, {
       version: state.version, currency: "ZAR", month: TODAY.slice(0, 7), household: state.kind === "household", coordinatorId: null, meId: ME, missingRates: 0,
@@ -806,5 +810,154 @@ describe("a household's split", () => {
     await screen.findByText("2 ticked items");
     expect(screen.queryByLabelText("Shares for you")).toBeNull();
     expect(screen.getByText("Split equally between everyone in the group, as usual.")).toBeTruthy();
+  });
+});
+
+describe("the confirmation on any phone and at any text size", () => {
+  const usual = { window: Dimensions.get("window"), screen: Dimensions.get("screen") };
+  /** The phone `width` points across with its text at `fontScale` (1 is 100%), as when it's turned or its settings change. */
+  const phone = (width: number, fontScale: number) =>
+    act(async () => Dimensions.set({ window: { ...usual.window, width, fontScale }, screen: { ...usual.screen, width, fontScale } }));
+  afterEach(() => act(async () => Dimensions.set(usual)));
+  const INSET = 33; // the list screen's padding and the card's border and padding, each side
+  const BUTTON = 17; // a button's border and padding inside the card, each side
+  const WIDTHS = [320, 360, 393, 430];
+  const SCALES = [1, 1.6, 2];
+  const LONG = "Bartholomew Fitzgerald-Montgomery the Third of Upper Walmer";
+  /** The ledger's largest amount (SplitCalculator.MaxTotalMinor): R 100 000 000,00, the widest figure it can hand over. */
+  const MAX = 10_000_000_000;
+
+  type Host = { type?: unknown; props: Record<string, unknown>; children?: (Host | string)[] | null };
+  type Line = { text: string; size: number; props: Record<string, unknown> };
+  /** Every run of text under `node` as it's set: its words, its size, and how it's kept to fit. */
+  function lines(node: unknown, out: Line[] = []): Line[] {
+    const host = node as Host;
+    const kids = host.children ?? [];
+    if (host.type === "Text" && kids.every((k) => typeof k === "string")) {
+      out.push({ text: kids.join(""), size: (StyleSheet.flatten(host.props.style as never) as { fontSize?: number } | undefined)?.fontSize ?? 14, props: host.props });
+      return out;
+    }
+    for (const k of kids) if (typeof k !== "string") lines(k, out);
+    return out;
+  }
+  const kept = (props: Record<string, unknown>) => props.numberOfLines === 1 && props.adjustsFontSizeToFit === true;
+  /**
+   * Every line under `node` that would split a figure or a word at `scale` in `room` points: its widest stretch too wide,
+   * neither kept whole on one line nor grown only as far as it fits.
+   */
+  const split = (node: unknown, scale: number, room: number) =>
+    lines(node).filter(({ text, size, props }) => {
+      const widest = unbroken(text, size);
+      if (widest * scale <= room || kept(props)) return false;
+      const most = props.maxFontSizeMultiplier as number | undefined;
+      return !(most !== undefined && most < scale && widest * most <= room + 0.01);
+    }).map((l) => l.text);
+  const review = () => screen.getByLabelText(/^Check before recording: /);
+  /** What the review shows, line by line, with whitespace as the queries normalize it. */
+  const shown = () => lines(review()).map((l) => plain(l.text));
+  /** Record, named with the exact total whatever its title says. */
+  const recordButton = () => {
+    const button = screen.getByRole("button", { name: record });
+    expect(button.props.accessibilityLabel).toBe(`Record the shop: ${R(MAX)}`);
+    return button;
+  };
+  const title = () => lines(recordButton())[0]!.text;
+  const layout = (width: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width, height: 24 } } });
+
+  test("the largest total, a long name and items, a budget: 320-430 points at 100%, 160% and 200%, each figure whole on its label's line, nothing missing, read out as shown, Record and Back in reach", async () => {
+    const server = shopServer("household");
+    server.state.bob = LONG;
+    server.state.budgets = budgets();
+    server.state.items[0] = { ...server.state.items[0]!, text: "Organic full-cream milk from the farmers' market", quantity: 12 };
+    await phone(393, 1);
+    await open(server);
+    await screen.findByText("2 ticked items");
+    await total("100000000");
+    await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
+    // While the shares are set: each person's part and what stays on the list kept whole on a narrow phone at 200% too.
+    await phone(320, 2);
+    const part = screen.getByLabelText(/^Each person's part: /);
+    expect(lines(part).map((l) => plain(l.text))).toEqual([plain(`You: ${R(MAX / 2)} · 1 share`), plain(`${LONG}: ${R(MAX / 2)} · 1 share`)]);
+    expect(split(part, 2, 320 - 2 * INSET)).toEqual([]);
+    expect(split(screen.getByText("Unticked items stay on the list."), 2, 320 - 2 * INSET)).toEqual([]);
+    await phone(393, 1);
+    await press("Review");
+
+    const said = review().props.accessibilityLabel as string;
+    const first = shown();
+    // Every figure and label exactly as the model words them, the unticked item too, and nothing shown that isn't read out.
+    expect(first).toEqual([
+      "Check before recording",
+      plain(R(MAX)),
+      "Organic full-cream milk from the farmers' market × 12, Eggs",
+      `Split by shares between you and ${LONG}`,
+      plain(`You: ${R(MAX / 2)} · 1 share`),
+      plain(`${LONG}: ${R(MAX / 2)} · 1 share`),
+      "Budget: Groceries",
+      "Counts against Groceries only, as Groceries spending.",
+      "You paid. Everyone else owes you their share.",
+      "1 unticked item stays on the list.",
+    ]);
+    for (const text of first) expect(plain(said)).toContain(text);
+
+    for (const width of WIDTHS) {
+      for (const scale of SCALES) {
+        await phone(width, scale);
+        const card = width - 2 * INSET;
+        expect({ width, scale, split: split(review(), scale, card) }).toEqual({ width, scale, split: [] });
+        expect(review().props.accessibilityLabel).toBe(said);
+        expect(shown()).toEqual(first);
+        // The figure in Record's title only while it fits whole there; its spoken name always says it.
+        expect(split(recordButton(), scale, card - 2 * BUTTON)).toEqual([]);
+        expect([`Record ${R(MAX)}`, "Record"]).toContain(title());
+        expect(screen.getByRole("button", { name: "Back" })).toBeTruthy();
+      }
+    }
+    // As designed at 100%: the total at full size, and in Record's title.
+    await phone(430, 1);
+    expect([within(review()).getByText(plain(R(MAX))).props.numberOfLines, within(review()).getByText(plain(R(MAX))).props.maxFontSizeMultiplier]).toEqual([undefined, undefined]);
+    expect(title()).toBe(`Record ${R(MAX)}`);
+    // Too wide whole at 200% on a narrow phone: the total kept on one line, smaller; Record says just that.
+    await phone(320, 2);
+    expect(kept(within(review()).getByText(plain(R(MAX))).props)).toBe(true);
+    expect(title()).toBe("Record");
+
+    // Once measured, the card's own width decides, as on a tablet or in a resized window.
+    await fireEvent(screen.getByRole("header", { name: "Done shopping" }), "layout", layout(700));
+    expect(within(review()).getByText(plain(R(MAX))).props.numberOfLines).toBeUndefined();
+    expect(title()).toBe(`Record ${R(MAX)}`);
+    await fireEvent(screen.getByRole("header", { name: "Done shopping" }), "layout", layout(200));
+    expect(split(review(), 2, 200)).toEqual([]);
+    expect(kept(within(review()).getByText(plain(R(MAX))).props)).toBe(true);
+    expect(review().props.accessibilityLabel).toBe(said);
+
+    await press(record);
+    await waitFor(() => expect(server.checkouts()).toHaveLength(1));
+    expect(server.checkouts()[0]!.body).toMatchObject({ mode: "split", amountMinor: MAX, weights: { [ME]: 1, [BOB]: 1 }, budgetId: FOOD, tickedIds: [MILK, EGGS] });
+  }, 15_000);
+
+  test("no reply, on a 320-point phone at 200%: the same shop stays whole and read out as one, what stays on the list too, with Send it again and Close in reach", async () => {
+    const server = shopServer();
+    server.state.drop = "before";
+    await phone(320, 2);
+    const { props } = await open(server);
+    await reviewed("100000000");
+    const said = review().props.accessibilityLabel as string;
+    const first = shown();
+    await press(record);
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+
+    expect(review().props.accessibilityLabel).toBe(said);
+    expect(plain(said)).toContain("1 unticked item stays on the list.");
+    expect(shown()).toEqual(first);
+    expect(split(review(), 2, 320 - 2 * INSET)).toEqual([]);
+    expect(kept(within(review()).getByText(plain(R(MAX))).props)).toBe(true);
+    expect(screen.getByRole("button", { name: again })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close" })).toBeTruthy();
+
+    await press(again);
+    await waitFor(() => expect(props.onDone).toHaveBeenCalledTimes(1));
+    expect(server.checkouts().map((c) => c.body.amountMinor)).toEqual([MAX, MAX]);
+    expect(server.state.applied).toHaveLength(1);
   });
 });

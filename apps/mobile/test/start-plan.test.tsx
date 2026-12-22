@@ -1,11 +1,12 @@
 import { formatMoney } from "@kitty/money";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { AccessibilityInfo, BackHandler, Share, StyleSheet, Text } from "react-native";
+import { AccessibilityInfo, BackHandler, Dimensions, Share, StyleSheet, Text } from "react-native";
 import Plans from "../src/app/(app)/(tabs)/plans";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Members from "../src/app/(app)/groups/[id]/members";
 import { PEOPLE_MESSAGES, peopleLabel } from "../src/plans/PlanPeople";
 import { PlansScreen } from "../src/plans/PlansScreen";
+import { unbroken } from "../src/plans/planTextFit";
 import {
   ASK_NOTE, CATEGORY_HINT, categoryName, countingNote, ESTIMATE_NOTE, MESSAGES, MONTHLY_NOTE, PLAN_CATEGORIES, type PlanCategory, type StartKind,
 } from "../src/plans/startPlanModel";
@@ -226,6 +227,8 @@ const kindOf = (card: string) => card.split(":")[0]!.toLowerCase() as StartKind;
 /** The summary's category lines, as read out: what it is, and what that does to the budgets. */
 const counted = (kind: StartKind, category = PICKED[kind], period: "monthly" | "until" = "monthly") =>
   `Category: ${categoryName(category)}. ${countingNote(kind, category, period)}.`;
+/** The summary's last line when it has an amount, read out with the rest: the currency it's in. */
+const inCurrency = (code = "ZAR") => ` In ${code}, the group's currency.`;
 
 /**
  * Picks a card and fills in its sheet: the name, then the group (by its name, or "New group"), then its category (the
@@ -323,7 +326,7 @@ describe("an existing group", () => {
       await fireEvent.changeText(screen.getByLabelText("Target (optional)"), "1500");
     });
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. ${counted("pot")} In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. ${counted("pot")} In Flat 4 (ZAR).${inCurrency()}`))).toBeTruthy();
     expect(server.reads(`/groups/${FLAT}/plans`)).toBe(1); // the board's version, read just now
     expect(server.posts()).toHaveLength(0); // nothing sent before it's confirmed
     expect(screen.queryByTestId(/^dealt-/, hidden)).toBeNull(); // nor dealt
@@ -362,7 +365,7 @@ describe("an existing group", () => {
       expect(screen.getByRole("radio", { name: "Every month", selected: true })).toBeTruthy();
     });
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Budget · Groceries. Limit ${R(300000)} a month, from this month. ${counted("budget")} In 17 Acacia Rd (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Budget · Groceries. Limit ${R(300000)} a month, from this month. ${counted("budget")} In 17 Acacia Rd (ZAR).${inCurrency()}`))).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Groceries in 17 Acacia Rd" }));
     expect((await screen.findByTestId("plan-dealt")).props.accessibilityLabel).toBe("Budget Groceries dealt to the Fridge, 17 Acacia Rd. Opening it.");
     expect(await screen.findByRole("header", { name: "Groceries" }, { timeout: 3000 })).toBeTruthy();
@@ -523,7 +526,7 @@ describe("a pot's ask of each person", () => {
     await fireEvent.changeText(screen.getByLabelText(ASK), "3000");
     await review();
     expect(await screen.findByLabelText(plain(
-      `Check before starting: Pot · Cape Town trip. Target ${R(1200000)}. Asked of each person ${R(300000)}. ${ASK_NOTE}. ${counted("pot")} In Flat 4 (ZAR).`,
+      `Check before starting: Pot · Cape Town trip. Target ${R(1200000)}. Asked of each person ${R(300000)}. ${ASK_NOTE}. ${counted("pot")} In Flat 4 (ZAR).${inCurrency()}`,
     ))).toBeTruthy();
     expect(screen.getByText(plain(`Target ${R(1200000)}`))).toBeTruthy();
     expect(screen.getByText(plain(`Asked of each person ${R(300000)}`))).toBeTruthy();
@@ -567,7 +570,7 @@ describe("a pot's ask of each person", () => {
     await fireEvent.changeText(screen.getByLabelText("Target (optional)"), "1500");
     await fireEvent.changeText(screen.getByLabelText(ASK), "   ");
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. ${counted("pot")} In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Pot · Weekend away. Target ${R(150000)}. ${counted("pot")} In Flat 4 (ZAR).${inCurrency()}`))).toBeTruthy();
     expect(screen.queryByText(ASK_NOTE)).toBeNull();
 
     // An ask typed on the pot, then a bill: it isn't shown, summarised or sent.
@@ -579,7 +582,7 @@ describe("a pot's ask of each person", () => {
     expect(screen.queryByLabelText(ASK)).toBeNull();
     await review();
     // The pot's category stays as picked: a card changed never changes it for the person.
-    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Weekend away. Amount ${R(124000)}. No due date. ${counted("bill", "transport")} In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Weekend away. Amount ${R(124000)}. No due date. ${counted("bill", "transport")} In Flat 4 (ZAR).${inCurrency()}`))).toBeTruthy();
     expect(screen.queryByText(ASK_NOTE)).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Weekend away in Flat 4" }));
     expect(await screen.findByRole("header", { name: "Weekend away" }, { timeout: 3000 })).toBeTruthy();
@@ -603,7 +606,7 @@ describe("a pot's ask of each person", () => {
     await review();
     expect(await screen.findByLabelText(plain(
       `Check before starting: Pot · Cape Town trip. Target ${EUR(1200000)}. Asked of each person ${EUR(300000)}. ${ASK_NOTE}. ${counted("pot")} `
-      + "In a new group: Cape Town · Casual · Table · EUR.",
+      + `In a new group: Cape Town · Casual · Table · EUR.${inCurrency("EUR")}`,
     ))).toBeTruthy();
     expect(screen.getByText("In EUR, the group's currency.")).toBeTruthy();
     expect(server.posts()).toHaveLength(0);
@@ -652,7 +655,7 @@ describe("a household bill, monthly and estimated", () => {
     await review();
     expect(await screen.findByLabelText(plain(
       `Check before starting: Bill · Electricity. Estimated ${R(124000)}. Every month, first due ${firstDue}. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. ${counted("bill")} `
-      + "In 17 Acacia Rd (ZAR).",
+      + `In 17 Acacia Rd (ZAR).${inCurrency()}`,
     ))).toBeTruthy();
     expect(server.posts()).toHaveLength(0);
 
@@ -682,7 +685,7 @@ describe("a household bill, monthly and estimated", () => {
     });
     expect(screen.queryByText(ESTIMATE_NOTE)).toBeNull();
     await review();
-    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Water. Amount ${R(30000)}. No due date. ${counted("bill")} In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(await screen.findByLabelText(plain(`Check before starting: Bill · Water. Amount ${R(30000)}. No due date. ${counted("bill")} In Flat 4 (ZAR).${inCurrency()}`))).toBeTruthy();
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Water in Flat 4" }));
     expect(await screen.findByTestId("plan-dealt")).toBeTruthy();
     expect(server.posts()[0]!.body).toEqual({
@@ -705,7 +708,7 @@ describe("a household bill, monthly and estimated", () => {
     await review();
     expect(await screen.findByLabelText(plain(
       `Check before starting: Bill · Electricity. Estimated ${R(124000)}. Every month, first due ${firstDue}. ${ESTIMATE_NOTE}. ${MONTHLY_NOTE}. ${counted("bill")} `
-      + "In a new group: Flat 4 · Household · Fridge · ZAR.",
+      + `In a new group: Flat 4 · Household · Fridge · ZAR.${inCurrency()}`,
     ))).toBeTruthy();
     server.state.drop = "after"; // it lands, and the reply is lost
     await fireEvent.press(screen.getByRole("button", { name: "Confirm: start Electricity in the new group Flat 4" }));
@@ -766,7 +769,7 @@ describe("when it goes wrong", () => {
     expect(screen.queryByRole("button", { name: "Send the same plan again" })).toBeNull();
     await fireEvent.press(screen.getByRole("button", { name: "List: Shop together" })); // nothing new until it has an answer
     expect(await screen.findByRole("button", { name: "Send the same plan again" })).toBeTruthy();
-    expect(screen.getByLabelText(plain(`Check before starting: Bill · Electricity. Amount ${R(124000)}. No due date. ${counted("bill")} In Flat 4 (ZAR).`))).toBeTruthy();
+    expect(screen.getByLabelText(plain(`Check before starting: Bill · Electricity. Amount ${R(124000)}. No due date. ${counted("bill")} In Flat 4 (ZAR).${inCurrency()}`))).toBeTruthy();
 
     await fireEvent.press(screen.getByRole("button", { name: "Send the same plan again" }));
     expect(await screen.findByTestId("plan-dealt")).toBeTruthy();
@@ -885,6 +888,120 @@ describe("when it goes wrong", () => {
     await pressBack(); // nor while it's being dealt
     expect(await screen.findByText("Nothing on this list yet.", undefined, { timeout: 3000 })).toBeTruthy();
     expect(server.posts()).toHaveLength(1);
+    expect(server.state.applied).toHaveLength(1);
+  }, slow);
+});
+
+describe("the summary on any phone and at any text size", () => {
+  const usual = { window: Dimensions.get("window"), screen: Dimensions.get("screen") };
+  /** The phone `width` points across with its text at `fontScale` (1 is 100%), as when it's turned or its settings change. */
+  const phone = (width: number, fontScale: number) =>
+    act(async () => Dimensions.set({ window: { ...usual.window, width, fontScale }, screen: { ...usual.screen, width, fontScale } }));
+  afterEach(() => act(async () => Dimensions.set(usual)));
+  const INSET = 17; // the sheet's border and its content's padding, each side
+  const WIDTHS = [320, 360, 393, 430];
+  const SCALES = [1, 1.6, 2];
+  const TITLE = "Grandmother Wilhelmina's ninetieth birthday celebration weekend";
+  /** The largest amount a plan takes (MAX_MINOR): R 100 000 000,00, the widest figure on a summary. */
+  const MAX = 10_000_000_000;
+  const ASK_EACH = 250_000_000;
+
+  type Host = { type?: unknown; props: Record<string, unknown>; children?: (Host | string)[] | null };
+  type Line = { text: string; size: number; props: Record<string, unknown> };
+  /** Every run of text under `node` as it's set: its words, its size, and how it's kept to fit. */
+  function lines(node: unknown, out: Line[] = []): Line[] {
+    const host = node as Host;
+    const kids = host.children ?? [];
+    if (host.type === "Text" && kids.every((k) => typeof k === "string")) {
+      out.push({ text: kids.join(""), size: (StyleSheet.flatten(host.props.style as never) as { fontSize?: number } | undefined)?.fontSize ?? 14, props: host.props });
+      return out;
+    }
+    for (const k of kids) if (typeof k !== "string") lines(k, out);
+    return out;
+  }
+  const kept = (props: Record<string, unknown>) => props.numberOfLines === 1 && props.adjustsFontSizeToFit === true;
+  /**
+   * Every line under `node` that would split a figure or a word at `scale` in `room` points: its widest stretch too wide,
+   * neither kept whole on one line nor grown only as far as it fits.
+   */
+  const split = (node: unknown, scale: number, room: number) =>
+    lines(node).filter(({ text, size, props }) => {
+      const widest = unbroken(text, size);
+      if (widest * scale <= room || kept(props)) return false;
+      const most = props.maxFontSizeMultiplier as number | undefined;
+      return !(most !== undefined && most < scale && widest * most <= room + 0.01);
+    }).map((l) => l.text);
+  const summaryView = () => screen.getByLabelText(/^Check before starting: /);
+  /** What the summary shows, line by line, with whitespace as the queries normalize it. */
+  const shown = () => lines(summaryView()).map((l) => plain(l.text));
+  const layout = (width: number) => ({ nativeEvent: { layout: { x: 0, y: 0, width, height: 200 } } });
+  const target = () => screen.getByText(plain(`Target ${R(MAX)}`));
+
+  test("the largest target and a big ask on a long-named pot, 320-430 points at 100%, 160% and 200%: each figure whole on its label's line, nothing missing, read out as shown, confirm and back in reach; the same when sent again", async () => {
+    const server = startServer();
+    await phone(393, 1);
+    await renderApp(routes, server.client, "/plans");
+    await openCards();
+    await fill("Pot: Save up together", TITLE, "Flat 4", async () => {
+      await fireEvent.changeText(screen.getByLabelText("Target (optional)"), "100000000");
+      await fireEvent.changeText(screen.getByLabelText("Ask each person (optional)"), "2500000");
+    });
+    await review();
+    await screen.findByLabelText(/^Check before starting: /);
+    const said = summaryView().props.accessibilityLabel as string;
+    expect(plain(said)).toBe(plain(
+      `Check before starting: Pot · ${TITLE}. Target ${R(MAX)}. Asked of each person ${R(ASK_EACH)}. ${ASK_NOTE}. ${counted("pot")} In Flat 4 (ZAR).${inCurrency()}`,
+    ));
+    // Each figure on the line with its label, exactly; and nothing shown that isn't read out.
+    const first = shown();
+    expect(first).toEqual([
+      "Check before starting", `Pot · ${TITLE}`, plain(`Target ${R(MAX)}`), plain(`Asked of each person ${R(ASK_EACH)}`), ASK_NOTE,
+      `Category: ${categoryName("transport")}`, countingNote("pot", "transport", "monthly"), "In Flat 4 (ZAR)", "In ZAR, the group's currency.",
+    ]);
+    for (const text of first) expect(plain(said)).toContain(text);
+
+    for (const width of WIDTHS) {
+      for (const scale of SCALES) {
+        await phone(width, scale);
+        expect({ width, scale, split: split(summaryView(), scale, width - 2 * INSET) }).toEqual({ width, scale, split: [] });
+        expect(summaryView().props.accessibilityLabel).toBe(said);
+        expect(shown()).toEqual(first);
+        expect(screen.getByRole("button", { name: `Confirm: start ${TITLE} in Flat 4` })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Back to the plan" })).toBeTruthy();
+      }
+    }
+    // As designed at 100%: every line at full size.
+    await phone(393, 1);
+    expect(lines(summaryView()).filter((l) => l.props.numberOfLines !== undefined || l.props.maxFontSizeMultiplier !== undefined).map((l) => l.text)).toEqual([]);
+
+    // Once measured, the summary's own width decides: a resized window too narrow for the figure at 200% grows it only as far
+    // as it fits, still on its label's line and wrapping between words; room enough, as it is.
+    await phone(320, 2);
+    await fireEvent(summaryView(), "layout", layout(200));
+    expect(split(summaryView(), 2, 200)).toEqual([]);
+    expect(target().props.numberOfLines).toBeUndefined();
+    expect(target().props.maxFontSizeMultiplier).toBeGreaterThan(1);
+    expect(target().props.maxFontSizeMultiplier).toBeLessThan(2);
+    await fireEvent(summaryView(), "layout", layout(700));
+    expect(target().props.maxFontSizeMultiplier).toBeUndefined();
+    await fireEvent(summaryView(), "layout", layout(320 - 2 * INSET));
+    expect(split(summaryView(), 2, 320 - 2 * INSET)).toEqual([]);
+    expect(summaryView().props.accessibilityLabel).toBe(said);
+
+    // No answer: the same summary, whole and read out the same, with sending it again and Not now in reach.
+    server.state.drop = "after";
+    await fireEvent.press(screen.getByRole("button", { name: `Confirm: start ${TITLE} in Flat 4` }));
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    expect(summaryView().props.accessibilityLabel).toBe(said);
+    expect(shown()).toEqual(first);
+    expect(split(summaryView(), 2, 320 - 2 * INSET)).toEqual([]);
+    expect(screen.getByRole("button", { name: "Not now: keep it to send again" })).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same plan again" }));
+    expect(await screen.findByRole("header", { name: TITLE }, { timeout: 3000 })).toBeTruthy();
+    const [a, b] = server.posts();
+    expect(server.posts()).toHaveLength(2);
+    expect(b!.body).toEqual(a!.body);
+    expect(a!.body).toMatchObject({ kind: "pot", title: TITLE, targetMinor: MAX, askPerMemberMinor: ASK_EACH });
     expect(server.state.applied).toHaveLength(1);
   }, slow);
 });

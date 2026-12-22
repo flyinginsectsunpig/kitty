@@ -6,7 +6,6 @@ import { ActivityIndicator, BackHandler, Pressable, Text, useWindowDimensions, V
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
-import { keepWhole, setWidth, unbroken } from "../groups/HouseholdFridge";
 import { Icon } from "../components/Icon";
 import { OfflineNote } from "../components/OfflineNote";
 import { Card, Screen } from "../components/Screen";
@@ -26,6 +25,7 @@ import { PlannerKitty, PotBar, Scribble, usePlanReaction, type Playing } from ".
 import { PlanMark } from "./PlanMark";
 import { BellRing, BudgetPeek, CoinDrop, FishConfetti, goalMarks, momentTap, PaidStamp, Picture, TornStub } from "./PlanMoments";
 import { budgetMood, momentTiming, type BudgetMood, type GoalMarks, type MomentTiming } from "./planMomentsModel";
+import { keepWhole, setWidth, unbroken } from "./planTextFit";
 import { StartPlan, useStartSubmitter } from "./StartPlan";
 import { usePlanMotion } from "./usePlanMotion";
 import type { EditorAction } from "./planManagementModel";

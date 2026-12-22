@@ -5,7 +5,6 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import type { ReactNode } from "react";
 import { Dimensions, StyleSheet } from "react-native";
 import { AuthProvider, useAuth } from "../src/auth/AuthProvider";
-import { unbroken } from "../src/groups/HouseholdFridge";
 import { LedgerProvider } from "../src/ledger";
 import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { PlanDetail } from "../src/plans/PlanDetail";
@@ -16,6 +15,7 @@ import { LINK_MESSAGES } from "../src/plans/linkedPurchaseModel";
 import { dayText, MESSAGES } from "../src/plans/planActions";
 import { createPlanReactions } from "../src/plans/planFeed";
 import { MANAGE_MESSAGES } from "../src/plans/planManagementModel";
+import { unbroken } from "../src/plans/planTextFit";
 import { CORRECTION_MESSAGES, CORRECTION_NAME } from "../src/plans/potCorrectionModel";
 import { POT_PEOPLE_MESSAGES } from "../src/plans/potPeopleModel";
 import { RETURN_MESSAGES } from "../src/plans/potReturnModel";

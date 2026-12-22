@@ -10,8 +10,9 @@ import { PlanMark } from "../plans/PlanMark";
 import { BudgetPeek, Picture } from "../plans/PlanMoments";
 import { budgetMood, type BudgetMood } from "../plans/planMomentsModel";
 import { feedMoney, type PlanFeed } from "../plans/PlansScreen";
+import { keepWhole, setWidth, unbroken } from "../plans/planTextFit";
 import { font, makeStyles, space, useColors } from "../theme";
-import { HouseholdFridge, keepWhole, KIND, setWidth, unbroken } from "./HouseholdFridge";
+import { HouseholdFridge, KIND } from "./HouseholdFridge";
 import { LinkRow, ListCard, SectionTitle } from "./ListCard";
 
 /** On the fridge, a household's plans go by kind in this order; each kind keeps the ledger's order. */

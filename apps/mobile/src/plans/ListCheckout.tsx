@@ -2,7 +2,7 @@ import type { GroupDto, LedgerClient } from "@kitty/api-client";
 import { inBox, PlanRequestError, type planResources, type PlanResourceDetail } from "@kitty/core";
 import { formatMoney, parseMoney, previewSplit } from "@kitty/money";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, Text, useWindowDimensions, View } from "react-native";
 import { AmountInput } from "../components/AmountInput";
 import { Button } from "../components/Button";
 import { Checkbox } from "../components/Checkbox";
@@ -33,6 +33,7 @@ import {
   type CheckoutSubmitter,
   type Destination,
 } from "./listCheckoutModel";
+import { figureTitle, fit, roomFor } from "./planTextFit";
 import { SLIP_MESSAGES, slipMessage, type SlipRead, type SlipSource } from "./slipTotal";
 
 const money: CheckoutMoney = {
@@ -67,6 +68,11 @@ const destinationKey = (d: Destination) => (d.kind === "pot" ? `pot:${d.potId}` 
 const destinationOf = (key: string): Destination =>
   key.startsWith("pot:") ? { kind: "pot", potId: key.slice(4) } : key === "household" ? { kind: "household" } : { kind: "split" };
 const NO_BUDGET = "none";
+/** The list screen's padding and the card's border and padding, each side: the card's inside until it's measured. */
+const AROUND = space.lg + space.lg + 1;
+/** A button's own border and padding, each side, inside the card. */
+const BUTTON_INSET = space.lg + 1;
+const UNTICKED = "Unticked items stay on the list.";
 
 type Props = {
   groupId: string;
@@ -99,6 +105,10 @@ export function ListCheckout(props: Props) {
   const { groupId, planId, plans, submitter, connected, waitingTicks, shownVersion, readSlip, onFresh, onDone, onGone, onClose } = props;
   const styles = useStyles();
   const ledger = useLedger();
+  // Where the card's words and figures have to fit, measured from its heading; it follows the phone turning or its text size.
+  const screenSize = useWindowDimensions();
+  const [measured, setMeasured] = useState(0);
+  const room = roomFor(measured || screenSize.width - 2 * AROUND, screenSize.fontScale);
   const [ctx, setCtx] = useState<CheckoutContext | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [draft, setDraft] = useState<CheckoutDraft>(() => newDraft(today()));
@@ -226,25 +236,31 @@ export function ListCheckout(props: Props) {
   };
 
   const header = (
-    <Text accessibilityRole="header" style={styles.heading}>Done shopping</Text>
+    <Text accessibilityRole="header" style={styles.heading} onLayout={(e) => setMeasured(Math.max(0, Math.round(e.nativeEvent.layout.width)))}>
+      Done shopping
+    </Text>
   );
 
   if (shop) {
     const kept = shop.keeping === 0 ? null : shop.keeping === 1 ? "1 unticked item stays on the list." : `${shop.keeping} unticked items stay on the list.`;
+    const items = shop.items.map((i) => i.label).join(", ");
+    const budget = shop.budget === null ? null : `Budget: ${shop.budget}`;
+    // Every line keeps its figures' digits and its words whole in the card at the phone's text size, each figure on the
+    // line with its label; a figure on its own is kept on one line, smaller, past that (fit).
     return (
       <Card>
         {header}
         {/* Read out as one, with everything it shows: what stays on the list too. */}
         <View accessible accessibilityLabel={kept ? `${summary(shop)} ${kept}` : summary(shop)}>
           <Text style={styles.small}>Check before recording</Text>
-          <Text style={styles.amount}>{shop.amountText}</Text>
-          <Text style={styles.body}>{shop.items.map((i) => i.label).join(", ")}</Text>
-          <Text style={styles.body}>{shop.destination}</Text>
-          {shop.shares?.map((l) => <Text key={l.id} style={styles.body}>{shareLine(l)}</Text>)}
-          {shop.budget !== null && <Text style={styles.body}>{`Budget: ${shop.budget}`}</Text>}
-          <Text style={styles.small}>{shop.scope}</Text>
-          <Text style={styles.small}>{shop.owing}</Text>
-          {kept && <Text style={styles.small}>{kept}</Text>}
+          <Text style={styles.amount} {...fit(shop.amountText, font.xl, room)}>{shop.amountText}</Text>
+          <Text style={styles.body} {...fit(items, font.base, room)}>{items}</Text>
+          <Text style={styles.body} {...fit(shop.destination, font.base, room)}>{shop.destination}</Text>
+          {shop.shares?.map((l) => <Text key={l.id} style={styles.body} {...fit(shareLine(l), font.base, room)}>{shareLine(l)}</Text>)}
+          {budget !== null && <Text style={styles.body} {...fit(budget, font.base, room)}>{budget}</Text>}
+          <Text style={styles.small} {...fit(shop.scope, font.sm, room)}>{shop.scope}</Text>
+          <Text style={styles.small} {...fit(shop.owing, font.sm, room)}>{shop.owing}</Text>
+          {kept && <Text style={styles.small} {...fit(kept, font.sm, room)}>{kept}</Text>}
         </View>
         <ErrorBanner message={error} />
         {pending ? (
@@ -254,7 +270,8 @@ export function ListCheckout(props: Props) {
           </>
         ) : (
           <>
-            <Button title={`Record ${shop.amountText}`} accessibilityLabel={`Record the shop: ${shop.amountText}`} onPress={() => void record()} busy={sending} />
+            {/* The figure in the title only while it fits whole inside the button; its spoken name always says it. */}
+            <Button title={figureTitle("Record", shop.amountText, font.base, room, room.width - 2 * BUTTON_INSET)} accessibilityLabel={`Record the shop: ${shop.amountText}`} onPress={() => void record()} busy={sending} />
             <Button title="Back" variant="secondary" onPress={() => setShop(null)} disabled={sending} />
           </>
         )}
@@ -292,6 +309,8 @@ export function ListCheckout(props: Props) {
   const picked = draft.budgetId === null ? null : budgets.find((b) => b.id === draft.budgetId);
   const splitting = ctx.household && draft.destination.kind === "split";
   const preview = sharePreview(ctx, draft, money);
+  const bought = ctx.items.map((i) => i.label).join(", ");
+  const scope = picked === undefined ? null : budgetScope(ctx, picked, draft.date);
   const setShares = (memberId: string, text: string) => {
     setError(null);
     setDraft((d) => ({ ...d, shares: { ...d.shares, [memberId]: text } }));
@@ -302,12 +321,12 @@ export function ListCheckout(props: Props) {
       {ctx.items.length === 0 ? (
         <Text style={styles.body}>{MESSAGES.nothing}</Text>
       ) : (
-        <View accessible accessibilityLabel={`Bought: ${ctx.items.map((i) => i.label).join(", ")}`}>
+        <View accessible accessibilityLabel={`Bought: ${bought}`}>
           <Text style={styles.small}>{ctx.items.length === 1 ? "1 ticked item" : `${ctx.items.length} ticked items`}</Text>
-          <Text style={styles.body}>{ctx.items.map((i) => i.label).join(", ")}</Text>
+          <Text style={styles.body} {...fit(bought, font.base, room)}>{bought}</Text>
         </View>
       )}
-      {ctx.keeping > 0 && <Text style={styles.small}>Unticked items stay on the list.</Text>}
+      {ctx.keeping > 0 && <Text style={styles.small} {...fit(UNTICKED, font.sm, room)}>{UNTICKED}</Text>}
 
       <View style={styles.field}>
         <Text style={styles.small}>Total paid ({ctx.currency})</Text>
@@ -358,7 +377,7 @@ export function ListCheckout(props: Props) {
           ))}
           {preview && (
             <View accessible accessibilityLabel={`Each person's part: ${preview.map(shareLine).join(". ")}.`}>
-              {preview.map((l) => <Text key={l.id} style={styles.small}>{shareLine(l)}</Text>)}
+              {preview.map((l) => <Text key={l.id} style={styles.small} {...fit(shareLine(l), font.sm, room)}>{shareLine(l)}</Text>)}
             </View>
           )}
         </View>
@@ -374,7 +393,7 @@ export function ListCheckout(props: Props) {
           render={budgetName}
         />
       )}
-      {picked !== undefined && <Text style={styles.small}>{budgetScope(ctx, picked, draft.date)}</Text>}
+      {scope !== null && <Text style={styles.small} {...fit(scope, font.sm, room)}>{scope}</Text>}
 
       <ErrorBanner message={error} />
       <Button title="Review" onPress={toReview} disabled={ctx.items.length === 0} />

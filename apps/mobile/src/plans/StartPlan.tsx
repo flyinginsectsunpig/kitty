@@ -2,7 +2,7 @@ import { GROUP_KINDS, groupDefaults, planResources, PlanRequestError, startGroup
 import { formatMoney, parseMoney, supportedCurrencies } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, Pressable, StyleSheet, Text, View } from "react-native";
+import { AccessibilityInfo, ActivityIndicator, Animated, BackHandler, Easing, Pressable, StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { AmountInput } from "../components/AmountInput";
 import { Button } from "../components/Button";
@@ -21,6 +21,7 @@ import { localDay } from "./planFeed";
 import { PlannerKitty } from "./PlannerKitty";
 import { PlanMark } from "./PlanMark";
 import { momentTap } from "./PlanMoments";
+import { fit, roomFor } from "./planTextFit";
 import {
   ASK_NOTE,
   CARDS,
@@ -332,15 +333,32 @@ function OfflineLine() {
   return <Text style={styles.small}>{MESSAGES.offline}</Text>;
 }
 
+/** The sheet's border and its content's padding, each side: the summary's width until it's measured. */
+const SHEET_INSET = space.lg + 1;
+
+/**
+ * What's about to start, read out as one with everything it shows. Each line keeps its figure on the line with its label,
+ * the figure's digits and every word whole in the sheet at the phone's text size, growing only as far as they fit (fit),
+ * measured from the summary itself as the phone turns or its text size changes. The sheet's actions stay at its foot.
+ */
 function Summary({ review: r }: { review: StartReview }) {
   const styles = useStyles();
+  const screenSize = useWindowDimensions();
+  const [measured, setMeasured] = useState(0);
+  const room = roomFor(measured || screenSize.width - 2 * SHEET_INSET, screenSize.fontScale);
+  const currency = r.amountText !== null || r.askText !== null ? `In ${r.currency}, the group's currency.` : null;
   return (
-    <View accessible accessibilityLabel={summary(r)} style={styles.summary}>
+    <View
+      accessible
+      accessibilityLabel={currency ? `${summary(r)} ${currency}` : summary(r)}
+      style={styles.summary}
+      onLayout={(e) => setMeasured(Math.max(0, Math.round(e.nativeEvent.layout.width)))}
+    >
       <Text style={styles.small}>Check before starting</Text>
       {r.lines.map((line, i) => (
-        <Text key={i} style={i === 0 ? styles.heading : styles.body}>{line}</Text>
+        <Text key={i} style={i === 0 ? styles.heading : styles.body} {...fit(line, i === 0 ? font.lg : font.base, room)}>{line}</Text>
       ))}
-      {(r.amountText !== null || r.askText !== null) && <Text style={styles.small}>{`In ${r.currency}, the group's currency.`}</Text>}
+      {currency && <Text style={styles.small} {...fit(currency, font.sm, room)}>{currency}</Text>}
     </View>
   );
 }
