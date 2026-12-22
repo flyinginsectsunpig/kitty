@@ -1,5 +1,5 @@
 import type { GroupDto, LedgerClient } from "@kitty/api-client";
-import { PlanRequestError, planResources, type PlanResourceDetail } from "@kitty/core";
+import { groupDefaults, isGroupKind, PlanRequestError, planResources, type PlanResourceDetail } from "@kitty/core";
 import { formatMoney, parseMoney, previewSplit } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -49,6 +49,7 @@ import {
   newDraft,
   paidAsName,
   paidAsOptions,
+  payDefault,
   recipientStale,
   review,
   shareLine,
@@ -142,7 +143,8 @@ const EDITOR_HINTS: Record<EditorAction, string> = {
 /**
  * A pot's, bill's or budget's details (phase 5), for embedding: the ledger's figures, its history, and adding money,
  * pledging, spending what the caller holds or paying, claiming or releasing a bill, and confirming an estimated bill's total,
- * where the ledger allows it. A bill's invoices, and proof for the caller's own payments in its history, are a tap away
+ * where the ledger allows it. A new payment starts as the group's approved default (payDefault: a household split by
+ * shares, a casual group equally, the payer's own when alone), only ever sent once its review is confirmed. A bill's invoices, and proof for the caller's own payments in its history, are a tap away
  * (PlanEvidence). A bill says who paid what, by date, from the same read (BillPayments). A pot says who put in what and who holds it, from the same read (PotPeople), and its holder can give
  * money back, or each person take out or spend what they hold, up to what that says (PotReturns), all only recorded. Each
  * person can reverse an entry of their own on a pot that nothing later depends on (PotCorrections), kept in the history as
@@ -335,7 +337,7 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
   const finaliseBusy = () => finaliser?.sending === true || finaliser?.pending != null || manage.isBusy();
 
   const begin = (kind: ActionKind) => {
-    if (claimBusy() || finaliseBusy()) return;
+    if (!ctx || claimBusy() || finaliseBusy()) return;
     manage.reset();
     setSaved(null);
     setError(null);
@@ -346,7 +348,10 @@ function DetailScreen({ groupId, planId, groupName, reactions = planReactions, o
     setBack(null);
     setFixing(null);
     linker.close();
-    setDraft(newDraft(kind));
+    // A payment starts as the group's approved default (GroupDefaults.split), from the group read with the plan on screen.
+    const kindNow = group.current?.kind;
+    const split = groupDefaults(isGroupKind(kindNow) ? kindNow : "casual").split;
+    setDraft(newDraft(kind, kind === "pay" ? payDefault(ctx, split) : "mine"));
   };
 
   const beginReturn = (kind: ReturnKind) => {

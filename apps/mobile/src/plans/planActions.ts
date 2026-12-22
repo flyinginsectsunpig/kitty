@@ -104,6 +104,19 @@ function percentOf(used: number, target: number): number {
 }
 
 /**
+ * A pot's goal, what counts towards it and what's held, by the very rule the feed uses (planFeed.ts potProgress, which
+ * this file can't import as a value): a pot one holder keeps counts what was put in net of refunds (the goal less what's
+ * to go), and spending lowers only what's held; a pot each person keeps counts what's held. Figures that can't be the
+ * ledger's count only what's held. Null without a goal.
+ */
+function goalOf(p: PlanResource): { target: number; funded: number; held: number } | null {
+  if (p.kind !== "pot" || !minor(p.targetMinor) || p.targetMinor <= 0) return null;
+  const held = minor(p.usedMinor) ? Math.max(0, p.usedMinor) : 0;
+  const net = p.custody === "holder" && minor(p.remainingMinor) ? p.targetMinor - p.remainingMinor : null;
+  return { target: p.targetMinor, funded: net !== null && minor(net) && net >= held ? net : held, held };
+}
+
+/**
  * The plan's context from fresh reads of it and its group, or why there is none: `gone` when it's a list (which opens on
  * its own screen) or the caller isn't in the group any more, `currency` when the plan and the group disagree on it.
  */
@@ -208,9 +221,11 @@ export function detailView(ctx: DetailContext, money: ActionMoney, today: string
   });
 
   if (p.kind === "pot") {
-    const target = minor(p.targetMinor) && p.targetMinor > 0 ? p.targetMinor : null;
-    const percent = target === null ? null : percentOf(p.usedMinor, target);
-    const toGo = target === null ? null : Math.max(0, minor(p.remainingMinor) ? p.remainingMinor : target - p.usedMinor);
+    // How far it's got towards the goal is the ledger's net put in; what's in the pot is what's held now (goalOf).
+    const goal = goalOf(p);
+    const target = goal?.target ?? null;
+    const percent = goal === null ? null : percentOf(goal.funded, goal.target);
+    const toGo = goal === null ? null : Math.max(0, minor(p.remainingMinor) ? p.remainingMinor : goal.target - goal.funded);
     const facts: Fact[] = [{ label: "In the pot", value: show(p.usedMinor) }];
     if (target !== null) facts.push({ label: "Goal", value: show(target) }, { label: "To go", value: toGo! > 0 ? show(toGo!) : "Goal reached" });
     // The date it was started for, as given; a pot is never due, so a date gone by is only said as passed while it's short.
@@ -220,14 +235,16 @@ export function detailView(ctx: DetailContext, money: ActionMoney, today: string
     if (minor(p.askPerMemberMinor)) facts.push({ label: "Asked of each person", value: show(p.askPerMemberMinor) });
     if (minor(p.askLeftMinor)) facts.push({ label: "Your part left", value: p.askLeftMinor > 0 ? show(p.askLeftMinor) : "All in" });
     facts.push({ label: "Kept by", value: p.custody === "holder" ? who(ctx, p.holderId) : "Each person keeps what they put in" });
-    const reached = target !== null && p.usedMinor >= target;
+    const reached = goal !== null && goal.funded >= goal.target;
+    // Spent by the holder: still counted towards the goal, and no longer in the pot.
+    const spent = goal === null ? 0 : goal.funded - goal.held;
     return view(
       "pot",
       p.closed ? "Closed" : reached ? "Goal reached" : "Open",
-      target === null ? { amount: show(p.usedMinor), note: "in the pot" } : { amount: show(p.usedMinor), note: `of ${show(target)}, ${percent}% funded` },
-      target === null ? null : { fraction: fraction(p.usedMinor, target), percent: percent! },
+      goal === null ? { amount: show(p.usedMinor), note: "in the pot" } : { amount: show(goal.funded), note: `of ${show(goal.target)}, ${percent}% funded` },
+      goal === null ? null : { fraction: fraction(goal.funded, goal.target), percent: percent! },
       facts,
-      [],
+      spent > 0 ? [`${show(spent)} spent from it still counts towards the goal. ${show(goal!.held)} is held now.`] : [],
     );
   }
 
@@ -340,13 +357,31 @@ export function paidAsOptions(ctx: DetailContext): PaidAs[] {
 }
 
 /**
- * The form as typed. A payment starts as the payer's alone: nobody is put in debt unless the payer picks a split.
+ * The form as typed. A payment starts as the group's default says (payDefault), anything else as the payer's own.
  * `shares` holds a household's split as typed, by member; anyone missing has 1, and anyone no longer in the group is ignored.
  */
 export type ActionDraft = { kind: ActionKind; amount: string; paidAs: PaidAs; shares: Record<string, string> };
 
-export function newDraft(kind: ActionKind): ActionDraft {
-  return { kind, amount: "", paidAs: "mine", shares: {} };
+export function newDraft(kind: ActionKind, paidAs: PaidAs = "mine"): ActionDraft {
+  return { kind, amount: "", paidAs, shares: {} };
+}
+
+/** The group's approved split default (@kitty/core GroupDefaults.split), passed in. */
+export type SplitDefault = { method: "equal" | "shares"; previewBeforeConfirm: boolean };
+
+/**
+ * How a new payment starts, by the group's approved default: split with everyone in the group whenever someone else is
+ * in it (a household by shares, each person's exact part previewed as they're typed; a casual group equally), and the
+ * payer's own when they're alone in it. A default that doesn't fit the group as read (a household's must be shares,
+ * previewed; a casual group's equal) starts it as the payer's own instead. Either way it's only where the form starts:
+ * Just me and household money stay a tap away, every part and who owes whom are on the review, and nothing is sent
+ * until it's confirmed, against the people on screen then (splitStale).
+ */
+export function payDefault(ctx: DetailContext, split: SplitDefault): PaidAs {
+  if (ctx.plan.kind !== "bill") return "mine";
+  const fits = ctx.household ? split.method === "shares" && split.previewBeforeConfirm : split.method === "equal";
+  const others = ctx.members.some((m) => m.id !== ctx.meId);
+  return fits && others && ctx.members.some((m) => m.id === ctx.meId) ? "split" : "mine";
 }
 
 /** What's in a person's share box: what they typed, or 1. */
@@ -448,12 +483,17 @@ export function review(ctx: DetailContext, draft: ActionDraft, money: ActionMone
     case "contribute": {
       const room = roomOf(p);
       if (room !== null && amountMinor > room) return { error: `Only ${show(room)} is still to go. Add up to that.` };
-      const target = room === null ? null : p.targetMinor!;
+      const goal = room === null ? null : goalOf(p);
       const after = p.usedMinor + amountMinor;
       const keeper = p.custody === "holder"
         ? p.holderId === ctx.meId ? "You hold this pot: this records money you've put in." : `${who(ctx, p.holderId)} holds this pot: record it once you've given them the money.`
         : "Each person keeps what they put in: this records it as yours, in the pot.";
-      const reach = target === null ? `The pot will have ${show(after)}.` : after >= target ? `That reaches the goal of ${show(target)}.` : `The pot will have ${show(after)} of ${show(target)}.`;
+      // Towards the goal it counts on top of what was put in, spent or not; in the pot, on top of what's held.
+      const funded = goal === null ? after : goal.funded + amountMinor;
+      const reach = goal === null ? `The pot will have ${show(after)}.`
+        : funded >= goal.target ? `That reaches the goal of ${show(goal.target)}.`
+        : funded === after ? `The pot will have ${show(after)} of ${show(goal.target)}.`
+        : `That makes ${show(funded)} of ${show(goal.target)} put in, with ${show(after)} held.`;
       return done(
         { kind: "contribute", body: { version: ctx.version, amountMinor, date: today, note: null } },
         `Add ${amountText} to ${title}`,

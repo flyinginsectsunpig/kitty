@@ -196,6 +196,15 @@ describe("Next up", () => {
     await waitFor(() => expect(nextUp()).toEqual([NEXT.shop, NEXT.power]));
   });
 
+  test("a pot its holder spent from: what's to go as the ledger says, never what spending left held", async () => {
+    // R3000 put in toward R12000, R500 of it spent: R9000 to go, R2500 held.
+    const kept = mine(resource({ id: CAPE, kind: "pot", title: "Cape Town trip", claimedBy: null, custody: "holder", holderId: "m2", targetMinor: 1200000,
+      usedMinor: 250000, remainingMinor: 900000 }), { groupId: TRIP, groupName: "Cape crew" });
+    await renderApp(routes, server([summary("a", "Flat", -36700)], [kept]).client, "/home");
+    expect(await screen.findByRole("button", { name: `Cape Town trip, Cape crew, To go, ${fmt(900000, "ZAR")}` })).toBeTruthy();
+    expect(screen.queryByText(fmt(950000, "ZAR"))).toBeNull(); // never the goal less what's held
+  });
+
   test("nothing needs me: nothing shown", async () => {
     const s = server([summary("a", "Flat", -36700)], [food()]);
     await renderApp(routes, s.client, "/home");

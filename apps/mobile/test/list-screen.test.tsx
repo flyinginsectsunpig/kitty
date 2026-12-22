@@ -10,6 +10,7 @@ import { OfflineProvider } from "../src/offline/OfflineProvider";
 import { readJson, writeJson } from "../src/offline/storage";
 import { ListScreen } from "../src/plans/ListScreen";
 import { MESSAGES } from "../src/plans/listCheckoutModel";
+import { ITEM_MESSAGES } from "../src/plans/listItemModel";
 import { MANAGE_MESSAGES } from "../src/plans/planManagementModel";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { fakeAuthClient, memoryStore } from "./support/render-app";
@@ -214,8 +215,8 @@ function listServer(items: { id: string; text: string; ticked?: boolean }[] = [{
       return reach() ?? (await state.gets.shift()?.()) ?? json(200, detail());
     },
     [`PATCH ${base}`]: update,
-    [`POST ${base}/items`]: write((body) => state.items.push({ id: body.id, text: body.text, quantity: null, estimatedPriceMinor: null, addedById: ME,
-      position: state.items.length, ticked: false })),
+    [`POST ${base}/items`]: write((body) => state.items.push({ id: body.id, text: body.text, quantity: body.quantity ?? null,
+      estimatedPriceMinor: body.estimatedPriceMinor ?? null, addedById: ME, position: state.items.length, ticked: false })),
     [`PUT ${base}/items/order`]: write((body) => {
       state.items = (body.itemIds as string[]).map((id, position) => ({ ...state.items.find((i) => i.id === id)!, position }));
     }),
@@ -507,6 +508,135 @@ describe("adding and reordering", () => {
     expect(screen.getByText("Adding and reordering need a connection.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Move Milk down" })).toBeDisabled();
+  });
+});
+
+describe("an item's quantity, rough price and who added it", () => {
+  const R = (minor: number) => formatMoney(minor, "ZAR");
+  const BREAD = "44444444-4444-4444-8444-444444444443";
+  const adds = (s: ReturnType<typeof listServer>) => s.calls.filter((c) => c.method === "POST" && c.path === `${base}/items`);
+  const started = (actorId: string) => ({ id: "66666666-6666-4666-8666-666666666661", itemId: P, action: "list", actorId, amountMinor: 0,
+    date: "2026-12-01", sourceId: null, reversed: false, note: "", memberId: null, listItemId: null });
+
+  /** Opens the quantity and price under New item and types them. */
+  async function detailed(text: string, quantity: string, price: string) {
+    await fireEvent.changeText(screen.getByLabelText("New item"), text);
+    await fireEvent.press(screen.getByRole("button", { name: "Add a quantity or rough price" }));
+    await fireEvent.changeText(screen.getByLabelText("Quantity (optional)"), quantity);
+    await fireEvent.changeText(screen.getByLabelText("Rough price (optional, ZAR)"), price);
+  }
+
+  test("online, each item says its rough price and who added it, from the ledger's answer; the phone's copy keeps neither", async () => {
+    const server = listServer();
+    server.state.items[1]!.addedById = BOB;
+    server.state.items[1]!.estimatedPriceMinor = null;
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    expect(await screen.findByText(`About ${R(2999)} · Added by you`)).toBeTruthy();
+    expect(await screen.findByText("Added by Bob")).toBeTruthy();
+    expect(names()).toEqual(["Milk", "Eggs"]); // the tick boxes are named as they were
+    await waitFor(async () => expect((await readCache("alice", listCacheName(G, P)))).not.toBeNull());
+    expect(JSON.stringify(await readCache("alice", listCacheName(G, P)))).not.toMatch(/Minor|addedBy|Bob|29,99/);
+  });
+
+  test("whoever started it reads the group for names only once someone else has added an item", async () => {
+    const server = listServer();
+    server.state.activity = [started(ME)];
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await waitFor(() => expect(server.gets()).toBe(2));
+    expect(server.groupGets()).toBe(0);
+    server.state.items.push({ id: BREAD, text: "Bread", quantity: 2, estimatedPriceMinor: 2500, addedById: BOB, position: 2, ticked: false });
+    server.state.version = 8;
+    await act(async () => hub.connections[0]!.emit("PlanChanged", { groupId: G, version: 8 }));
+    expect(await screen.findByRole("checkbox", { name: "Bread × 2" })).toBeTruthy();
+    expect(await screen.findByText(`About ${R(2500)} · Added by Bob`)).toBeTruthy();
+    expect(server.groupGets()).toBe(1);
+  });
+
+  test("offline from the phone's copy: no prices and no names", async () => {
+    await writeCache("alice", listCacheName(G, P), cachedMilk);
+    const server = listServer();
+    server.state.down = true;
+    await mount(server, { online: false });
+    await screen.findByText(/^Offline · last updated/);
+    expect(screen.queryByText(/^About |Added by/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a quantity or rough price" })).toBeNull();
+  });
+
+  test("added with a quantity and rough price: both sent and shown; a lost reply resends the very same add; the form starts plain again", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    expect(screen.queryByLabelText("Quantity (optional)")).toBeNull(); // closed by default: an ordinary add is just its words
+    server.state.dropNextWrite = true;
+    await detailed("Bread", "2", "25,50");
+    expect(screen.getByText("A rough price is only a guess to plan with: nothing is paid or owed for it.")).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText(OFFLINE)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("checkbox", { name: "Bread × 2" })).toBeTruthy();
+    expect(screen.getByText(`About ${R(2550)} · Added by you`)).toBeTruthy();
+    const [first, second] = adds(server);
+    expect(adds(server)).toHaveLength(2);
+    expect(first!.body).toEqual({ id: expect.any(String), version: 7, text: "Bread", quantity: 2, estimatedPriceMinor: 2550 });
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.body.id);
+    expect(server.state.items.filter((i) => i.text === "Bread")).toHaveLength(1);
+    expect(screen.getByLabelText("New item").props.value).toBe("");
+    expect(screen.queryByLabelText("Quantity (optional)")).toBeNull();
+    expect(screen.getByRole("button", { name: "Add a quantity or rough price" })).toBeTruthy();
+  });
+
+  test("changing the price after a lost reply is a new add, not a resend of the old one", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    server.state.dropNextWrite = true;
+    await detailed("Bread", "", "25");
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText(OFFLINE)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Rough price (optional, ZAR)"), "30");
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("checkbox", { name: "Bread" })).toBeTruthy();
+    const [first, second] = adds(server);
+    expect([first!.body.estimatedPriceMinor, second!.body.estimatedPriceMinor]).toEqual([2500, 3000]);
+    expect(second!.body.id).not.toBe(first!.body.id);
+    expect(first!.body).not.toHaveProperty("quantity");
+  });
+
+  test("a quantity or price the ledger would refuse is said first and nothing is sent; removing them adds just the words", async () => {
+    const server = listServer();
+    await mount(server);
+    await screen.findByRole("checkbox", { name: "Milk" });
+    await detailed("Bread", "0", "");
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText(ITEM_MESSAGES.quantity)).toBeTruthy();
+    await fireEvent.changeText(screen.getByLabelText("Quantity (optional)"), "1");
+    await fireEvent.changeText(screen.getByLabelText("Rough price (optional, ZAR)"), "-3");
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByText(ITEM_MESSAGES.price)).toBeTruthy();
+    expect(adds(server)).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Remove the quantity and rough price" }));
+    await fireEvent.press(screen.getByRole("button", { name: "Add" }));
+    expect(await screen.findByRole("checkbox", { name: "Bread" })).toBeTruthy();
+    expect(adds(server).map((c) => c.body)).toEqual([{ id: expect.any(String), version: 7, text: "Bread" }]);
+  });
+
+  test("a rough price never becomes a payment: the shop's total starts empty and only what's typed is sent", async () => {
+    const server = listServer([{ id: MILK, text: "Milk", ticked: true }, { id: EGGS, text: "Eggs", ticked: true }]);
+    await mount(server);
+    expect(await screen.findAllByText(`About ${R(2999)} · Added by you`)).toHaveLength(2);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Done shopping" })).not.toBeDisabled());
+    await fireEvent.press(screen.getByRole("button", { name: "Done shopping" }));
+    expect((await screen.findByLabelText("Total paid")).props.value).toBe("");
+    await fireEvent.changeText(screen.getByLabelText("Total paid"), "50");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    await fireEvent.press(await screen.findByRole("button", { name: `Record the shop: ${R(5000)}` }));
+    expect(await screen.findByText(/^Shop recorded: /)).toBeTruthy();
+    const [shop] = server.calls.filter((c) => c.path === `${base}/checkout`);
+    expect(shop!.body.amountMinor).toBe(5000);
+    expect(JSON.stringify(shop!.body)).not.toMatch(/estimated|5998|2999/);
   });
 });
 

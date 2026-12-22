@@ -93,6 +93,24 @@ export function percentOf(used: number, target: number): number {
   return Number((BigInt(used) * BigInt(100)) / BigInt(target));
 }
 
+/**
+ * How far a pot with a goal has got, and what's in it now, from the ledger's own figures (PlanningEndpoints.Amounts): in
+ * a pot one holder keeps, what's to go is the goal less what was put in net of refunds, and the holder spending from it
+ * lowers only what's held; in a pot each person keeps, what counts is what's held. `funded` is what counts towards the
+ * goal, `held` the money in the pot now. Figures that can't be the ledger's (to go missing, or less put in than is held)
+ * count only what's held, never more. Null for anything but a pot with a goal.
+ */
+export type PotProgress = { target: number; funded: number; held: number; fraction: number; percent: number };
+
+export function potProgress(plan: Pick<PlanResource, "kind" | "targetMinor" | "usedMinor" | "remainingMinor" | "custody">): PotProgress | null {
+  if (plan.kind !== "pot" || !minor(plan.targetMinor) || plan.targetMinor <= 0) return null;
+  const target = plan.targetMinor;
+  const held = minor(plan.usedMinor) ? Math.max(0, plan.usedMinor) : 0;
+  const net = plan.custody === "holder" && minor(plan.remainingMinor) ? target - plan.remainingMinor : null;
+  const funded = net !== null && minor(net) && net >= held ? net : held;
+  return { target, funded, held, fraction: Math.min(1, Math.max(0, funded / target)), percent: percentOf(funded, target) };
+}
+
 function dayNumber(date: string | null | undefined): number | null {
   const m = typeof date === "string" ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) : null;
   if (!m) return null;
@@ -139,15 +157,24 @@ function bill(p: MyPlan, plan: PlanResource, money: FeedMoney, today: string): S
 
 function pot(p: MyPlan, plan: PlanResource, money: FeedMoney): Shown {
   const used = moneyText(plan.usedMinor, p.currency, money);
-  const target = minor(plan.targetMinor) && plan.targetMinor > 0 ? plan.targetMinor : null;
-  const goal = target === null ? null : moneyText(target, p.currency, money);
-  const subtitle = goal !== null && used !== null ? `${used} of ${goal}` : p.groupName;
-  const progress = target === null ? null : { fraction: Math.min(1, Math.max(0, plan.usedMinor / target)), percent: percentOf(plan.usedMinor, target) };
-  if (minor(plan.askLeftMinor) && plan.askLeftMinor > 0) return { subtitle, amount: moneyText(plan.askLeftMinor, p.currency, money), note: "Your part left", progress };
-  if (target === null) return { subtitle, amount: used, note: "In the pot", progress };
-  const toGo = minor(plan.remainingMinor) ? plan.remainingMinor : target - plan.usedMinor;
+  const goal = potProgress(plan);
+  const asking = minor(plan.askLeftMinor) && plan.askLeftMinor > 0;
+  const ask = asking ? moneyText(plan.askLeftMinor, p.currency, money) : null;
+  if (goal === null) {
+    const subtitle = p.groupName;
+    if (asking) return { subtitle, amount: ask, note: "Your part left", progress: null };
+    return { subtitle, amount: used, note: "In the pot", progress: null };
+  }
+  // How far it's got towards the goal, and, when the holder spent some of it, what's held now apart from that.
+  const funded = moneyText(goal.funded, p.currency, money);
+  const target = moneyText(goal.target, p.currency, money);
+  const held = moneyText(goal.held, p.currency, money);
+  const subtitle = funded && target ? [`${funded} of ${target}`, goal.held !== goal.funded && held ? `${held} held` : null].filter(Boolean).join(" · ") : p.groupName;
+  const progress = { fraction: goal.fraction, percent: goal.percent };
+  if (asking) return { subtitle, amount: ask, note: "Your part left", progress };
+  const toGo = minor(plan.remainingMinor) ? plan.remainingMinor : goal.target - goal.funded;
   if (toGo > 0) return { subtitle, amount: moneyText(toGo, p.currency, money), note: "To go", progress };
-  return { subtitle, amount: used, note: "Goal reached", progress };
+  return { subtitle, amount: funded, note: "Goal reached", progress };
 }
 
 function budget(p: MyPlan, plan: PlanResource, money: FeedMoney, today: string): Shown {
@@ -306,17 +333,19 @@ export function reactionFor(signal: SaveSignal, money: FeedMoney): Reaction | nu
   const base = { id: s.operationId, user: s.user, groupId: s.groupId, planId: plan.id, key: keyOf(s.groupId, plan.id), plan: plan as PlanResource };
   switch (s.action) {
     case "contribution": {
-      const target = plan.targetMinor;
       const added = s.amountMinor;
-      if (plan.kind !== "pot" || !minor(target) || target <= 0 || !minor(added) || added <= 0 || !text(s.currency)) return null;
-      const before = Math.max(0, plan.usedMinor - added);
+      // How far it got as the ledger counts it towards the goal (potProgress), never what's held after spending.
+      const goal = plan.kind === "pot" ? potProgress(plan as PlanResource) : null;
+      if (goal === null || !minor(added) || added <= 0 || !text(s.currency)) return null;
+      const { target, funded } = goal;
+      const before = Math.max(0, funded - added);
       const from = Math.min(1, before / target);
-      const to = Math.min(1, Math.max(0, plan.usedMinor / target));
+      const to = goal.fraction;
       if (to <= from) return null; // already full: nothing new to draw
-      const celebrate = before < target && plan.usedMinor >= target;
+      const celebrate = before < target && funded >= target;
       const amount = moneyText(added, s.currency, money);
       if (amount === null) return null;
-      const said = celebrate ? `${title} reached its goal.` : `${title} is ${percentOf(plan.usedMinor, target)}% funded.`;
+      const said = celebrate ? `${title} reached its goal.` : `${title} is ${goal.percent}% funded.`;
       return { ...base, kind: "pencil", from, to, celebrate, announcement: `${amount} added · ${said}` };
     }
     case "payment":

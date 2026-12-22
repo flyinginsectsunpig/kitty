@@ -6,13 +6,14 @@ import { planResources } from "../../../packages/core/src/plan-resources.ts";
 import { previewSplit } from "../../../packages/money/src/split.ts";
 import {
   ACTION_NAMES, actionSignal, actionsFor, createActionSubmitter, dayText, detailContext, detailView, heldByMe, listAddSignal, MAX_SHARES, MESSAGES, newDraft,
-  PAID_AS_NAMES, paidAsName, paidAsOptions, review, shareLine, sharePreview, sharesText, splitStale, stale,
+  PAID_AS_NAMES, paidAsName, paidAsOptions, payDefault, review, shareLine, sharePreview, sharesText, splitStale, stale,
 } from "../src/plans/planActions.ts";
+import { groupDefaults } from "../../../packages/core/src/group/kind.ts";
 import { BILL_PAYMENT_MESSAGES, billPayments } from "../src/plans/billPaymentModel.ts";
 import {
   LINK_MESSAGES, linkReview, linkScope, purchaseCheck, purchaseList, PURCHASE_PAGE, readPurchase, readPurchasePage,
 } from "../src/plans/linkedPurchaseModel.ts";
-import { createPlanReactions } from "../src/plans/planFeed.ts";
+import { createPlanReactions, feedRow, potProgress } from "../src/plans/planFeed.ts";
 import { potFunds } from "../src/plans/potPeopleModel.ts";
 import { newReturnDraft, returnReview } from "../src/plans/potReturnModel.ts";
 import { correctionReview } from "../src/plans/potCorrectionModel.ts";
@@ -285,6 +286,47 @@ describe("what it shows", () => {
     assert.equal(detailView(context(resource({ usedMinor: 1199999, remainingMinor: 1 })), money, TODAY).progress.percent, 99);
   });
 
+  /** Bob keeps it, toward R12000: R3000 put in and R500 of it spent, as the ledger answers (R2500 held, R9000 to go). */
+  const spentFrom = (over = {}) => resource({ custody: "holder", holderId: BOB, usedMinor: 250000, remainingMinor: 900000, ...over });
+
+  test("a pot one holder spent from: funded by what was put in, as the ledger's to go says, with what's held apart", () => {
+    const view = detailView(context(spentFrom()), money, TODAY);
+    assert.deepEqual(view.headline, { amount: "R 3000,00", note: "of R 12000,00, 25% funded" });
+    assert.deepEqual(view.progress, { fraction: 0.25, percent: 25 });
+    assert.deepEqual(facts(view).slice(0, 3), [["In the pot", "R 2500,00"], ["Goal", "R 12000,00"], ["To go", "R 9000,00"]]);
+    assert.deepEqual(view.notes, ["R 500,00 spent from it still counts towards the goal. R 2500,00 is held now."]);
+    assert.equal(view.label, "Cape Town trip, Open, R 3000,00 of R 12000,00, 25% funded");
+    // Put in up to the goal and some spent: reached, and nothing more to add.
+    const met = context(spentFrom({ usedMinor: 1100000, remainingMinor: 0 }));
+    assert.deepEqual([detailView(met, money, TODAY).status, detailView(met, money, TODAY).progress.percent], ["Goal reached", 100]);
+    assert.deepEqual(actionsFor(met), ["pledge"]);
+  });
+
+  test("figures that can't be the ledger's count only what's held, never more; nothing spent says nothing apart", () => {
+    for (const remainingMinor of [null, 1000000]) {
+      const view = detailView(context(spentFrom({ remainingMinor })), money, TODAY);
+      assert.deepEqual([view.headline.amount, view.progress.percent, view.notes], ["R 2500,00", 20, []], String(remainingMinor));
+    }
+    assert.deepEqual(detailView(context(spentFrom({ usedMinor: 300000 })), money, TODAY).notes, []);
+  });
+
+  test("the details, the feed, the group's plans and Home say the same funded figure for every pot", () => {
+    const feedMoney = { format: (n, c) => money.format(n, c) };
+    const cases = [
+      spentFrom(), spentFrom({ usedMinor: 300000 }), spentFrom({ remainingMinor: null }), spentFrom({ remainingMinor: 1000000 }),
+      spentFrom({ usedMinor: 1100000, remainingMinor: 0 }), resource(), resource({ usedMinor: 0, remainingMinor: 1200000 }),
+      resource({ custody: "holder", holderId: ME, askPerMemberMinor: 400000, askLeftMinor: 100000 }), resource({ targetMinor: null, remainingMinor: null }),
+    ];
+    for (const plan of cases) {
+      const view = detailView(context(plan), money, TODAY);
+      const row = feedRow({ groupId: G, groupName: "Flat 4", currency: "ZAR", needsYou: false, plan }, { money: feedMoney, today: TODAY });
+      const goal = potProgress(plan);
+      assert.deepEqual(view.progress, row.progress, JSON.stringify(plan));
+      assert.deepEqual(view.progress, goal === null ? null : { fraction: goal.fraction, percent: goal.percent });
+      if (goal !== null) assert.match(row.label, new RegExp(`, ${goal.percent}% funded`));
+    }
+  });
+
   test("a bill: what's left, when it's due, and who claimed it", () => {
     const view = detailView(context(bill({ claimedBy: BOB })), money, TODAY);
     assert.equal(view.status, "Unpaid");
@@ -420,10 +462,11 @@ describe("what can be done", () => {
     assert.deepEqual(actionsFor(context(bill({ closed: true }))), []);
   });
 
-  test("household money only in a household; a payment starts as the payer's alone", () => {
+  test("household money only in a household; a draft starts as the payer's alone unless told otherwise", () => {
     assert.deepEqual(paidAsOptions(context(bill())), ["mine", "split"]);
     assert.deepEqual(paidAsOptions(context(bill(), { group: group({ kind: "household" }) })), ["mine", "split", "household"]);
     assert.equal(newDraft("pay").paidAs, "mine");
+    assert.deepEqual(newDraft("pay", "split"), { kind: "pay", amount: "", paidAs: "split", shares: {} });
     assert.deepEqual([ACTION_NAMES.contribute, ACTION_NAMES.pledge, ACTION_NAMES.pay], ["Add money", "Pledge", "Record a payment"]);
     assert.deepEqual(Object.values(PAID_AS_NAMES), ["Just me", "Split equally", "Household money"]);
   });
@@ -457,6 +500,15 @@ describe("the review", () => {
     assert.equal(held(ME), "You hold this pot: this records money you've put in.");
     const open = actionOf(context(resource({ custody: "holder", holderId: BOB, targetMinor: null, remainingMinor: null, usedMinor: 3000 })), { kind: "contribute", amount: "10" });
     assert.equal(open.consequences[1], "The pot will have R 40,00.");
+  });
+
+  test("adding money to a pot its holder spent from: towards the goal on top of what was put in, held on top of what's held", () => {
+    const pot = context(resource({ custody: "holder", holderId: BOB, usedMinor: 250000, remainingMinor: 900000 }));
+    const add = actionOf(pot, { kind: "contribute", amount: "1500" });
+    assert.equal(add.consequences[1], "That makes R 4500,00 of R 12000,00 put in, with R 4000,00 held.");
+    assert.deepEqual(add.consequences.slice(-1), ["No expense is recorded and nobody owes anything."]);
+    assert.equal(actionOf(pot, { kind: "contribute", amount: "9000" }).consequences[1], "That reaches the goal of R 12000,00.");
+    assert.deepEqual(errorOf(pot, { kind: "contribute", amount: "9000,01" }), { error: "Only R 9000,00 is still to go. Add up to that." });
   });
 
   test("an amount that isn't a positive whole number of minor units is refused", () => {
@@ -545,6 +597,50 @@ describe("the review", () => {
     const action = actionOf(context(), { kind: "contribute", amount: "10" });
     assert.equal(stale(action, V), false);
     assert.equal(stale(action, V + 1), true);
+  });
+});
+
+describe("a new payment, by the group's approved defaults", () => {
+  const SHARES = groupDefaults("household").split;
+  const EQUAL = groupDefaults("casual").split;
+  const home = (over = {}) => context(bill(), { group: group({ kind: "household", ...over }) });
+  const alone = [member(ME, "Alice")];
+
+  test("the approved defaults: a household by shares, previewed before it's confirmed; a casual group equally", () => {
+    assert.deepEqual([SHARES.method, SHARES.previewBeforeConfirm, EQUAL.method], ["shares", true, "equal"]);
+  });
+
+  test("with anyone else in the group, a split; alone, the payer's own", () => {
+    assert.equal(payDefault(home(), SHARES), "split");
+    assert.equal(payDefault(context(bill()), EQUAL), "split");
+    assert.equal(payDefault(home({ members: alone }), SHARES), "mine");
+    assert.equal(payDefault(context(bill(), { group: group({ members: alone }) }), EQUAL), "mine");
+  });
+
+  test("defaults that don't fit the group as read, or anything but a bill, start as the payer's own: never a split nobody chose", () => {
+    assert.equal(payDefault(home(), EQUAL), "mine", "a household's default is shares");
+    assert.equal(payDefault(context(bill()), SHARES), "mine", "a casual group's is equal");
+    assert.equal(payDefault(home(), { method: "shares", previewBeforeConfirm: false }), "mine", "a household's split is always previewed");
+    assert.equal(payDefault(context(), EQUAL), "mine");
+    assert.equal(payDefault(context(budget()), EQUAL), "mine");
+  });
+
+  test("the default split is only where the form starts: the review says every part and who owes whom; Just me and household money stay", () => {
+    const casual = actionOf(context(bill()), { ...newDraft("pay", payDefault(context(bill()), EQUAL)), amount: "100,01" });
+    assert.deepEqual(casual.shares.map(shareLine), ["You: R 33,34", "Bob: R 33,34", "Cat: R 33,33"]);
+    assert.equal(casual.consequences[2], "Bob and Cat each owe you their share.");
+    const draft = { ...newDraft("pay", payDefault(home(), SHARES)), amount: "100,01" };
+    assert.deepEqual(sharePreview(home(), draft, money).map(shareLine), ["You: R 33,34 · 1 share", "Bob: R 33,34 · 1 share", "Cat: R 33,33 · 1 share"]);
+    assert.deepEqual(actionOf(home(), draft).request.body.weights, { [ME]: 1, [BOB]: 1, [CAT]: 1 });
+    assert.deepEqual(paidAsOptions(home()), ["mine", "split", "household"]);
+    assert.equal(actionOf(home(), { ...draft, paidAs: "mine" }).request.body.weights, null);
+    assert.equal(actionOf(home(), { ...draft, paidAs: "household" }).request.body.pooled, true);
+  });
+
+  test("someone joins or leaves after the default split's review: confirmed again, never sent as it was", () => {
+    const action = actionOf(home(), { ...newDraft("pay", "split"), amount: "10" });
+    assert.equal(splitStale(action, home({ members: [member(ME, "Alice"), member(BOB, "Bob")] }).members), true);
+    assert.equal(splitStale(action, home({ members: [...group().members, member(GONE, "Dan")] }).members), true);
   });
 });
 

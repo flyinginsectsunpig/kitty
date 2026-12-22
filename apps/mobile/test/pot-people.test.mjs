@@ -101,6 +101,18 @@ describe("a pot one holder keeps", () => {
     assert.deepEqual(view.people.map((p) => [p.id, p.former]), [[ME, false], [BOB, false], [CAT, false], [GONE, true]]);
   });
 
+  test("the headline's funded figure is the history's net put in, and what's held is the breakdown's: spending lowers only what's held", () => {
+    const ctx = context(plan(), history());
+    const funds = potFunds(ctx);
+    const view = detailView(ctx, money, TODAY);
+    // Put in 6500 less 500 refunded: 6000 of 12000, 50%; 800 spent leaves 5200 held, as the breakdown says.
+    assert.equal(funds.totals.in - funds.totals.back, 6000_00);
+    assert.deepEqual(view.headline, { amount: "R 6000,00", note: "of R 12000,00, 50% funded" });
+    assert.deepEqual(view.notes, ["R 800,00 spent from it still counts towards the goal. R 5200,00 is held now."]);
+    assert.equal(funds.held, 5200_00);
+    assert.deepEqual(view.facts.find((f) => f.label === "In the pot"), { label: "In the pot", value: "R 5200,00" });
+  });
+
   test("a refund comes off its recipient's money in, never the holder who paid it; reversing it gives the credit back", () => {
     const refund = event({ action: "refund", actorId: BOB, amountMinor: 50000, memberId: CAT });
     const base = [event({ action: "deposit", actorId: CAT, amountMinor: 200000, memberId: BOB }), refund];

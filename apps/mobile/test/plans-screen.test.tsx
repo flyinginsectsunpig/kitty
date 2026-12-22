@@ -279,6 +279,23 @@ describe("opening plans", () => {
     await waitFor(() => expect(server.reads()).toBe(before + 1));
   });
 
+  test("a pot I keep and spent from: the feed and its details say the same 25% funded, with what's held apart", async () => {
+    // R3000 put in toward R12000 and R500 of it spent, as the ledger answers both reads: R2500 held, R9000 to go.
+    const kept = { custody: "holder" as const, holderId: ME, usedMinor: 250000, remainingMinor: 900000, askPerMemberMinor: null, askLeftMinor: null };
+    const server = plansServer([cape(kept)]);
+    server.state.cape = capePlan(kept);
+    await renderApp(routes, server.client, "/plans");
+    const row = `Cape Town trip, Cape crew, ${R(300000)} of ${R(1200000)} · ${R(250000)} held, 25% funded, ${R(900000)}, To go`;
+    expect(await screen.findByRole("button", { name: row })).toBeTruthy();
+    expect(screen.getByText(`${R(300000)} of ${R(1200000)} · ${R(250000)} held`)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: row }));
+    expect(await screen.findByLabelText(`Cape Town trip, Open, ${R(300000)} of ${R(1200000)}, 25% funded`)).toBeTruthy();
+    expect(screen.getByLabelText(`In the pot: ${R(250000)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`To go: ${R(900000)}`)).toBeTruthy();
+    expect(screen.getByText(`${R(50000)} spent from it still counts towards the goal. ${R(250000)} is held now.`)).toBeTruthy();
+    expect(screen.queryByLabelText(/20% funded/)).toBeNull();
+  });
+
   test("Android's back closes a plan's details and stays on Plans", async () => {
     const { app } = await renderApp(routes, plansServer().client, "/plans");
     await fireEvent.press(await screen.findByRole("button", { name: LABELS.cape }));

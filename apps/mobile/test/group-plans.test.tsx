@@ -251,6 +251,19 @@ describe("the group's plans on its Overview", () => {
     expect(planRows()).toEqual([LABELS.trip, LABELS.shop, LABELS.power, LABELS.food]);
   });
 
+  test("a pot its holder spent from: funded by what was put in, as the ledger's to go says, with what's held apart; never 20%", async () => {
+    // Sam keeps it: R3000 put in toward R12000 and R500 spent, as the ledger reads it (R2500 held, R9000 to go).
+    const kept = { ...trip, custody: "holder" as const, holderId: SAM, usedMinor: 250000, remainingMinor: 900000, askPerMemberMinor: null, askLeftMinor: null };
+    const label = `Holiday, Flat 4B, ${R(300000)} of ${R(1200000)} · ${R(250000)} held, 25% funded, ${R(900000)}, To go`;
+    for (const kind of ["casual", "household"] as const) {
+      await renderApp(routes, server(kind, [mine(kept, false)]).client, `/groups/${G}`);
+      expect(await screen.findByRole("button", { name: label })).toBeTruthy();
+      expect(screen.queryByLabelText(/20% funded/)).toBeNull();
+      expect(screen.getByText("To go")).toBeTruthy();
+      await screen.unmount();
+    }
+  });
+
   test("only reads: nothing is written", async () => {
     const s = server("household");
     await renderApp(routes, s.client, `/groups/${G}`);

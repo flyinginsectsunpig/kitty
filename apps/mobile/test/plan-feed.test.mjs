@@ -4,7 +4,7 @@ import { describe, test } from "node:test";
 
 import {
   cleanPlans, createFeedLoader, createPlanReactions, dueText, FEED_MESSAGES, feedRow, findRow, keyOf, localDay, moneyText, nextUpItems,
-  percentOf, planFeed, reactionFor, reactionTiming, withConfirmed,
+  percentOf, planFeed, potProgress, reactionFor, reactionTiming, withConfirmed,
 } from "../src/plans/planFeed.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real Plans feed model, with money and storage passed in.
@@ -174,6 +174,43 @@ describe("pots", () => {
   test("a pot with no goal shows what's in it, with no bar", () => {
     const kitty = feedRow(cape({ targetMinor: null, remainingMinor: null, askPerMemberMinor: null, askLeftMinor: null, usedMinor: 50000 }), deps);
     assert.deepEqual([kitty.subtitle, kitty.amount, kitty.note, kitty.progress], ["Cape crew", "ZAR 500.00", "In the pot", null]);
+    const asked = feedRow(cape({ targetMinor: null, remainingMinor: null, askLeftMinor: 1000, usedMinor: 50000 }), deps);
+    assert.deepEqual([asked.amount, asked.note, asked.progress], ["ZAR 10.00", "Your part left", null]);
+  });
+
+  /** A pot Bob keeps toward R12000: R3000 put in, R500 of it spent, as the ledger reads it (R2500 held, R9000 to go). */
+  const held = (over = {}, outer = {}) =>
+    cape({ custody: "holder", holderId: id(0xc2), usedMinor: 250000, remainingMinor: 900000, askPerMemberMinor: null, askLeftMinor: null, ...over }, { needsYou: false, ...outer });
+
+  test("a pot one holder keeps: funded by what was put in, net of refunds, as the ledger's to go says; what's held after spending apart", () => {
+    const row = feedRow(held(), deps);
+    assert.deepEqual([row.subtitle, row.amount, row.note], ["ZAR 3000.00 of ZAR 12000.00 · ZAR 2500.00 held", "ZAR 9000.00", "To go"]);
+    assert.deepEqual(row.progress, { fraction: 0.25, percent: 25 });
+    assert.equal(row.label, "Cape Town trip, Cape crew, ZAR 3000.00 of ZAR 12000.00 · ZAR 2500.00 held, 25% funded, ZAR 9000.00, To go");
+    assert.doesNotMatch(row.label, /20% funded/);
+    // Nothing spent: no held figure apart; the goal reached by money put in, even with some of it spent since.
+    assert.equal(feedRow(held({ usedMinor: 300000 }), deps).subtitle, "ZAR 3000.00 of ZAR 12000.00");
+    const met = feedRow(held({ usedMinor: 1100000, remainingMinor: 0 }), deps);
+    assert.deepEqual([met.subtitle, met.amount, met.note, met.progress.percent], ["ZAR 12000.00 of ZAR 12000.00 · ZAR 11000.00 held", "ZAR 12000.00", "Goal reached", 100]);
+  });
+
+  test("an ask still says my part left, with the same funded figure", () => {
+    const row = feedRow(held({ askPerMemberMinor: 400000, askLeftMinor: 100000 }, { needsYou: true }), deps);
+    assert.deepEqual([row.amount, row.note, row.progress.percent], ["ZAR 1000.00", "Your part left", 25]);
+    assert.deepEqual(nextUpItems(planFeed([held({ askPerMemberMinor: 400000, askLeftMinor: 100000 }, { needsYou: true })], deps))[0].detail, "Your part left");
+  });
+
+  test("potProgress: each custody, no goal, and figures that can't be the ledger's count only what's held", () => {
+    const of = (over) => potProgress({ kind: "pot", targetMinor: 1200000, usedMinor: 250000, remainingMinor: 900000, custody: "holder", ...over });
+    assert.deepEqual(of(), { target: 1200000, funded: 300000, held: 250000, fraction: 0.25, percent: 25 });
+    assert.deepEqual(of({ custody: "members", usedMinor: 300000 }), { target: 1200000, funded: 300000, held: 300000, fraction: 0.25, percent: 25 });
+    assert.equal(of({ custody: "members" }).funded, 250000, "a pot each keeps counts what's held, whatever else is said");
+    assert.equal(of({ remainingMinor: null }).funded, 250000, "no to go: only what's held");
+    assert.equal(of({ remainingMinor: 1.5 }).funded, 250000);
+    assert.equal(of({ remainingMinor: 1000000 }).funded, 250000, "less put in than is held can't be: only what's held");
+    assert.deepEqual([of({ remainingMinor: -5000 }).percent, of({ remainingMinor: -5000 }).fraction], [100, 1], "past the goal is full, never more");
+    assert.equal(of({ usedMinor: Number.NaN, remainingMinor: 1200000 }).held, 0);
+    for (const over of [{ targetMinor: null }, { targetMinor: 0 }, { targetMinor: -1 }, { kind: "bill" }]) assert.equal(of(over), null, JSON.stringify(over));
   });
 });
 
@@ -374,6 +411,16 @@ describe("reactions", () => {
     assert.deepEqual([reach.from, reach.to, reach.celebrate], [0.65, 1, true]);
     assert.equal(reach.announcement, "ZAR 4200.00 added · Cape Town trip reached its goal.");
     assert.equal(reactionFor(signal({ amountMinor: 1000, plan: { ...cape().plan, usedMinor: 1300000 } }), money), null, "nothing new to draw");
+  });
+
+  test("money added to a pot its holder spent from: the pencil draws from what was put in, never from what's held", () => {
+    // R3000 put in, R500 spent, then R1500 more: R4500 of R12000 put in (R4000 held), as the ledger confirms it.
+    const plan = { ...cape().plan, custody: "holder", holderId: id(0xc2), usedMinor: 400000, remainingMinor: 750000, askPerMemberMinor: null, askLeftMinor: null };
+    const r = reactionFor(signal({ amountMinor: 150000, plan }), money);
+    assert.deepEqual([r.from, r.to, r.celebrate], [0.25, 0.375, false]);
+    assert.equal(r.announcement, "ZAR 1500.00 added · Cape Town trip is 37% funded.");
+    const reach = reactionFor(signal({ amountMinor: 750000, plan: { ...plan, usedMinor: 1150000, remainingMinor: 0 } }), money);
+    assert.deepEqual([reach.to, reach.celebrate, reach.announcement], [1, true, "ZAR 7500.00 added · Cape Town trip reached its goal."]);
   });
 
   test("only a confirmed save of the right kind, with real figures, earns one", () => {

@@ -690,15 +690,16 @@ describe("adding money, pledging and paying", () => {
     expect(screen.queryByText("Your last one is waiting for an answer.")).toBeNull();
   });
 
-  test("a bill paid in full, split equally: each person's exact part and who owes whom first, then its check", async () => {
+  test("a bill paid in full, split equally by the casual group's default: each person's exact part and who owes whom first, then its check", async () => {
     const server = planServer(bill());
     await mount(server);
     await opened(server, "Electricity");
     await fireEvent.press(screen.getByRole("button", { name: "Record a payment" }));
-    expect(screen.getByRole("radio", { name: "Just me" })).toBeSelected(); // nobody owes anything unless the payer splits it
+    // The group's approved default with Bob in it: split equally, Just me a tap away, nothing sent until the review is confirmed.
+    expect(screen.getByRole("radio", { name: "Split equally" })).toBeSelected();
+    expect(screen.getByRole("radio", { name: "Just me" })).not.toBeSelected();
     expect(screen.queryByRole("radio", { name: "Household money" })).toBeNull();
     await fireEvent.changeText(screen.getByLabelText("Amount paid"), "1240");
-    await fireEvent.press(screen.getByRole("radio", { name: "Split equally" }));
     expect(screen.queryByRole("radio", { name: "Split by shares" })).toBeNull();
     expect(screen.queryByLabelText("Shares for Bob")).toBeNull(); // a casual group splits equally: no shares to give
     await fireEvent.press(screen.getByRole("button", { name: "Review" }));
@@ -1465,18 +1466,18 @@ describe("a household's bill, split by shares", () => {
     return server;
   }
 
-  test("everyone starts at 1 share; unequal shares with odd cents are previewed exactly, then sent exactly so once confirmed", async () => {
+  test("the household's default: split by shares, everyone at 1; unequal shares with odd cents are previewed exactly, then sent exactly so once confirmed", async () => {
     const server = planServer(bill(), { kind: "household" });
     await mount(server);
     await opened(server, "Electricity");
     await fireEvent.press(screen.getByRole("button", { name: "Record a payment" }));
-    expect(screen.getByRole("radio", { name: "Just me" })).toBeSelected(); // nobody owes anything unless the payer splits it
-    expect(screen.getByRole("radio", { name: "Household money" })).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Split by shares" })).toBeSelected();
+    expect(screen.getByRole("radio", { name: "Just me" })).not.toBeSelected();
+    expect(screen.getByRole("radio", { name: "Household money" })).not.toBeSelected();
     expect(screen.queryByRole("radio", { name: "Split equally" })).toBeNull();
-    expect(screen.queryByLabelText("Shares for Bob")).toBeNull();
+    expect(screen.queryByLabelText(/^Each person's part/)).toBeNull(); // nothing to preview before there's an amount
 
     await fireEvent.changeText(screen.getByLabelText("Amount paid"), "100,01");
-    await fireEvent.press(screen.getByRole("radio", { name: "Split by shares" }));
     expect(screen.getByLabelText("Shares for you").props.value).toBe("1");
     expect(screen.getByLabelText("Shares for Bob").props.value).toBe("1");
     expect(preview([`You: ${R(5001)} · 1 share`, `Bob: ${R(5000)} · 1 share`])).toBeTruthy();
@@ -1581,6 +1582,75 @@ describe("a household's bill, split by shares", () => {
     await fireEvent.press(confirmButton(`Pay ${R(20000)} towards Electricity`));
     expect(await screen.findByText(`Saved: Pay ${R(20000)} towards Electricity.`)).toBeTruthy();
     expect(server.posts()[0]!.body).toMatchObject({ amountMinor: 20000, pooled: false, weights: null, expenseId: null });
+  });
+});
+
+describe("a new payment starts as the group's defaults", () => {
+  test.each([["standard"], ["household"]])("alone in a %s group: the payer's own, nothing split and nobody owing", async (kind) => {
+    const server = planServer(bill(), { kind });
+    server.state.members = [member(ME, "Alice")];
+    await mount(server);
+    await opened(server, "Electricity");
+    await fireEvent.press(screen.getByRole("button", { name: "Record a payment" }));
+    expect(screen.getByRole("radio", { name: "Just me" })).toBeSelected();
+    expect(screen.queryByLabelText(/^Shares for /)).toBeNull();
+    await fireEvent.changeText(screen.getByLabelText("Amount paid"), "200");
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText("Recorded as an expense you paid, for you alone. Nobody owes anything.")).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+  });
+
+  test("never sent without its review: going back and picking Just me sends no split", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewing("Record a payment", "Amount paid", "200");
+    expect(screen.getByText("Bob owes you their share.")).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    await fireEvent.press(screen.getByRole("button", { name: "Back" }));
+    await fireEvent.press(screen.getByRole("radio", { name: "Just me" }));
+    expect(screen.getByRole("radio", { name: "Split equally" })).not.toBeSelected();
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    await fireEvent.press(await screen.findByRole("button", { name: `Confirm: Pay ${R(20000)} towards Electricity` }));
+    expect(await screen.findByText(`Saved: Pay ${R(20000)} towards Electricity.`)).toBeTruthy();
+    expect(server.posts().map((c) => c.body)).toEqual([expect.objectContaining({ amountMinor: 20000, pooled: false, weights: null })]);
+  });
+
+  test("a lost reply to the default split: only the very same split goes again, and it's paid once", async () => {
+    const server = planServer(bill());
+    await mount(server);
+    await opened(server, "Electricity");
+    server.state.loseNextReply = true;
+    await reviewing("Record a payment", "Amount paid", "200");
+    await fireEvent.press(confirmButton(`Pay ${R(20000)} towards Electricity`));
+    expect(await screen.findByText(MESSAGES.uncertain)).toBeTruthy();
+    await fireEvent.press(screen.getByRole("button", { name: "Send the same again" }));
+    expect(await screen.findByText(`Saved: Pay ${R(20000)} towards Electricity.`)).toBeTruthy();
+    const [first, second] = server.posts();
+    expect(server.posts()).toHaveLength(2);
+    expect(second!.body).toEqual(first!.body);
+    expect(first!.body.weights).toEqual({ [ME]: 1, [BOB]: 1 });
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(server.state.plan.usedMinor).toBe(20000); // paid once
+  });
+
+  test("Bob leaves a household between the review and the confirm: nothing sent; confirmed again, nobody else owes", async () => {
+    const server = planServer(bill(), { kind: "household" });
+    await mount(server);
+    await opened(server, "Electricity");
+    await reviewing("Record a payment", "Amount paid", "100,01");
+    expect(screen.getByText(`Bob: ${R(5000)} · 1 share`)).toBeTruthy();
+    server.state.members = [member(ME, "Alice")];
+    await act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    await fireEvent.press(confirmButton(`Pay ${R(10001)} towards Electricity`));
+    expect(await screen.findByText(MESSAGES.stale)).toBeTruthy();
+    expect(server.posts()).toHaveLength(0);
+    expect(screen.queryByLabelText("Shares for Bob")).toBeNull();
+    await fireEvent.press(screen.getByRole("button", { name: "Review" }));
+    expect(await screen.findByText("Nobody else is in the group, so nobody owes anything.")).toBeTruthy();
+    await fireEvent.press(confirmButton(`Pay ${R(10001)} towards Electricity`));
+    expect(await screen.findByText(`Saved: Pay ${R(10001)} towards Electricity.`)).toBeTruthy();
+    expect(server.posts().map((c) => c.body.weights)).toEqual([{ [ME]: 1 }]);
   });
 });
 
@@ -2334,8 +2404,9 @@ describe("who put in what on a pot", () => {
   const people = () => screen.queryAllByTestId("pot-person").map((e) => e.props.accessibilityLabel as string);
   const heading = () => screen.queryByRole("header", { name: POT_PEOPLE_MESSAGES.heading });
 
-  test("a pot Bob keeps: the ledger's headline stays; the sums down to what Bob holds; each person's net in, refunds to whom, pledges apart, asks left", async () => {
+  test("a pot Bob keeps: funded by what's put in net of refunds, held apart; the sums down to what Bob holds; each person's net in, refunds to whom, pledges apart, asks left", async () => {
     // I put in R2000; Bob R300; someone since removed R1000, R300 of it refunded by Bob; Bob spent R500. 3300 - 300 - 500 = 2500.
+    // Towards the R12000 goal: 3300 - 300 = 3000, as the ledger's R9000 to go says: 25% funded, R2500 held.
     const server = planServer(pot({ custody: "holder", holderId: BOB, usedMinor: 250000, remainingMinor: 900000, pledgedMinor: 20000,
       askPerMemberMinor: 200000, askLeftMinor: 0, dueOn: "2099-03-01" }));
     server.state.activity = [
@@ -2348,7 +2419,9 @@ describe("who put in what on a pot", () => {
     ];
     await mount(server);
     await opened(server, "Cape Town trip");
-    expect(headline(`Cape Town trip, Open, ${R(250000)} of ${R(1200000)}, 20% funded`)).toBeTruthy();
+    expect(headline(`Cape Town trip, Open, ${R(300000)} of ${R(1200000)}, 25% funded`)).toBeTruthy();
+    expect(screen.queryByLabelText(/20% funded/)).toBeNull();
+    expect(screen.getByText(`${R(50000)} spent from it still counts towards the goal. ${R(250000)} is held now.`)).toBeTruthy();
     for (const fact of [`In the pot: ${R(250000)}`, `To go: ${R(900000)}`, "Needed by: 1 Mar 2099", `Pledged, not yet in: ${R(20000)}`,
       `Your part left: All in`, "Kept by: Bob"]) {
       expect(screen.getByLabelText(fact)).toBeTruthy();
@@ -2505,7 +2578,7 @@ describe("who paid what on a bill", () => {
     for (const fact of [`Total paid: ${R(20000)}`, `Still to pay: ${R(104000)}`]) expect(screen.getByLabelText(fact)).toBeTruthy();
     expect(payers()).toEqual([`You: Recorded ${R(20000)} in 1 payment. ${R(20000)} on ${day}, from household money.`]);
 
-    await reviewing("Record a payment", "Amount paid", "100"); // just me: an expense of my own
+    await reviewing("Record a payment", "Amount paid", "100", "Just me"); // an expense of my own
     await fireEvent.press(confirmButton(`Pay ${R(10000)} towards Electricity`));
     expect(await screen.findByText(`Saved: Pay ${R(10000)} towards Electricity.`)).toBeTruthy();
     expect(payers()).toEqual([

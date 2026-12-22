@@ -5,6 +5,7 @@ import { describe, test } from "node:test";
 
 import { planResources } from "../../../packages/core/src/plan-resources.ts";
 import { createListTicks, listCacheName, listKey } from "../src/offline/listTicks.ts";
+import { factsLine, ITEM_MESSAGES, itemAdd, listFacts, MAX_ITEM_TEXT, MAX_PRICE_MINOR, needsNames } from "../src/plans/listItemModel.ts";
 
 // Plain `node --test` (Node 24 strips the types): the real queue, over the real typed plan client, against a stub ledger.
 
@@ -670,5 +671,94 @@ describe("revocation", () => {
     const { ticks } = setup();
     await assert.rejects(ticks.purge("alice", ""), TypeError);
     await assert.rejects(ticks.purge("alice", G, " "), TypeError);
+  });
+});
+
+describe("an item's quantity, rough price and who added it (listItemModel)", () => {
+  /** @kitty/money as far as this needs: rand with cents, and a throw for a currency it doesn't know. */
+  const itemMoney = {
+    parse(text, currency) {
+      if (currency !== "ZAR") throw new Error(`Unsupported currency '${currency}'.`);
+      const m = /^(\d{1,12})(?:[.,](\d{1,2}))?$/.exec(text.trim());
+      return m ? Number(m[1] + (m[2] ?? "").padEnd(2, "0")) : null;
+    },
+    format(minor, currency) {
+      if (currency !== "ZAR") throw new Error(`Unsupported currency '${currency}'.`);
+      return `R ${Math.trunc(minor / 100)},${String(minor % 100).padStart(2, "0")}`;
+    },
+  };
+  const BOB = id(0xd2);
+  const GONE = id(0xd4);
+  const draft = (over = {}) => ({ text: "Milk", quantity: "", price: "", ...over });
+  const item = (over = {}) => ({ id: I1, text: "Milk", quantity: null, estimatedPriceMinor: null, addedById: ME, position: 0, ticked: false, ...over });
+  const detailWith = (items) => ({ version: V, currency: "ZAR", month: "2026-12", meId: ME, missingRates: 0, activity: [], plan: {}, items });
+
+  test("imports only types, so Node and the app load it as is", () => {
+    const code = source("../src/plans/listItemModel.ts");
+    assert.doesNotMatch(code, /^\s*import\s+(?!type\b)/m);
+    assert.doesNotMatch(code, /\brequire\(|\bimport\(/);
+  });
+
+  test("an ordinary add is just its words, trimmed: nothing else goes with it", () => {
+    assert.deepEqual(itemAdd(draft({ text: "  Bread " }), "ZAR", itemMoney), { add: { text: "Bread" }, key: JSON.stringify(["Bread", null, null]) });
+  });
+
+  test("a quantity from 1 to 9999 and a rough price of zero or more, each only when given", () => {
+    assert.deepEqual(itemAdd(draft({ quantity: " 2 ", price: "29,99" }), "ZAR", itemMoney).add, { text: "Milk", quantity: 2, estimatedPriceMinor: 2999 });
+    assert.deepEqual(itemAdd(draft({ quantity: "9999" }), "ZAR", itemMoney).add, { text: "Milk", quantity: 9999 });
+    assert.deepEqual(itemAdd(draft({ price: "0" }), "ZAR", itemMoney).add, { text: "Milk", estimatedPriceMinor: 0 });
+    assert.equal(itemAdd(draft({ price: "100000000" }), "ZAR", itemMoney).add.estimatedPriceMinor, MAX_PRICE_MINOR, "the expense limit itself is fine");
+  });
+
+  test("anything the ledger would refuse is said first and never sent", () => {
+    for (const text of ["", "   ", "x".repeat(MAX_ITEM_TEXT + 1)]) assert.deepEqual(itemAdd(draft({ text }), "ZAR", itemMoney), { error: ITEM_MESSAGES.text });
+    assert.ok("add" in itemAdd(draft({ text: "y".repeat(MAX_ITEM_TEXT) }), "ZAR", itemMoney));
+    for (const quantity of ["0", "10000", "1.5", "-1", "abc", "2e3", "+2"]) {
+      assert.deepEqual(itemAdd(draft({ quantity }), "ZAR", itemMoney), { error: ITEM_MESSAGES.quantity }, quantity);
+    }
+    for (const price of ["-1", "abc", "1,234", "100000000,01"]) assert.deepEqual(itemAdd(draft({ price }), "ZAR", itemMoney), { error: ITEM_MESSAGES.price }, price);
+    assert.deepEqual(itemAdd(draft({ price: "10" }), "XXX", itemMoney), { error: ITEM_MESSAGES.price }, "a currency that can't be read is never guessed");
+    assert.deepEqual(itemAdd(draft({ price: "10" }), "ZAR", { ...itemMoney, parse: () => 1.5 }), { error: ITEM_MESSAGES.price });
+  });
+
+  test("the same words, quantity and price are the same add: a retry resends the very write; anything changed is a new one", async () => {
+    const sent = [];
+    const client = { POST: async (path, init) => {
+      sent.push({ path, body: init.body, key: init.headers["Idempotency-Key"] });
+      throw new TypeError("fetch failed"); // the reply never came
+    } };
+    const plans = planResources(client, G, randomUUID);
+    const first = itemAdd(draft({ quantity: "2", price: "29,99" }), "ZAR", itemMoney);
+    assert.equal(itemAdd(draft({ text: " Milk ", quantity: "02", price: " 29,99" }), "ZAR", itemMoney).key, first.key);
+    assert.notEqual(itemAdd(draft({ quantity: "3", price: "29,99" }), "ZAR", itemMoney).key, first.key);
+    assert.notEqual(itemAdd(draft({ quantity: "2" }), "ZAR", itemMoney).key, first.key);
+    const write = plans.addItem(P, { version: V, ...first.add });
+    await assert.rejects(write.send());
+    await assert.rejects(write.send());
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[1], sent[0]);
+    assert.deepEqual(sent[0].body, { version: V, text: "Milk", quantity: 2, estimatedPriceMinor: 2999, id: sent[0].key });
+  });
+
+  test("the ledger's word on price and who added each item; someone else's name only once the group is read", () => {
+    const facts = listFacts(detailWith([item(), item({ id: I2, estimatedPriceMinor: 2999, addedById: BOB }), item({ id: I3, addedById: GONE, estimatedPriceMinor: -5 })]));
+    assert.equal(needsNames(facts), true);
+    assert.equal(needsNames(listFacts(detailWith([item()]))), false, "only my own items: no group read for names");
+    assert.equal(needsNames(null), false);
+    assert.equal(factsLine(facts, I1, null, itemMoney), "Added by you");
+    assert.equal(factsLine(facts, I2, null, itemMoney), "About R 29,99", "Bob's name isn't known yet: never guessed");
+    const names = new Map([[ME, "Alice"], [BOB, "Bob"]]);
+    assert.equal(factsLine(facts, I2, names, itemMoney), "About R 29,99 · Added by Bob");
+    assert.equal(factsLine(facts, I3, names, itemMoney), "Added by a former member", "a price that can't be the ledger's isn't shown");
+    assert.equal(factsLine(facts, I4, names, itemMoney), null, "an item the ledger said nothing of");
+    assert.equal(factsLine(null, I1, names, itemMoney), null, "the phone's copy says nothing");
+    const odd = listFacts({ ...detailWith([item({ estimatedPriceMinor: 100 })]), currency: "XXX" });
+    assert.equal(factsLine(odd, I1, names, itemMoney), "Added by you", "a currency the app can't show: no price rather than a guess");
+  });
+
+  test("the phone's tick queue keeps no price and no name, whatever a tick is handed", async () => {
+    const { storage, ticks } = setup();
+    await ticks.tick("alice", { ...tick(I1, true), estimatedPriceMinor: 2999, addedById: BOB });
+    assert.doesNotMatch(JSON.stringify([...storage.data.values()]), /estimatedPrice|addedBy|2999/);
   });
 });
