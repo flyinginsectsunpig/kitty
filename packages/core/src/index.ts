@@ -34,4 +34,5 @@ export * from "./documents";
 export * from "./planning";
 export * from "./plan-form";
 export * from "./plan-resources";
+export * from "./plan-draft";
 export * from "./start-plan";

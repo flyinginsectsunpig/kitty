@@ -1,5 +1,5 @@
 import type { LedgerClient } from "@kitty/api-client";
-import { stagePlanDraft, afterParse, applyPick, askMessages, canSave, countingBoth, coverLines, coverNote, draftMoney, draftShares, draftToForm, errorMessage, routeFirst, tickedOf, toExpenseWriteDto, toSettlementWriteDto, toggleCover, withCounterpart, type DraftIssue, type OpenItem, type PlainDraft, type Turn, dayMonth } from "@kitty/core";
+import { stagePlanDraft, afterParse, applyPick, askMessages, canSave, countingBoth, coverLines, coverNote, draftMoney, draftShares, draftToForm, errorMessage, planDraftKind, routeFirst, tickedOf, toExpenseWriteDto, toSettlementWriteDto, toggleCover, withCounterpart, type DraftIssue, type OpenItem, type PlainDraft, type Turn, dayMonth } from "@kitty/core";
 import { useRouter } from "expo-router";
 import { useCallback, useEffect, useRef, useState, type ComponentRef } from "react";
 import { Text, TextInput, View } from "react-native";
@@ -12,6 +12,7 @@ import { font, makeStyles, radius, space, useColors } from "../theme";
 import { Button } from "./Button";
 import { Checkbox } from "./Checkbox";
 import { ErrorBanner } from "./ErrorBanner";
+import { PlanDraftCard } from "./PlanDraftCard";
 import { Card } from "./Screen";
 
 export const NOTICE =
@@ -65,6 +66,16 @@ export function PlainEntry({
   // The card being checked is the last turn, when it's a draft.
   const last = turns.at(-1);
   const draft = last?.role === "draft" ? last.draft : null;
+  // A newer planning card, or one that fails its checks: shown by PlanDraftCard. An older one keeps Review in Plans.
+  const planKind = draft ? planDraftKind(draft) : null;
+  const planCard = planKind === "plan" || planKind === "invalid";
+  // Each card its own key, so a new one starts from the top rather than where the last one stopped.
+  const cardKeys = useRef(new WeakMap<PlainDraft, number>());
+  const cardCount = useRef(0);
+  const cardKey = (d: PlainDraft) => {
+    if (!cardKeys.current.has(d)) cardKeys.current.set(d, cardCount.current++);
+    return cardKeys.current.get(d)!;
+  };
   const setDraft = (next: PlainDraft | null) =>
     setTurns((ts) => {
       const rest = ts.at(-1)?.role === "draft" ? ts.slice(0, -1) : ts;
@@ -242,7 +253,20 @@ export function PlainEntry({
           {line}
         </Text>
       ))}
-      {draft && (
+      {draft && planCard && (
+        <PlanDraftCard
+          key={cardKey(draft)}
+          draft={draft}
+          groupName={draft.groups.find((g) => g.id === draft.groupId)?.name}
+          onDone={() => {
+            // Saved: an assistant's link stops working, and the screen behind the card reloads.
+            if (initial) void ai.finishDraft(initial.draftId);
+            onChanged?.();
+          }}
+          onCancel={() => setDraft(null)}
+        />
+      )}
+      {draft && !planCard && (
         <DraftCard
           draft={draft}
           busy={reading || save.busy || send.busy || pay.busy || offline}

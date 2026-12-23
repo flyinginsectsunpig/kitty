@@ -1,15 +1,22 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
 import type { Schemas } from "@kitty/api-client";
 import {
   canSave,
+  confirmPlanDraft,
   countingBoth,
   draftToForm,
+  PLAN_DRAFT_MESSAGES,
+  reviewPlanDraft,
   toExpenseWriteDto,
   toSettlementWriteDto,
   type AskResult,
   type PlainDraft,
+  type PlanDraftCheck,
+  type PlanDraftOutcome,
 } from "@kitty/core";
+import { revalidatePath } from "next/cache";
 import { askKitty, finishDraft, parseSentence, resolveDraft, type AiResult } from "@/lib/ai";
 import { getLedger, problemCode } from "@/lib/ledger";
 
@@ -46,6 +53,28 @@ export async function saveDraft(draft: PlainDraft, idempotencyKey: string): Prom
     headers: { "Idempotency-Key": idempotencyKey },
   });
   return error ? problemCode(error) : null;
+}
+
+/**
+ * Checks a planning card against the group as it is now, read as the signed-in person. Read only: the review it returns
+ * (with its one operation ID) is what Confirm sends back. The draft comes from the browser, so core parses it again.
+ */
+export async function reviewPlanDraftAction(draft: unknown): Promise<PlanDraftCheck> {
+  return reviewPlanDraft(await getLedger(), draft as PlainDraft, randomUUID);
+}
+
+/**
+ * Sends a reviewed planning card, once: the ticket is parsed again here, and every retry is the same request with the same
+ * operation ID. Once the ledger confirms it, the pages that show plans are refreshed.
+ */
+export async function confirmPlanDraftAction(ticket: unknown, retry: unknown): Promise<PlanDraftOutcome> {
+  if (typeof retry !== "boolean") return { kind: "refused", message: PLAN_DRAFT_MESSAGES.invalid };
+  const outcome = await confirmPlanDraft(await getLedger(), ticket, retry);
+  if (outcome.kind === "done") {
+    revalidatePath("/plans");
+    revalidatePath(`/groups/${outcome.groupId}`, "layout");
+  }
+  return outcome;
 }
 
 /** Reminds a member what they owe the signed-in person. Returns an error code, or null when sent. */

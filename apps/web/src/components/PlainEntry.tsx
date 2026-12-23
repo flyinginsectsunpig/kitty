@@ -11,6 +11,7 @@ import {
   dayMonth,
   draftMoney,
   draftShares,
+  planDraftKind,
   routeFirst,
   tickedOf,
   toggleCover,
@@ -32,6 +33,7 @@ import {
   sendReminder,
 } from "@/app/plain-entry/actions";
 import { ErrorBanner } from "./ErrorBanner";
+import { PlanDraftCard } from "./plans/PlanDraftCard";
 
 /** Errors after which a retry should replay the same request (same key): it may not have finished, or never arrived. */
 const KEEP_KEY = new Set(["request_in_progress", "unexpected", "network"]);
@@ -82,6 +84,9 @@ export function PlainEntry({
   // The card being checked is the last turn, when it's a draft.
   const last = turns.at(-1);
   const draft = last?.role === "draft" ? last.draft : null;
+  // A newer planning card, or one that fails its checks: shown by PlanDraftCard. An older one keeps Review in Planning.
+  const planKind = draft ? planDraftKind(draft) : null;
+  const planCard = planKind === "plan" || planKind === "invalid";
   const setDraft = (next: PlainDraft | null) =>
     setTurns((ts) => {
       const rest = ts.at(-1)?.role === "draft" ? ts.slice(0, -1) : ts;
@@ -257,7 +262,19 @@ export function PlainEntry({
           ))}
         </div>
       )}
-      {draft && (
+      {draft && planCard && (
+        // Checked and confirmed on the card itself; a new card (the key) starts from the top.
+        <PlanDraftCard
+          key={key}
+          draft={draft}
+          groupName={draft.groups.find((g) => g.id === draft.groupId)?.name}
+          onDone={() => {
+            void finished().then(() => router.refresh());
+          }}
+          onCancel={() => setDraft(null)}
+        />
+      )}
+      {draft && !planCard && (
         <DraftCard
           draft={draft}
           busy={busy}

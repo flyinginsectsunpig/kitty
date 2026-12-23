@@ -6,8 +6,8 @@ import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
 import Planning from "../src/app/(app)/groups/[id]/planning";
 import GroupsIndex from "../src/app/(app)/(tabs)/home";
 import type { AiClient } from "../src/ai";
-import { fakeLedger, json } from "./support/fake-ledger";
-import { G, groupRoutes, ME, SAM } from "./support/group";
+import { fakeLedger, json, type Call, type Handler } from "./support/fake-ledger";
+import { budget, G, group, groupRoutes, ME, planDetail, planList, SAM } from "./support/group";
 import { renderApp } from "./support/render-app";
 import { noDrafts } from "./support/no-drafts";
 
@@ -113,6 +113,152 @@ test("a planned bill from a sentence: nothing saved on the card; the group's foc
   const posts = calls.filter((c) => c.method === "POST");
   expect(posts.map((c) => c.path)).toEqual([`/groups/${G}/planning`]);
   expect(posts[0]!.body).toMatchObject({ action: "bill", title: "Water", amountMinor: 45000, dueOn: "2026-12-28", version: 4 });
+});
+
+describe("a newer planning card: checked against the group, then one confirmed request", () => {
+  const POT = "aaaaaaaa-0000-4000-8000-000000000001";
+  const LIST = "aaaaaaaa-0000-4000-8000-000000000002";
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+  const planningCard = (plan: object, legacy: PlainDraft["planning"] = null): PlainDraft => ({ ...base, intent: "planning", issues: [], planningMemberId: ME, planning: legacy, plan });
+  const billPlan = { kind: "bill", action: "create", planId: null, title: "Water", currency: "ZAR", amountMinor: 35000, dueOn: "2026-12-25", custody: null, item: null };
+  const listPlan = { kind: "list", action: "add_item", planId: LIST, title: "Woolies", currency: null, amountMinor: null, dueOn: null, custody: null, item: { text: "bread", quantity: 2 } };
+  const potPlan = { kind: "pot", action: "contribute", planId: POT, title: "Holiday", currency: "ZAR", amountMinor: 50000, dueOn: null, custody: "members", item: null };
+  const board = planList("2026-12", []);
+  const woolies = { ...budget(LIST, "Woolies", "2026-12-01"), kind: "list" as const, targetMinor: null, remainingMinor: null, budgetPeriod: null, itemCount: 3, itemsLeft: 1 };
+  const holiday = { ...budget(POT, "Holiday", "2026-12-01"), kind: "pot" as const, custody: "members" as const, budgetPeriod: null };
+  const planRoutes = (extra: Record<string, Handler> = {}) => groupRoutes({
+    ...groupsList,
+    "GET /me/plans": () => json(200, []),
+    [`GET /groups/${G}/plans`]: () => json(200, { ...board, version: 4 }),
+    [`GET /groups/${G}/plans/${LIST}`]: () => json(200, { ...planDetail(woolies), version: 9 }),
+    [`GET /groups/${G}/plans/${POT}`]: () => json(200, { ...planDetail(holiday), version: 7 }),
+    ...extra,
+  });
+  const posts = (calls: Call[]) => calls.filter((c) => c.method === "POST");
+
+  test("a bill: nothing is read or saved until Check; Confirm sends one request at the version read, then the plan opens", async () => {
+    const { client, calls } = fakeLedger(planRoutes({ [`POST /groups/${G}/plans`]: () => json(201, planDetail(woolies)) }));
+    const { app } = await renderApp({ ...routes, "(app)/(tabs)/plans": () => <Text>Plans</Text> }, client, "/home", fakeAi({ draft: planningCard(billPlan) }));
+
+    await type("Add bill Water R350 due Friday");
+    expect(await screen.findByText(/^Add bill · Water · R\s350,00 · due 2026-12-25$/)).toBeTruthy();
+    expect(screen.getByText("Plan a cost without adding debt. Choose who pays when it happens.")).toBeTruthy();
+    expect(screen.queryByText("Review in Plans")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Confirm/ })).toBeNull();
+    expect(calls.filter((c) => c.path.startsWith(`/groups/${G}/plans`))).toEqual([]);
+
+    await fireEvent.press(screen.getByText("Check and confirm"));
+    const confirm = await screen.findByRole("button", { name: /^Confirm: Add bill · Water/ });
+    expect(posts(calls)).toEqual([]);
+    await fireEvent.press(confirm);
+
+    expect(await screen.findByText(/^Saved: the bill Water for R\s350,00\.$/)).toBeTruthy();
+    const [post] = posts(calls);
+    expect(posts(calls)).toHaveLength(1);
+    expect(post!.path).toBe(`/groups/${G}/plans`);
+    expect(post!.body).toEqual({ id: expect.stringMatching(UUID), version: 4, kind: "bill", title: "Water", targetMinor: 35000, dueOn: "2026-12-25", monthly: false, estimated: false });
+    expect(post!.headers.get("Idempotency-Key")).toBe(post!.body.id);
+
+    await fireEvent.press(screen.getByText("Open Water"));
+    await waitFor(() => expect(app.getPathname()).toBe("/plans"));
+  });
+
+  test("a list item: a second tap on Confirm while the first is out sends nothing more", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const { client, calls } = fakeLedger(planRoutes({ [`POST /groups/${G}/plans/${LIST}/items`]: async () => (await held, json(200, planDetail(woolies))) }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: planningCard(listPlan) }));
+
+    await type("Put 2 loaves of bread on our Woolies list");
+    expect(await screen.findByText("Add to list · Woolies · bread ×2")).toBeTruthy();
+    await fireEvent.press(screen.getByText("Check and confirm"));
+    const confirm = await screen.findByRole("button", { name: "Confirm: Add to list · Woolies · bread ×2" });
+    await fireEvent.press(confirm);
+    await fireEvent.press(confirm);
+    release();
+
+    expect(await screen.findByText("Saved: bread ×2 is on Woolies.")).toBeTruthy();
+    expect(posts(calls)).toHaveLength(1);
+    expect(posts(calls)[0]!.body).toEqual({ id: expect.stringMatching(UUID), version: 9, text: "bread", quantity: 2 });
+  });
+
+  test("no answer: Try again sends the very same request, never a second one with a new ID", async () => {
+    let tries = 0;
+    const { client, calls } = fakeLedger(planRoutes({
+      [`POST /groups/${G}/plans/${POT}/contributions`]: () => {
+        if (++tries === 1) throw new TypeError("Network request failed");
+        return json(200, planDetail(holiday));
+      },
+    }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: planningCard(potPlan) }));
+
+    await type("I contributed R500 towards Holiday");
+    await fireEvent.press(await screen.findByText("Check and confirm"));
+    await fireEvent.press(await screen.findByRole("button", { name: /^Confirm: Add to pot · Holiday/ }));
+    expect(await screen.findByText("Kitty didn't say whether that saved. Try again: it won't be saved twice.")).toBeTruthy();
+    expect(screen.queryByText("Check again")).toBeNull();
+
+    await fireEvent.press(screen.getByText("Try again"));
+    expect(await screen.findByText(/^Saved: you added R\s500,00 to Holiday\.$/)).toBeTruthy();
+    const [first, second] = posts(calls);
+    expect(second!.body).toEqual(first!.body);
+    expect(second!.headers.get("Idempotency-Key")).toBe(first!.headers.get("Idempotency-Key"));
+    expect(first!.body).toEqual({ id: expect.stringMatching(UUID), version: 7, amountMinor: 50000 });
+  });
+
+  test("the plans changed since the check: nothing written over; Check again reads afresh with a new operation ID", async () => {
+    let version = 7;
+    const { client, calls } = fakeLedger(planRoutes({
+      [`GET /groups/${G}/plans/${POT}`]: () => json(200, { ...planDetail(holiday), version }),
+      [`POST /groups/${G}/plans/${POT}/contributions`]: () => (version === 7 ? ((version = 8), json(409, { code: "plan_changed" })) : json(200, planDetail(holiday))),
+    }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: planningCard(potPlan) }));
+
+    await type("I contributed R500 towards Holiday");
+    await fireEvent.press(await screen.findByText("Check and confirm"));
+    await fireEvent.press(await screen.findByRole("button", { name: /^Confirm: Add to pot/ }));
+    expect(await screen.findByText("The group's plans changed. Check again before confirming.")).toBeTruthy();
+
+    await fireEvent.press(screen.getByText("Check again"));
+    await fireEvent.press(await screen.findByRole("button", { name: /^Confirm: Add to pot/ }));
+    expect(await screen.findByText(/^Saved: you added/)).toBeTruthy();
+    const [stale, fresh] = posts(calls);
+    expect(stale!.body.version).toBe(7);
+    expect(fresh!.body.version).toBe(8);
+    expect(fresh!.body.id).not.toBe(stale!.body.id);
+  });
+
+  test("a member removed from the group: refused at the check, nothing sent, nothing more to tap", async () => {
+    const { client, calls } = fakeLedger(planRoutes({ [`GET /groups/${G}`]: () => json(200, { ...group, members: group.members.slice(1) }) }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: planningCard(potPlan) }));
+
+    await type("I contributed R500 towards Holiday");
+    await fireEvent.press(await screen.findByText("Check and confirm"));
+    expect(await screen.findByText("This group or plan isn't available to you any more.")).toBeTruthy();
+    expect(screen.queryByText("Check again")).toBeNull();
+    expect(posts(calls)).toEqual([]);
+  });
+
+  test("a pot closed since the draft is refused", async () => {
+    const { client, calls } = fakeLedger(planRoutes({ [`GET /groups/${G}/plans/${POT}`]: () => json(200, planDetail({ ...holiday, closed: true })) }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: planningCard(potPlan) }));
+
+    await type("I contributed R500 towards Holiday");
+    await fireEvent.press(await screen.findByText("Check and confirm"));
+    expect(await screen.findByText("That plan is closed or has changed since this draft was made. Ask again.")).toBeTruthy();
+    expect(posts(calls)).toEqual([]);
+  });
+
+  test("a malformed card is refused, never shown as an older card", async () => {
+    const { client } = fakeLedger(planRoutes());
+    const legacy = { kind: "bill" as const, title: "Water", amountMinor: 35000, currency: "ZAR", dueOn: null, itemId: null };
+    await renderApp(routes, client, "/home", fakeAi({ draft: planningCard({ ...billPlan, amountMinor: 35000.5 }, legacy) }));
+
+    await type("Add bill Water R350");
+    expect(await screen.findByText("This plan draft can't be used. Ask again, or add it in Plans.")).toBeTruthy();
+    expect(screen.queryByText("Review in Plans")).toBeNull();
+    expect(screen.queryByText("Check and confirm")).toBeNull();
+  });
 });
 
 test("the card shows each person's share", async () => {
