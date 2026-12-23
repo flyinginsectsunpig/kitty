@@ -1,6 +1,10 @@
 import { expect, test } from "@playwright/test";
 import { expectHero, groupWithTwo } from "../support/group";
 import { zar } from "../support/money";
+import { openPlanBoard } from "../support/plans";
+
+// The plan board from before: a group's Plans tab keeps it under More plan tools, for bills, budgets and receipts recorded
+// the old way. The plans as they're started today are in plan-journeys.spec.ts.
 
 // A 1x1 transparent PNG: the smallest file the document scanner will accept.
 const PNG = Buffer.from(
@@ -8,14 +12,12 @@ const PNG = Buffer.from(
   "base64",
 );
 
-test("plan together: adding a bill and paying it in parts tracks what's left, without creating debt", async ({ browser }) => {
+test("plan board: adding a bill and paying it in parts tracks what's left, without creating debt", async ({ browser }) => {
   const { thandi, sipho, groupId, close } = await groupWithTwo(browser, "Flatmates");
   const page = thandi.page;
 
-  // The tab is how a member actually gets to the planning board.
-  await page.goto(`/groups/${groupId}`);
-  await page.getByRole("link", { name: "Plan together" }).click();
-  await page.waitForURL(new RegExp(`/groups/${groupId}/planning$`));
+  // The Plans tab, then Plan board, is how a member actually gets to it.
+  await openPlanBoard(page, groupId);
   await expect(page.getByRole("heading", { name: "Plan together" })).toBeVisible();
 
   await page.getByRole("button", { name: "Add bill" }).click();
@@ -47,7 +49,7 @@ test("a shared budget tracks a paid bill and an ordinary purchase, and the overr
   const page = thandi.page;
   const s = sipho.person.displayName;
 
-  await page.goto(`/groups/${groupId}/planning`);
+  await openPlanBoard(page, groupId);
   await page.getByRole("button", { name: "Budgets" }).click();
   await page.getByRole("button", { name: "Set budget" }).click();
   await page.getByLabel("Name").fill("Utilities");
@@ -69,7 +71,7 @@ test("a shared budget tracks a paid bill and an ordinary purchase, and the overr
   await expect(bill).toBeVisible();
 
   // Sipho claims the bill on his own phone; claiming doesn't gate who can pay it.
-  await sipho.page.goto(`/groups/${groupId}/planning`);
+  await openPlanBoard(sipho.page, groupId);
   const sipsBill = sipho.page.locator("article").filter({ hasText: "Electricity" });
   await sipsBill.getByRole("button", { name: "I’ll handle it" }).click();
   await sipho.page.getByRole("button", { name: "Confirm" }).click();
@@ -97,7 +99,7 @@ test("a shared budget tracks a paid bill and an ordinary purchase, and the overr
   await page.getByRole("button", { name: /^Save expense/ }).click();
   await page.waitForURL(new RegExp(`/groups/${groupId}$`));
 
-  await page.goto(`/groups/${groupId}/planning`);
+  await openPlanBoard(page, groupId);
   await page.getByRole("button", { name: "Budgets" }).click();
   await expect(budget).toContainText(new RegExp(`${zar(415000).source} used · ${zar(15000).source} over`));
 
@@ -112,7 +114,7 @@ test("an invoice can be attached to a bill and downloaded, and stays private", a
   const page = thandi.page;
   page.on("dialog", (d) => void d.accept()); // Documents.tsx confirms the upload's audience before sending it.
 
-  await page.goto(`/groups/${groupId}/planning`);
+  await openPlanBoard(page, groupId);
   await page.getByRole("button", { name: "Add bill" }).click();
   await page.getByLabel("Name").fill("Rent");
   await page.getByLabel("Amount · ZAR").fill("5000");

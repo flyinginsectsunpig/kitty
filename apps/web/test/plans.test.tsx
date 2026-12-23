@@ -515,6 +515,17 @@ describe("the group's Plans tab", () => {
     expect(markup.indexOf("data-start=")).toBeLessThan(markup.indexOf("plans-needs-you"));
   });
 
+  test("the old tools go by the names a person follows to them: More plan tools, then Plan board and Plan settings", async () => {
+    const { markup } = await page({}, mine);
+    expect(markup).toMatch(/<h2 id="plan-tools"[^>]*>More plan tools<\/h2>/);
+    expect(markup.indexOf("plans-on-track")).toBeLessThan(markup.indexOf("plan-tools"));
+    expect(anchors(markup).slice(4).map((l) => l.text)).toEqual([
+      "Plan board Add bills and goals, record payments, history and receipts",
+      "Plan settings Group type, coordinator and reminders",
+      "All your plans Every group's plans",
+    ]);
+  });
+
   test("the fridge's Start a plan, ?start=, deals the cards here; a plan just started with a new group says where its people come in", async () => {
     const { markup } = await page({ start: "1" }, mine);
     expect(markup).toContain('data-start-plan="cards"');

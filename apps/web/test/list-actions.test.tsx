@@ -403,6 +403,17 @@ describe("Done shopping: the review", () => {
     expect(equal.shown.destination).toBe("Split equally between you, Sam and Lerato");
   });
 
+  test("between two, one share each: the other owes exactly half, and the budget picked by name counts it alone", () => {
+    const two = listContext(G1, detail(), { ...FLAT, members: MEMBERS.slice(0, 2) } as GroupDto, PLANS) as ListContext;
+    const r = ok(reviewShop(two, shop("187.50", { budgetId: GROCERIES }), TODAY));
+    expect(r.request).toMatchObject({ mode: "split", amountMinor: 18750, budgetId: GROCERIES, weights: { [ME]: 1, [SAM]: 1 } });
+    expect(r.shown.shares!.map((l) => [l.name, l.weight, l.minor])).toEqual([["you", 1, 9375], ["Sam", 1, 9375]]);
+    expect(r.shown).toMatchObject({
+      destination: "Split by shares between you and Sam", owing: "You paid: Sam will owe you their part.",
+      budget: "Groceries", scope: "Counts against Groceries only, as Groceries spending.", items: ["Bread", "Milk × 2"], keeping: 1,
+    });
+  });
+
   test("a budget only when picked, and only one covering the day; the shop counts in it alone", () => {
     const picked = ok(reviewShop(ctxOf(), shop("400", { budgetId: HOLIDAY }), TODAY));
     expect(picked.request.budgetId).toBe(HOLIDAY);

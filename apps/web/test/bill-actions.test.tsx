@@ -12,7 +12,7 @@ import {
   reviewBill, sameBillRequest, type BillCheck, type BillContext, type BillDraft, type BillEvent, type BillReview, type BillState, type BillTicket,
 } from "@/lib/bill-actions";
 import { getLedger } from "@/lib/ledger";
-import { detailActions } from "@/lib/plan-actions";
+import { actionsFor, detailActions, newDraft, reviewAction } from "@/lib/plan-actions";
 import { planDetailView } from "@/lib/plan-feed";
 
 vi.mock("@/lib/ledger", () => ({ getLedger: vi.fn() }));
@@ -174,6 +174,37 @@ describe("the review: what it does, and a total's exact figures", () => {
     expect(reviewBill(ctxOf(electricity, SAMS), total("1 300"))).toEqual({ ok: false, field: null, error: M.unavailable });
     expect(reviewBill(ctxOf({ ...electricity, estimated: false }), total("1 300"))).toEqual({ ok: false, field: null, error: M.unavailable });
     expect(reviewBill(ctxOf({ ...electricity, closed: true }), total("1 300"))).toEqual({ ok: false, field: null, error: M.closed });
+  });
+});
+
+describe("a monthly estimate from the phone of the member who handles it", () => {
+  test("claimed, paid in part, its total confirmed over what's paid, then paid off: closed to anything more", () => {
+    // Sam coordinates: I'm a member, so what I'm offered past paying comes from my own claim alone.
+    const fresh = { ...electricity, usedMinor: 0, remainingMinor: 120000 };
+    expect(billOffers(ctxOf(fresh, SAMS))).toEqual(["claim"]);
+    expect(actionsFor(ctxOf(fresh, SAMS))).toEqual(["pay"]);
+
+    // Claimed, with R 900,00 paid from household money and a split: the total can't go under it.
+    const claimed = { ...fresh, claimedBy: ME, usedMinor: 90000, remainingMinor: 30000 };
+    expect(billOffers(ctxOf(claimed, SAMS))).toEqual(["release", "finalise"]);
+    const confirmed = ok(reviewBill(ctxOf(claimed, SAMS), total("1312.40")));
+    expect(confirmed.request).toMatchObject({ action: "finalise", amountMinor: 131240, claimant: null });
+    expect(confirmed.shown.figures).toContain("Left to pay: R 412,40");
+    expect(confirmed.shown.consequences).toContain("R 412,40 will be left to pay.");
+
+    // Confirmed, it's no longer an estimate: exactly what's left pays it in full, as my own, and a cent more is refused.
+    const final = { ...claimed, estimated: false, targetMinor: 131240, remainingMinor: 41240 };
+    expect(billOffers(ctxOf(final, SAMS))).toEqual(["release"]);
+    const rest = { ...newDraft("pay", "mine"), amount: "412.40" };
+    const paid = reviewAction(ctxOf(final, SAMS), rest, TODAY);
+    if (!paid.ok) throw new Error(paid.error);
+    expect(paid.shown.consequences).toEqual(["That pays the bill in full.", "Recorded as an expense you paid, for you alone. Nobody owes anything."]);
+    const over = reviewAction(ctxOf(final, SAMS), { ...rest, amount: "412.41" }, TODAY);
+    expect(over.ok ? null : { field: over.field, error: flat(over.error) }).toEqual({ field: "amount", error: "Only R 412,40 is left to pay." });
+
+    const closed = { ...final, usedMinor: 131240, remainingMinor: 0, closed: true };
+    expect(actionsFor(ctxOf(closed, SAMS))).toEqual([]);
+    expect(billOffers(ctxOf(closed, SAMS))).toEqual([]);
   });
 });
 

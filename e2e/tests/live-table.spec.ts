@@ -1,6 +1,7 @@
 import { type Page, expect, test } from "@playwright/test";
-import { expectBalance, groupWithTwo } from "../support/group";
+import { expectHero, groupWithTwo } from "../support/group";
 import { zar } from "../support/money";
+import { literal } from "../support/plans";
 
 const ITEMS = [
   { name: "Burger", price: "120.00" },
@@ -63,13 +64,17 @@ test("two phones claim items live and the confirmed bill splits them", async ({ 
   // Confirming lands on the group: the bill is now an expense of R264 that Thandi paid, her share R154.
   await thandi.page.waitForURL(new RegExp(`/groups/${groupId}$`));
   const expense = thandi.page.getByRole("link").filter({ hasText: "Friday dinner" });
-  await expect(expense).toContainText(new RegExp(`paid ${zar(26400).source}`));
-  await expect(expense).toContainText(new RegExp(`your share ${zar(15400).source}`));
+  await expect(expense).toContainText(new RegExp(`You paid ${zar(26400).source}`));
+  await expect(expense).toContainText(new RegExp(`Your share ${zar(15400).source}`));
 
   // And Sipho owes Thandi his R110, on both phones.
-  await expectBalance(thandi.page, groupId, "You", new RegExp(`gets back ${zar(11000).source}`));
-  await expectBalance(thandi.page, groupId, s, new RegExp(`owes ${zar(11000).source}`));
-  await expectBalance(sipho.page, groupId, "You", new RegExp(`owes ${zar(11000).source}`));
-  await expectBalance(sipho.page, groupId, t, new RegExp(`gets back ${zar(11000).source}`));
+  await expectHero(thandi.page, groupId, "You're owed", zar(11000), `from ${s}`);
+  await expectHero(sipho.page, groupId, `You owe ${t}`, zar(11000));
+
+  // Sipho's copy of the bill is the expense too: R264 that Thandi paid, his share R110.
+  await sipho.page.goto(`/groups/${groupId}`);
+  const his = sipho.page.getByRole("link").filter({ hasText: "Friday dinner" });
+  await expect(his).toContainText(new RegExp(`${literal(t)} paid ${zar(26400).source}`));
+  await expect(his).toContainText(new RegExp(`Your share ${zar(11000).source}`));
   await close();
 });
