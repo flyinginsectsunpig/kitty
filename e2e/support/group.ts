@@ -48,17 +48,6 @@ export async function groupWithTwo(browser: Browser, what = "Braai", kind: Group
   return { ...people, groupId };
 }
 
-/**
- * The group page's balance line for "You" or a member's display name, e.g. "owes R 150,00" or "settled".
- * @deprecated The group page no longer lists each member as "owes" or "gets back": use expectHero. Still used by
- * change-expense.spec.ts.
- */
-export async function expectBalance(page: Page, groupId: string, who: string, status: RegExp): Promise<void> {
-  await page.goto(`/groups/${groupId}`); // always fresh: the group page is rendered on the server
-  const row = page.getByRole("listitem").filter({ has: page.getByText(who, { exact: true }) });
-  await expect(row).toContainText(status);
-}
-
 /** The group page's hero balance ("You're owed R 150,00", "You owe Thandi R 150,00", "Everyone's square"), from a fresh load. */
 export async function expectHero(page: Page, groupId: string, ...parts: (string | RegExp)[]): Promise<void> {
   await page.goto(`/groups/${groupId}`); // always fresh: the group page is rendered on the server

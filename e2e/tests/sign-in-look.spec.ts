@@ -30,21 +30,33 @@ test("the account page and the admin console still open", async ({ request }) =>
   expect((await request.get(`${process.env.E2E_KEYCLOAK_ADMIN_URL}/admin/master/console/`)).status()).toBe(200);
 });
 
-/** No line of the title runs under the cat's tail, which hangs over the card's top right. */
+/**
+ * No line of the title runs under the cat. It sits on the card's top right, its tail curled up beside it (cat.ftl), so
+ * the tail stays above the card: every line starts below the cat and stops short of the tail.
+ */
 async function expectTitleClearOfTheTail(page: Page): Promise<void> {
-  const right = await page.locator("#kc-page-title").evaluate((title) => {
+  const lines = await page.locator("#kc-page-title").evaluate((title) => {
     const range = document.createRange();
     range.selectNodeContents(title);
-    return Math.max(...Array.from(range.getClientRects(), (line) => line.right));
+    return Array.from(range.getClientRects(), (line) => ({ top: line.top, right: line.right }));
   });
-  const tail = await page.locator("#kitty-tail").evaluate((g) => {
-    // Only the part over the card: the tail starts higher up, beside the cat.
-    const card = document.querySelector("main")!.getBoundingClientRect();
-    const box = g.getBoundingClientRect();
-    return { left: box.left, bottom: box.bottom, cardTop: card.top };
+  const { cat, tail, card } = await page.locator("#kitty-cat").evaluate((svg) => {
+    const box = (e: Element) => {
+      const { left, right, top, bottom } = e.getBoundingClientRect();
+      return { left, right, top, bottom };
+    };
+    return { cat: box(svg), tail: box(svg.querySelector("#kitty-tail")!), card: box(document.querySelector("main")!) };
   });
-  expect(tail.bottom).toBeGreaterThan(tail.cardTop);
-  expect(right).toBeLessThanOrEqual(tail.left);
+  // On the card's top edge, inside its right side.
+  expect(cat.top).toBeLessThan(card.top);
+  expect(cat.bottom).toBeGreaterThan(card.top);
+  expect(cat.right).toBeLessThanOrEqual(card.right);
+  expect(tail.right).toBeLessThanOrEqual(card.right);
+  expect(lines.length).toBeGreaterThan(0);
+  for (const line of lines) {
+    expect(line.top).toBeGreaterThanOrEqual(cat.bottom);
+    expect(line.right).toBeLessThanOrEqual(tail.left);
+  }
 }
 
 for (const [name, link, title, button] of [

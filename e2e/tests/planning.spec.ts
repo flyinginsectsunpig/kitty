@@ -120,8 +120,15 @@ test("an invoice can be attached to a bill and downloaded, and stays private", a
   await page.getByLabel("Amount · ZAR").fill("5000");
   await page.getByRole("button", { name: "Confirm" }).click();
 
+  // The bill is saved before its invoices are asked for; the board reads itself again after a save.
   const bill = page.locator("article").filter({ hasText: "Rent" });
-  await bill.getByRole("button", { name: "Invoices" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Saved to the group." })).toBeVisible();
+  await expect(bill).toContainText(new RegExp(`${zar(0).source} paid · ${zar(500000).source} left`));
+
+  // A bill's files start closed behind Invoices; opened, its creator can attach one.
+  await bill.getByRole("button", { name: "Invoices", exact: true }).click();
+  await expect(bill.getByRole("button", { name: "Refresh documents" })).toBeVisible();
+  await expect(bill.getByText("No files to show.")).toBeVisible();
   await bill.getByLabel("Attach receipt").setInputFiles({ name: "invoice.png", mimeType: "image/png", buffer: PNG });
 
   // The scanner redraws every upload as JPEG; left unshared, it's visible to no one else.

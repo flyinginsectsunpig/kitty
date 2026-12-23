@@ -12,12 +12,15 @@ test("Sipho joins Thandi's group from her invite link", async ({ browser }) => {
 
   await acceptInvite(sipho.page, link);
 
-  // Both see the same group with both people in it.
+  // Both see the same group with both people in its list of members (the one with "(you)" in it): a name can also show
+  // elsewhere on the page.
   for (const { page } of [thandi, sipho]) {
     await page.goto(`/groups/${groupId}/members`);
     await expect(page.getByText(name).first()).toBeVisible();
-    await expect(page.getByText(thandi.person.displayName)).toBeVisible();
-    await expect(page.getByText(sipho.person.displayName)).toBeVisible();
+    const members = page.getByRole("list").filter({ hasText: "(you)" });
+    await expect(members.getByRole("listitem")).toHaveCount(2);
+    await expect(members.getByText(thandi.person.displayName)).toBeVisible();
+    await expect(members.getByText(sipho.person.displayName)).toBeVisible();
   }
   // And Sipho's groups page lists it.
   await sipho.page.goto("/groups");

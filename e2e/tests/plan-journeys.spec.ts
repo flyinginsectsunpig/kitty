@@ -157,8 +157,12 @@ test("a household's monthly estimate: claimed, paid three ways, its total confir
   await expect(thandi.page.getByRole("link", { name: new RegExp(bill) })).toHaveCount(0);
   await thandi.page.goto(address);
   await expect(fact(thandi.page, bill, "Handled by")).toHaveText(s);
+  await expect(fact(thandi.page, bill, "Amount")).toHaveText(zar(131240));
+  await expect(fact(thandi.page, bill, "Paid so far")).toHaveText(zar(131240));
   await expect(latest(thandi.page)).toContainText(`${s} said they'd handle it`);
-  await expect(latest(thandi.page)).toContainText(money(`${literal(s)} confirmed the total: `, 131240));
+  // Latest says the total was confirmed, not what it was: the amount is the plan's own figure, above.
+  await expect(latest(thandi.page)).toContainText(`${s} confirmed the total`);
+  for (const paid of [50000, 40000, 41240]) await expect(latest(thandi.page)).toContainText(money(`${literal(s)} paid `, paid));
 
   // Only the split payment moved money between them: R400 by one share each.
   await expectHero(sipho.page, groupId, "You're owed", zar(20000), `from ${t}`);
