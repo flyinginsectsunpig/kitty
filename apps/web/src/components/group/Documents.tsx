@@ -22,7 +22,7 @@ export function Documents(target: DocumentTarget) {
   const proof = target.kind === "payment" || target.kind === "entry";
   const payment = target.kind === "payment";
   const action = "quiet min-h-[40px] px-3 text-sm";
-  const client = createLedgerClient("/api", async () => "session", (request) => {
+  const client = createLedgerClient("/web-api", async () => "session", (request) => {
     request.headers.delete("Authorization");
     request.headers.set("X-Kitty-Documents", "1");
     return fetch(request);

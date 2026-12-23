@@ -1,5 +1,5 @@
 import { expect, test, vi, afterEach } from "vitest";
-import { GET, POST } from "@/app/api/groups/[id]/documents/[kind]/[parent]/[[...action]]/route";
+import { GET, POST } from "@/app/web-api/groups/[id]/documents/[kind]/[parent]/[[...action]]/route";
 
 vi.mock("@/auth/token", () => ({ getAccessToken: async () => "local-test" }));
 
