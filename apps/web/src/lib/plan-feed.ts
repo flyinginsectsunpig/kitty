@@ -333,7 +333,7 @@ function happened(e: PlanResourceDetail["activity"][number], currency: string, p
     case "refund": return `${actor} refunded ${amount ?? "money"} to ${whom}`;
     case "checkout": return amount ? `${actor} checked out, ${amount}` : `${actor} checked out`;
     case "reverse": return `${actor} reversed an entry`;
-    case "claim": return `${actor} said they'd handle it`;
+    case "claim": return actor === "You" ? "You claimed this bill" : `${actor} said they'd handle it`;
     case "release": return `${actor} released it`;
     case "finalise": return amount ? `${actor} confirmed the total: ${amount}` : `${actor} confirmed the total`;
     case "cancel": return `${actor} closed it`;

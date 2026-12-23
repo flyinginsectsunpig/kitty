@@ -2,6 +2,7 @@ import { Halves } from "@/components/frame/Halves";
 import { PlanDetail } from "@/components/plans/PlanDetail";
 import { PlanList, PlanNotice, PlansIntro } from "@/components/plans/Plans";
 import { StartPlan } from "@/components/plans/StartPlan";
+import { detailBill } from "@/lib/bill-actions";
 import { getLedger } from "@/lib/ledger";
 import { detailList } from "@/lib/list-actions";
 import { detailActions } from "@/lib/plan-actions";
@@ -70,8 +71,10 @@ async function detailFor(planId: string | null, read: Awaited<ReturnType<typeof 
   const inGroup = planHref.group(mine.groupId, mine.plan.id);
   // A pot's or bill's money actions, from the plan and its group just read: the server reads both again before any write.
   const actions = detailActions(mine.groupId, detail.detail, group, today);
+  // A bill's claim, release, confirmed total and invoices, from the same reads: the server reads both again before any write.
+  const bill = detailBill(mine.groupId, detail.detail, group);
   // A list's shopping, with its group's open budgets from the plans just read; the server reads them all again to check a shop.
   const budgets = read.plans.filter((p) => p.groupId.toLowerCase() === mine.groupId.toLowerCase()).map((p) => p.plan);
   const list = detailList(mine.groupId, detail.detail, group, budgets, today);
-  return <PlanDetail view={view} {...BACK} board={`/groups/${encodeURIComponent(mine.groupId)}/planning?view=board`} group={inGroup} actions={actions} list={list} />;
+  return <PlanDetail view={view} {...BACK} board={`/groups/${encodeURIComponent(mine.groupId)}/planning?view=board`} group={inGroup} actions={actions} bill={bill} list={list} />;
 }

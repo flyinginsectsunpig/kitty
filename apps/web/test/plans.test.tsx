@@ -395,6 +395,35 @@ describe("the Plans page", () => {
     expect(markup.indexOf("data-plan-actions")).toBeLessThan(markup.indexOf("Latest"));
   });
 
+  test("a household bill opens with its handling and invoices after its payments; never for someone no longer in the group", async () => {
+    const routes = (data: PlanResourceDetail, group: object = FLAT) => ({
+      ...mine,
+      "/groups/{groupId}/plans/{planId}": detailRoute({ [`${G1}/${RENT}`]: { status: 200, data } }),
+      "/groups/{groupId}": { status: 200, data: group },
+    });
+    const billActions = (markup: string) => [...markup.matchAll(/data-bill-action="(\w+)"/g)].map((m) => m[1]);
+    const { markup } = await page({ plan: RENT }, routes(rentDetail()));
+    expect(billActions(markup)).toEqual(["claim"]);
+    expect(markup.match(/>Invoices</g)).toHaveLength(1);
+    expect(markup.indexOf("data-plan-actions")).toBeLessThan(markup.indexOf("data-bill-actions"));
+    expect(markup.indexOf("data-bill-actions")).toBeLessThan(markup.indexOf("Latest"));
+    // Paying in part, split by shares, is still the one payment action.
+    expect([...markup.matchAll(/data-action="(\w+)"/g)].map((m) => m[1])).toEqual(["pay"]);
+    expect(markup).not.toMatch(/FNB|Capitec|Bearer/);
+
+    // Sam's claim: the household's coordinator may release it; anyone else only sees the invoices.
+    const claimed = rentDetail({ plan: { ...rent, claimedBy: "m2" } });
+    expect(billActions((await page({ plan: RENT }, routes(claimed))).markup)).toEqual(["release"]);
+    const notMine = await page({ plan: RENT }, routes(claimed, { ...FLAT, coordinatorMemberId: "m2" }));
+    expect(billActions(notMine.markup)).toEqual([]);
+    expect(notMine.markup).toContain("data-bill-invoices");
+
+    // Taken out of the group since: the bill shows, with nothing to change and no invoices.
+    const removed = await page({ plan: RENT }, routes(rentDetail(), { ...FLAT, members: MEMBERS.slice(1) }));
+    expect(removed.markup).toContain("data-plan-detail");
+    expect(removed.markup).not.toMatch(/data-bill-actions|data-plan-actions|>Invoices</);
+  });
+
   test("a plan in a group whose currency moved on says so instead of offering money actions; a budget offers none", async () => {
     const detail = (data: PlanResourceDetail) => ({ "/groups/{groupId}/plans/{planId}": detailRoute({ [`${G1}/${RENT}`]: { status: 200, data } }) });
     const moved = await page({ plan: RENT }, { ...mine, ...detail(rentDetail()), "/groups/{groupId}": { status: 200, data: { ...FLAT, baseCurrency: "USD" } } });
@@ -505,8 +534,11 @@ describe("the group's Plans tab", () => {
     expect(markup).toMatch(/>Rent<\/h2>/);
     expect(anchors(markup).map((l) => l.href)).toEqual([`/groups/${G1}/planning`, `/groups/${G1}/planning?view=board`]);
     expect(words(markup)).toContain("Sam started it");
-    // Paid here too, and the board with its history and receipts still a link away.
+    // Paid here too, claimed and its invoices opened, and the board with its history and receipts still a link away.
     expect([...markup.matchAll(/data-action="(\w+)"/g)].map((m) => m[1])).toEqual(["pay"]);
+    expect([...markup.matchAll(/data-bill-action="(\w+)"/g)].map((m) => m[1])).toEqual(["claim"]);
+    expect(markup.match(/>Invoices</g)).toHaveLength(1);
+    expect(markup.indexOf("data-bill-actions")).toBeLessThan(markup.indexOf("Latest"));
     expect(anchors(markup)[1]!.text).toBe("History, receipts and more on the plan board");
 
     // Another group's plan, asked for under this group, is just not there.
