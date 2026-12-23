@@ -47,7 +47,8 @@ def make_draft_router(
             # Resolved afresh: balances and open items may have moved since the assistant made it. "Today" is the day it
             # was made, so a draft made late at night and opened the next morning keeps its date.
             made_on = draft.created_at.astimezone(SOUTH_AFRICA).date()
-            if isinstance(draft.parsed, planning.PlanDraft):
+            if isinstance(draft.parsed, planning.DRAFT_TYPES):
+                # Membership and the plan it targets are checked again: either may have changed since it was made.
                 group = next((g for g in groups if g.id == draft.group_id), None)
                 if not group:
                     return _error(404, "not_found")

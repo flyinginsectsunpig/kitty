@@ -37,6 +37,11 @@ def connection(items, status=200):
             return httpx.Response(200, json=[GROUP])
         if request.url.path == "/me":
             return httpx.Response(200, json={"id": "me", "displayName": "Ana"})
+        if request.url.path == f"/groups/{G}":
+            members = [{"id": "m-ana", "displayName": "Ana", "userId": "me"}]
+            return httpx.Response(status, json={"id": G, "name": "Home", "baseCurrency": "ZAR", "members": members})
+        if request.url.path == f"/groups/{G}/plans":
+            return httpx.Response(status, json={"currency": "ZAR", "month": "2026-11", "plans": [], "missingRates": 0})
         assert request.url.path == f"/groups/{G}/planning"
         return httpx.Response(
             status,

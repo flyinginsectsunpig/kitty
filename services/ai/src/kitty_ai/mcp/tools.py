@@ -100,15 +100,24 @@ def _guarded(work) -> dict:
 
 
 def group_plans(reader: LedgerReader, group: str, month: str | None) -> dict:
+    """items: the legacy /planning rows, unchanged. plans: every typed shape (bill, budget, pot, list), additive. Neither
+    has ids, people, activity or list item text."""
+
     def work():
         selected = _group(reader, group)
+        planning.member_id(reader, selected)
         try:
             result = planning.rows(reader, selected, month)
+            result["plans"] = planning.shapes(reader, selected, result["month"])
         except ValueError:
             return _bad("month")
         for item in result["items"]:
             for field in ("amount", "used", "remaining"):
                 item[field] = money_text(item.pop(field + "Minor"), selected.base_currency)
+        for row in result["plans"]:
+            for key in [k for k in row if k.endswith("Minor")]:
+                value = row.pop(key)
+                row[key.removesuffix("Minor")] = None if value is None else money_text(value, selected.base_currency)
         return result
 
     return _guarded(work)
@@ -126,12 +135,15 @@ def draft_plan(
         if not plan:
             return _bad("plan")
         draft_id = store.save(sub, selected.id, plan)
-        action = "Bill" if plan.kind == "bill" else "Reported savings contribution"
-        due = f" due {plan.dueOn}" if plan.dueOn else ""
-        return {
-            "summary": f"{action} · {plan.title} · {money_text(plan.amountMinor, plan.currency)}{due}. Review only.",
-            "link": f"{web_url.rstrip('/')}/d/{draft_id}",
-        }
+        if isinstance(plan, planning.ListItemDraft):
+            count = f" ×{plan.quantity}" if plan.quantity else ""
+            said = f"List item · {plan.text}{count} · on {plan.title}. Review only."
+        else:
+            action = {"bill": "Bill", "goal": "Reported savings contribution", "collection": "Collection deposit"}
+            due = f" due {plan.dueOn}" if plan.dueOn else ""
+            money = money_text(plan.amountMinor, plan.currency)
+            said = f"{action[plan.kind]} · {plan.title} · {money}{due}. Review only."
+        return {"summary": said, "link": f"{web_url.rstrip('/')}/d/{draft_id}"}
 
     return _guarded(work)
 

@@ -53,6 +53,28 @@ def test_answers_use_only_shared_summary_fields():
     assert not any(secret in text for secret in ("item-secret", "holder-secret", "private note"))
 
 
+def test_revoked_members_get_no_answer_and_no_plans_are_read():
+    reader = Reader([item()], members=[SimpleNamespace(id="m2", user_id="user-2")])
+    with pytest.raises(NotFound):
+        answer(reader, GROUP, "How are our goals?", TODAY)
+    assert reader.months == []
+
+
+def test_contributions_bind_to_a_collection_pot_too():
+    reader = Reader([item(id="pot", kind="collection", title="Braai")])
+    plan = draft(reader, GROUP, "Put R200 into the braai pot", TODAY)
+    assert (plan.kind, plan.itemId, plan.amountMinor) == ("collection", "pot", 20000)
+    card = reopen(reader, GROUP, plan)
+    assert card["planning"] is None  # older apps only know bills and goals
+    assert (card["plan"]["kind"], card["plan"]["custody"]) == ("pot", "holder")
+
+
+def test_a_goal_and_collection_sharing_a_title_are_ambiguous():
+    reader = Reader([item(), item(id="c", kind="collection")])
+    with pytest.raises(ValueError):
+        draft(reader, GROUP, "I contributed R500 towards holiday", TODAY)
+
+
 def test_rows_reject_a_currency_mismatch():
     with pytest.raises(ValueError):
         rows(Reader(currency="USD"), GROUP)

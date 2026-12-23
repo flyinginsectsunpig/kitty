@@ -116,6 +116,14 @@ class LedgerReader:
     def planning(self, group_id: str, month: str | None = None) -> dict:
         return self._get(f"/groups/{group_id}/planning", {"month": month} if month else None)
 
+    def plans(self, group_id: str, month: str | None = None) -> dict:
+        """A group's typed plans (bills, budgets, pots and lists): the ledger's /groups/{id}/plans JSON."""
+        return self._get(f"/groups/{group_id}/plans", {"month": month} if month else None)
+
+    def plan(self, group_id: str, plan_id: str) -> dict:
+        """One typed plan, with a list's items in list order: the ledger's /groups/{id}/plans/{planId} JSON."""
+        return self._get(f"/groups/{group_id}/plans/{plan_id}")
+
     def balances(self, group_id: str) -> dict:
         """Who owes whom in a group, with the settle-up plan: the ledger's /groups/{id}/balances JSON."""
         return self._get(f"/groups/{group_id}/balances")

@@ -111,14 +111,16 @@ def build_mcp(
         return call("list_expenses", reads, lambda r, _: tools.list_expenses(r, args))
 
     @server.tool(
-        description="Group plans by YYYY-MM. Used is held for goals/collections, spent for budgets.",
+        description="Group plans by YYYY-MM. Used is held for goals/collections, spent for budgets. plans has every "
+        "bill, budget, pot and list; a list shows only how many items it has and how many are left.",
         annotations=READ,
     )
     def group_plans(group: Group, month: str | None = None) -> dict[str, Any]:
         return call("group_plans", reads, lambda r, _: tools.group_plans(r, group, month))
 
     @server.tool(
-        description="Draft only. Try 'Add bill Electricity R1200 due Friday' or 'Contribute R500 to Holiday'.",
+        description="Draft only. Try 'Add bill Electricity R1200 due Friday', 'Contribute R500 to Holiday' or 'Add "
+        "milk to the shopping list'." + NOT_SAVED,
         annotations=DRAFT,
     )
     def draft_plan(group: Group, text: str) -> dict[str, Any]:
