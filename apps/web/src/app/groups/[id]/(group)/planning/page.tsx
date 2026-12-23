@@ -4,6 +4,7 @@ import { PlanDetail, BackLink } from "@/components/plans/PlanDetail";
 import { NewGroupPeople, PlanList, PlanNotice, PlanTools } from "@/components/plans/Plans";
 import { StartPlan } from "@/components/plans/StartPlan";
 import { loadGroup } from "@/lib/group-context";
+import { detailList } from "@/lib/list-actions";
 import { detailActions } from "@/lib/plan-actions";
 import { groupRows, localDay, memberNames, PLAN_MESSAGES, planDetailView, planHref, planQuery, readMyPlans, readPlanDetail, splitFeed } from "@/lib/plan-feed";
 import { readStartGroups, type StartGroup } from "@/lib/start-plan";
@@ -60,7 +61,10 @@ export default async function PlanningPage({ params, searchParams }: { params: P
     });
     // A pot's or bill's money actions, from the plan and this group just read: the server reads both again before any write.
     const actions = detailActions(group.id, detail.detail, group, today);
-    const detailView = <PlanDetail key={view.planId} view={view} back={here} backLabel="Plans" board={`${here}?view=board`} actions={actions} />;
+    // A list's shopping, with this group's open budgets from the plans just read; the server reads them all again to check a shop.
+    const budgets = read.ok ? read.plans.filter((p) => p.groupId.toLowerCase() === group.id.toLowerCase()).map((p) => p.plan) : null;
+    const list = detailList(group.id, detail.detail, group, budgets, today);
+    const detailView = <PlanDetail key={view.planId} view={view} back={here} backLabel="Plans" board={`${here}?view=board`} actions={actions} list={list} />;
     if (search.fresh !== "1") return detailView;
     return (
       <div className="space-y-4">

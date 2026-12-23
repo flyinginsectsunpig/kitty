@@ -421,6 +421,27 @@
   background: var(--link);
 }
 
+/* A list's item: the whole row is at least a finger high, and its checkbox grows with the text. */
+.thing {
+  min-height: 44px;
+}
+
+.tick {
+  flex: none;
+  width: 1.4em;
+  height: 1.4em;
+  margin: 0;
+  accent-color: var(--link);
+  cursor: pointer;
+}
+
+.tick:focus-visible {
+  outline: 3px solid #ea580c;
+  outline-offset: 3px;
+}
+
+.thing[aria-busy="true"] .tick { cursor: progress; }
+
 @media (forced-colors: active) {
   .paper, .track, .rowTrack, .pill { border: 1px solid CanvasText; }
   .fill, .rowFill { background: Highlight; }

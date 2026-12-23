@@ -3,19 +3,21 @@
 import Link from "next/link";
 import { useEffect, useRef, type CSSProperties } from "react";
 import { Icon } from "@/components/ui/Icon";
+import type { ListActions } from "@/lib/list-actions";
 import type { DetailActions } from "@/lib/plan-actions";
 import type { PlanDetailView } from "@/lib/plan-feed";
 import { PlanActions } from "./PlanActions";
+import { PlanListItems } from "./PlanListItems";
 import { PlanMark } from "./PlanMark";
 import s from "./plans.module.css";
 
 /**
  * One plan's details, beside the list or the fridge: what it is, the figure that matters and its bar, the facts behind
- * it, a pot's or bill's money actions when `actions` has them, a list's items and the latest entries. Everything else is
- * on the plan board, with the plan's history and receipts, which `board` links to. Opening a plan moves the focus to its
- * title, so a keyboard or screen reader carries on from there.
+ * it, a pot's or bill's money actions when `actions` has them, a list's items (to tick, add to and shop from when `list`
+ * has its shopping) and the latest entries. Everything else is on the plan board, with the plan's history and receipts,
+ * which `board` links to. Opening a plan moves the focus to its title, so a keyboard or screen reader carries on from there.
  */
-export function PlanDetail({ view, back, backLabel, board, group, actions = null }: {
+export function PlanDetail({ view, back, backLabel, board, group, actions = null, list = null }: {
   view: PlanDetailView;
   back: string;
   backLabel: string;
@@ -25,6 +27,8 @@ export function PlanDetail({ view, back, backLabel, board, group, actions = null
   group?: string;
   /** Its money actions, read just now as the caller, or why they can't be taken; none for a plan that takes none. */
   actions?: DetailActions;
+  /** A list's shopping, read just now as the caller, or why it can't be done; none for a closed list or any other plan. */
+  list?: ListActions;
 }) {
   const title = useRef<HTMLHeadingElement>(null);
   useEffect(() => title.current?.focus(), [view.planId]);
@@ -86,7 +90,10 @@ export function PlanDetail({ view, back, backLabel, board, group, actions = null
         <p role="note" className="panel p-4 text-sm font-semibold">{actions.notice}</p>
       ))}
 
-      {view.things !== null && (
+      {list !== null && "notice" in list && <p role="note" className="panel p-4 text-sm font-semibold">{list.notice}</p>}
+      {list !== null && "ctx" in list ? (
+        <PlanListItems key={`${list.ctx.groupId}:${list.ctx.planId}`} ctx={list.ctx} today={list.today} />
+      ) : view.things !== null && (
         <section aria-labelledby={`${headingId}-items`} className="space-y-2">
           <h3 id={`${headingId}-items`} className="font-bold">On the list</h3>
           {view.things.length === 0 ? (

@@ -71,6 +71,18 @@ const rentDetail = (over: Partial<PlanResourceDetail> = {}): PlanResourceDetail 
   activity: [event("e1", "bill", "m2", "2026-12-01", 500000), event("e2", "pay", "m1", "2026-12-20", 100000), event("e3", "claim", "m3", "2026-12-10")],
   ...over,
 });
+const BREAD = "b0000000-0000-4000-8000-000000000001";
+const MILK = "b0000000-0000-4000-8000-000000000002";
+/** The shopping list, one item got and one still to get. */
+const listDetail = () => rentDetail({
+  plan: shopping,
+  activity: [event("e4", "tick_item", "m2", "2026-12-21", 0, { itemId: SHOPPING })],
+  items: [
+    { id: MILK, text: "Milk", quantity: 2, estimatedPriceMinor: 3000, addedById: "m2", position: 2, ticked: false },
+    { id: BREAD, text: "Bread", quantity: null, estimatedPriceMinor: null, addedById: "m1", position: 1, ticked: true },
+  ],
+});
+const checkboxes = (markup: string) => [...markup.matchAll(/<input type="checkbox"[^>]*>/g)].map(([b]) => b.includes('checked=""'));
 const MEMBERS = [
   { id: "m1", displayName: "Thandi", userId: "u1", isPlaceholder: false, paymentDetails: "FNB 123456" },
   { id: "m2", displayName: "Sam", userId: "u2", isPlaceholder: false, paymentDetails: "Capitec 987654" },
@@ -393,6 +405,30 @@ describe("the Plans page", () => {
     expect(budget.markup).not.toMatch(/data-action=|data-plan-actions/);
   });
 
+  test("a list opens with its items to tick, a way to add one and Done shopping, from the list and its group just read; a closed one is only shown", async () => {
+    const routes = (data: PlanResourceDetail) => ({
+      ...mine,
+      "/groups/{groupId}/plans/{planId}": detailRoute({ [`${G1}/${SHOPPING}`]: { status: 200, data } }),
+      "/groups/{groupId}": { status: 200, data: FLAT },
+    });
+    const { markup, GET } = await page({ plan: SHOPPING }, routes(listDetail()));
+    expect(detailCalls(GET).map(([, o]) => o)).toEqual([{ params: { path: { groupId: G1, planId: SHOPPING } } }]);
+    expect(checkboxes(markup)).toEqual([true, false]);
+    expect(words(markup)).toContain("Bread");
+    expect(words(markup)).toContain("Milk × 2 · about R 30,00");
+    expect(markup).toContain("data-add-item");
+    expect(markup).toContain("data-list-checkout");
+    expect(markup.indexOf("data-list-items")).toBeLessThan(markup.indexOf("Latest"));
+    // Only words, figures and IDs reach the page: never who added what, payment details or the ledger's token.
+    expect(markup).not.toMatch(/FNB|Capitec|thandi@|addedById|Bearer/);
+    expect(markup).not.toContain("data-action=");
+
+    const closed = await page({ plan: SHOPPING }, routes({ ...listDetail(), plan: { ...shopping, closed: true } }));
+    const article = /<article\b.*<\/article>/s.exec(closed.markup)![0];
+    expect(article).not.toMatch(/<(input|form|button)\b/);
+    expect(words(article)).toContain("Bread");
+  });
+
   test("a plan that isn't yours, or isn't an ID, is not there: the ledger is never asked for it", async () => {
     for (const plan of [STRANGER, "rent", [RENT, POT]]) {
       const { markup, GET } = await page({ plan }, { ...mine, "/groups/{groupId}/plans/{planId}": { status: 200, data: rentDetail() } });
@@ -478,6 +514,22 @@ describe("the group's Plans tab", () => {
     expect(other.GET.mock.calls.filter(([p]) => p === "/groups/{groupId}/plans/{planId}").map(([, o]) => o)).toEqual([{ params: { path: { groupId: G1, planId: TRIP } } }]);
     expect(words(other.markup)).toContain(PLAN_MESSAGES.missing);
     expect(other.markup).not.toContain("Trip kitty");
+  });
+
+  test("a list opens beside the fridge with its items to tick, a way to add one and Done shopping, as on Plans", async () => {
+    const routes = { ...mine, "/groups/{groupId}/plans/{planId}": detailRoute({ [`${G1}/${SHOPPING}`]: { status: 200, data: listDetail() } }) };
+    const { markup } = await page({ plan: SHOPPING }, routes);
+    expect(markup).toMatch(/>Shopping<\/h2>/);
+    expect(checkboxes(markup)).toEqual([true, false]);
+    expect(markup).toContain("data-add-item");
+    expect(markup).toContain("data-list-checkout");
+    expect(anchors(markup).map((l) => l.href)).toEqual([`/groups/${G1}/planning`, `/groups/${G1}/planning?view=board`]);
+    expect(markup).not.toMatch(/FNB|Capitec|addedById/);
+    // A currency moved on: the list is shown, and says why it can't be changed here.
+    vi.mocked(loadGroup).mockResolvedValue({ ledger: fakeLedger(routes).client, group: { ...FLAT, baseCurrency: "USD" }, me: MEMBERS[0]!, nameOf: () => "" } as unknown as Awaited<ReturnType<typeof loadGroup>>);
+    const moved = html(await PlanningPage({ params: Promise.resolve({ id: G1 }), searchParams: Promise.resolve({ plan: SHOPPING }) }));
+    expect(words(moved)).toContain("This group's currency changed.");
+    expect(moved).not.toMatch(/<(input|form)\b/);
   });
 
   test("the board and the plan settings from before are still there, behind their own addresses", async () => {

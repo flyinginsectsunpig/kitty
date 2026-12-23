@@ -302,7 +302,7 @@ export async function readPlanDetail(client: LedgerClient, groupId: string, plan
 export type PlanDetailView = PlanRow & {
   facts: { label: string; value: string }[];
   /** A list's items in its order, or null for any other plan. */
-  things: { id: string; text: string; detail: string | null; ticked: boolean }[] | null;
+  things: ListThing[] | null;
   activity: { id: string; date: string; text: string; reversed: boolean }[];
   /** Set when some figures couldn't be converted into the group's currency. */
   incomplete: string | null;
@@ -391,17 +391,22 @@ function factsOf(plan: PlanResource, currency: string, people: People, today: st
   return facts.filter((f): f is [string, string] => typeof f[1] === "string" && f[1] !== "").map(([label, value]) => ({ label, value }));
 }
 
-function thingsOf(list: readonly ListItem[] | null | undefined, currency: string) {
+/** A list's items in its order, as words: never who added them. Shared with a list's own actions (list-actions.ts). */
+export function thingsOf(list: readonly ListItem[] | null | undefined, currency: string): ListThing[] {
   if (!Array.isArray(list)) return [];
   return [...list]
     .sort((a, b) => a.position - b.position)
     .map((i) => ({
       id: i.id,
       text: i.text.trim() || "Untitled item",
+      quantity: minor(i.quantity) && i.quantity > 1 ? i.quantity : null,
       detail: [minor(i.quantity) && i.quantity > 1 ? `× ${i.quantity}` : null, minor(i.estimatedPriceMinor) ? `about ${moneyText(i.estimatedPriceMinor, currency)}` : null].filter(Boolean).join(" · ") || null,
-      ticked: i.ticked,
+      ticked: i.ticked === true,
     }));
 }
+
+/** One item on a list: its words, how many when more than one, a rough price, and whether it's got. */
+export type ListThing = { id: string; text: string; quantity: number | null; detail: string | null; ticked: boolean };
 
 /** How many of a plan's latest entries its details show. */
 export const ACTIVITY_SHOWN = 10;

@@ -8,6 +8,7 @@ import { confirmPlanAction, reviewPlanAction } from "@/app/plans/money-actions";
 import { ActionForm, ActionReviewPanel, PlanActions } from "@/components/plans/PlanActions";
 import { PlanDetail } from "@/components/plans/PlanDetail";
 import { getLedger } from "@/lib/ledger";
+import { detailList } from "@/lib/list-actions";
 import {
   ACTION_MESSAGES as M, actionContext, actionReducer, actionsFor, detailActions, idleActions, newDraft, parseActionTicket, parseDraft, payDefault, reviewAction,
   sameRequest, sharePreview, type ActionCheck, type ActionContext, type ActionDraft, type ActionEvent, type ActionReview, type ActionState, type ActionTicket,
@@ -532,6 +533,17 @@ describe("on the page", () => {
     const moved = html(<PlanDetail {...props} actions={{ notice: M.currency }} />);
     expect(moved).toMatch(/<p role="note"[^>]*>This group&#x27;s currency changed/);
     expect(moved).not.toContain("data-plan-actions");
+  });
+
+  test("money actions and a list's shopping never meet: a list takes no money action, a pot or bill no list shopping", () => {
+    const shop = resource(POT, { kind: "list", title: "Weekly shop", itemCount: 0, itemsLeft: 0 });
+    expect(detailActions(G1, detail(shop, { items: [] }), FLAT, TODAY)).toBeNull();
+    expect(detailList(G1, detail(shop, { items: [] }), FLAT, [], TODAY)).toMatchObject({ ctx: { planId: POT } });
+    expect(detailList(G1, detail(rent), FLAT, [], TODAY)).toBeNull();
+    const view = planDetailView(detail(rent), { groupId: G1, groupName: "Flat 4B", needsYou: true, names: {}, today: TODAY, href: `/plans?plan=${BILL}` });
+    const markup = html(<PlanDetail view={view} back="/plans" backLabel="All plans" board="/b" actions={detailActions(G1, detail(rent), FLAT, TODAY)} list={null} />);
+    expect(markup).toContain("data-plan-actions");
+    expect(markup).not.toMatch(/data-list-items|data-list-checkout/);
   });
 
   test("a household's payment form: the amount labelled in its currency, who it's for as radio buttons, each person's shares and part", () => {
