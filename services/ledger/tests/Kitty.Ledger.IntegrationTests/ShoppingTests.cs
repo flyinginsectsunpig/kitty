@@ -250,6 +250,88 @@ public class ShoppingTests(LedgerApiFactory factory)
     }
 
     [Fact]
+    public async Task A_split_or_household_shops_expense_edits_and_deletes_as_any_other_while_its_checkout_stays_the_receipt()
+    {
+        var c = factory.NewUser("Coordinator");
+        var flatmate = factory.NewUser("Flatmate");
+        var g = (await c.CreateGroupAsync()).Id;
+        await flatmate.JoinAsync(c, g);
+        var (d, ticked, left) = await Shop(c, g);
+        var (list, me, them) = (d.Plan.Id, d.MeId, (await List(flatmate, g)).MeId);
+        string Expense(Guid id) => $"/groups/{g}/expenses/{id}";
+        PlanEventDto Receipt(PlanResourceDetailDto detail, Guid id) => detail.Activity.Single(e => e.Id == id);
+
+        var split = await Expect(Checkout(c, g, list, d.Version, "split", 1234, ticked, new Dictionary<Guid, long> { [me] = 1, [them] = 1 }));
+        var shop = split.Activity.First();
+        var bought = shop.SourceId!.Value;
+        // Anyone in the group corrects it as any expense, and deletes it: no planning entry has to be reversed first.
+        var edited = await flatmate.PutJsonAsync(Expense(bought), ExpenseData.Equal(bought, 1500, me, [me, them], on: Today, version: 1));
+        Assert.True(edited.StatusCode == HttpStatusCode.OK, await edited.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(1500L, (await edited.ReadAsync<ExpenseDto>()).AmountMinor);
+        Assert.Equal(HttpStatusCode.NoContent, (await c.DeleteAsync(Expense(bought), key: null)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await c.GetAsync(Expense(bought), Ct)).StatusCode);
+        // The checkout stays in the list's history as the shopper confirmed it.
+        var after = await Get(c, g, list);
+        Assert.Equal(("checkout", 1234L, (Guid?)bought, false), (Receipt(after, shop.Id).Action, Receipt(after, shop.Id).AmountMinor,
+            Receipt(after, shop.Id).SourceId, Receipt(after, shop.Id).Reversed));
+        Assert.Equal(left, after.Items!.Select(i => i.Id));
+
+        // A household shop tagged to a budget: the edit keeps the tag and the budget follows it, the delete takes it out.
+        await Legacy(c, g, "household");
+        var food = await NewBudget(c, g, "groceries");
+        var v = (await Expect(Tick(c, g, list, left[0], (await List(c, g)).Version))).Version;
+        var own = await Expect(Checkout(flatmate, g, list, v, "household", 2500, new[] { left[0] }, budget: food.Plan.Id));
+        var mine = own.Activity.First().SourceId!.Value;
+        var kept = await flatmate.PutJsonAsync(Expense(mine), ExpenseData.Equal(mine, 3000, them, [them], on: Today, version: 1));
+        Assert.True(kept.StatusCode == HttpStatusCode.OK, await kept.Content.ReadAsStringAsync(Ct));
+        Assert.Equal(3000L, (await Get(c, g, food.Plan.Id)).Plan.UsedMinor);
+        Assert.Equal(HttpStatusCode.NoContent, (await flatmate.DeleteAsync(Expense(mine), key: null)).StatusCode);
+        Assert.Equal(0L, (await Get(c, g, food.Plan.Id)).Plan.UsedMinor);
+        Assert.Equal(2500L, Receipt(await Get(c, g, list), own.Activity.First().Id).AmountMinor);
+
+        // A pot's spend and a bill's payment still hold theirs: reverse those on the plan first.
+        var pot = await NewPot(c, g);
+        await Contribute(c, g, pot.Plan.Id, 3000);
+        v = (await Expect(Tick(c, g, list, left[1], (await List(c, g)).Version))).Version;
+        await Expect(Checkout(c, g, list, v, "pot", 2500, new[] { left[1] }, pot: pot.Plan.Id));
+        var spent = (await Get(c, g, pot.Plan.Id)).Activity.First(e => e.Action == "spend").SourceId!.Value;
+        var bill = await NewBill(c, g);
+        var paid = (await Expect(c.PostJsonAsync($"{Plans(g)}/{bill.Plan.Id}/payments",
+            new PlanPaymentRequest(Guid.NewGuid(), (await List(c, g)).Version, 1000)))).Activity.First().SourceId!.Value;
+        foreach (var held in new[] { spent, paid })
+        {
+            var refused = await c.PutJsonAsync(Expense(held), ExpenseData.Equal(held, 100, me, [me], on: Today, version: 1));
+            Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+            Assert.Equal("linked_purchase", await refused.ReadCodeAsync());
+            var gone = await c.DeleteAsync(Expense(held), key: null);
+            Assert.Equal(HttpStatusCode.Conflict, gone.StatusCode);
+            Assert.Equal("linked_purchase", await gone.ReadCodeAsync());
+        }
+        Assert.Equal(2, await Read(db => db.Expenses.CountAsync(e => e.GroupId == g && e.DeletedAt == null, Ct)));
+    }
+
+    [Fact]
+    public async Task A_shop_takes_a_monthly_budget_from_an_earlier_month_and_counts_in_its_own_month_alone()
+    {
+        var c = factory.NewUser("Shopper");
+        var g = (await c.CreateGroupAsync()).Id;
+        var lastMonth = MonthStart.AddMonths(-1).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        var food = await NewBudget(c, g, "groceries", lastMonth);
+        var (d, ticked, _) = await Shop(c, g);
+        var done = await Expect(Checkout(c, g, d.Plan.Id, d.Version, "split", 1800, ticked, new Dictionary<Guid, long> { [d.MeId] = 1 },
+            budget: food.Plan.Id));
+        var expense = Assert.Single(await Read(db => db.Expenses.AsNoTracking().Where(e => e.GroupId == g).ToListAsync(Ct)));
+        Assert.Equal(((Guid?)food.Plan.Id, (Guid?)expense.Id), (expense.PlanId, done.Activity.First().SourceId));
+        Assert.Equal(1800L, (await Get(c, g, food.Plan.Id)).Plan.UsedMinor);
+        Assert.Equal(0L, (await Expect(c.GetAsync($"{Plans(g)}/{food.Plan.Id}?month={lastMonth}", Ct))).Plan.UsedMinor);
+        // The month it already covers can't take another for its category.
+        Assert.Equal(HttpStatusCode.BadRequest, await Status(c.PostJsonAsync(Plans(g), new
+        {
+            id = Guid.NewGuid(), version = done.Version, kind = "budget", title = "Food", category = "groceries", targetMinor = 5000L
+        })));
+    }
+
+    [Fact]
     public async Task A_refused_shop_changes_nothing_whatever_it_got_wrong()
     {
         var c = factory.NewUser("Shopper");
@@ -258,7 +340,8 @@ public class ShoppingTests(LedgerApiFactory factory)
         await friend.JoinAsync(c, g);
         var bill = await NewBill(c, g);
         var food = await NewBudget(c, g, "groceries");
-        var later = await NewBudget(c, g, "groceries", Today.AddMonths(1).ToString("yyyy-MM", CultureInfo.InvariantCulture));
+        // Groceries' monthly budget already recurs into next month, so the one starting then is another category's.
+        var later = await NewBudget(c, g, "transport", Today.AddMonths(1).ToString("yyyy-MM", CultureInfo.InvariantCulture));
         var closed = await NewBudget(c, g, "other");
         await Expect(c.PatchJsonAsync($"{Plans(g)}/{closed.Plan.Id}", new UpdatePlanRequest(Guid.NewGuid(), (await List(c, g)).Version, Closed: true)));
         var other = await Expect(Add(c, g, await NewList(c, g, "Other"), "Soap"));

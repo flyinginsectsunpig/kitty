@@ -56,6 +56,13 @@ export type PotPeopleView =
 
 const minor = (v: unknown): v is number => Number.isSafeInteger(v);
 
+/** Whether someone in the history has left the group: listed as former (DetailContext.formerIds), or not listed at all. */
+const formerIn = (ctx: DetailContext) => {
+  const gone = new Set(ctx.formerIds ?? []);
+  const listed = new Set(ctx.members.map((m) => m.id));
+  return (id: string) => gone.has(id) || !listed.has(id);
+};
+
 /** Money entries each kind of pot takes, by the ledger's rules; any other kind of entry there is one this can't account for. */
 const MONEY = {
   holder: ["deposit", "refund", "spend", "pledge"],
@@ -100,6 +107,7 @@ export function potFunds(ctx: DetailContext): PotFunds | { withheld: string } | 
   const holderId = custody === "holder" && typeof p.holderId === "string" && p.holderId !== "" ? p.holderId : null;
   if (custody === "holder" && holderId === null) return { withheld: POT_PEOPLE_MESSAGES.unknown };
   const withheld = { withheld: POT_PEOPLE_MESSAGES.withheld };
+  const former = formerIn(ctx);
 
   // Oldest first (the ledger lists newest first), so anyone no longer in the group is listed as they first appear.
   const tallies = new Map<string, Tally>();
@@ -139,7 +147,8 @@ export function potFunds(ctx: DetailContext): PotFunds | { withheld: string } | 
         tally(e.actorId).spent += amount;
         break;
       case "pledge":
-        tally(e.actorId).pledged += amount;
+        // A former member's promise no longer counts, as the ledger's pledged figure leaves it out.
+        if (!former(e.actorId)) tally(e.actorId).pledged += amount;
         break;
     }
   }
@@ -200,12 +209,12 @@ export function potPeople(ctx: DetailContext, money: PotMoney): PotPeopleView | 
     }
   };
 
-  const current = new Set(ctx.members.map((m) => m.id));
+  const former = formerIn(ctx);
   const nameOf = (id: string, name: string) => (id === ctx.meId ? "You" : name.trim() || "A member");
   const listed = [
-    ...ctx.members.map((m) => ({ id: m.id, name: nameOf(m.id, m.name), former: false })),
+    ...ctx.members.filter((m) => !former(m.id)).map((m) => ({ id: m.id, name: nameOf(m.id, m.name), former: false })),
     ...[...tallies.keys(), ...(holderId === null ? [] : [holderId])]
-      .filter((id, i, ids) => !current.has(id) && ids.indexOf(id) === i)
+      .filter((id, i, ids) => former(id) && ids.indexOf(id) === i)
       .map((id) => ({ id, name: POT_PEOPLE_MESSAGES.former, former: true })),
   ];
   // A closed pot asks nothing more of anyone.
@@ -245,7 +254,8 @@ export function potPeople(ctx: DetailContext, money: PotMoney): PotPeopleView | 
         return { id, name, former, lines, label: `${name}: ${lines.join(". ")}.` };
       });
 
-  const keeper = holderId === null ? null : holderId === ctx.meId ? "you" : ctx.members.find((m) => m.id === holderId)?.name.trim() || "a former member";
+  const keeper = holderId === null ? null : holderId === ctx.meId ? "you"
+    : (!former(holderId) && ctx.members.find((m) => m.id === holderId)?.name.trim()) || "a former member";
   const summary: Fact[] = empty
     ? []
     : [

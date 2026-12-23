@@ -66,7 +66,8 @@ describe("localUrl", () => {
 
   it("refuses production, look-alikes, credentials and other schemes", () => {
     const refused = [
-      "https://kitty-split.duckdns.org",
+      "https://kitty-split.example",
+      "http://kitty-split",
       "http://kitty.localhost.evil.example",
       "http://localhost.evil.example",
       "http://evil.example/?x=kitty.localhost",

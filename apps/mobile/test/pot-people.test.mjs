@@ -144,6 +144,54 @@ describe("a pot one holder keeps", () => {
   });
 });
 
+describe("members who have left", () => {
+  // The group still lists a removed member, with no account, as it lists a placeholder who never signed up.
+  const GRAN = id(0xd5);
+  const placeholder = (memberId, displayName) => ({ id: memberId, displayName, userId: null, isPlaceholder: true, paymentDetails: null });
+  const members = [member(ME, "Alice"), member(BOB, "Bob"), member(CAT, "Cat"), placeholder(GONE, "Dee"), placeholder(GRAN, "Gran")];
+  const kept = (over = {}) => held({ askPerMemberMinor: null, askLeftMinor: null, ...over });
+
+  test("a removed member's money stays as a former member's, their pledge no longer counts, and a placeholder stays by name", () => {
+    const history = [
+      event({ action: "deposit", actorId: ME, amountMinor: 1000, memberId: BOB }),
+      event({ action: "deposit", actorId: GONE, amountMinor: 500, memberId: BOB }),
+      event({ action: "pledge", actorId: GONE, amountMinor: 3000 }),
+      event({ action: "pledge", actorId: CAT, amountMinor: 2000 }),
+    ];
+    // The ledger's pledged figure leaves the removed member's pledge out.
+    const ctx = context(kept({ usedMinor: 1500, remainingMinor: 1198500, pledgedMinor: 2000 }), history, { members });
+    assert.deepEqual(ctx.formerIds, [GONE]);
+    const view = potPeople(ctx, money);
+    assert.equal(view.kind, "breakdown");
+    assert.deepEqual(peopleOf(view), [
+      ["You", "Put in R 10,00"], ["Bob", "Holds the R 15,00 in the pot"], ["Cat", "Pledged R 20,00: a promise, not money in the pot"],
+      ["Gran", "Nothing put in yet"], [POT_PEOPLE_MESSAGES.former, "Put in R 5,00"],
+    ]);
+    assert.deepEqual(view.people.map((p) => [p.id, p.former]), [[ME, false], [BOB, false], [CAT, false], [GRAN, false], [GONE, true]]);
+    assert.equal(potFunds(ctx).totals.pledged, 2000);
+    // Counting it, as a ledger that still did would, no longer adds up.
+    assert.deepEqual(potPeople(context(kept({ usedMinor: 1500, remainingMinor: 1198500, pledgedMinor: 5000 }), history, { members }), money), WITHHELD);
+  });
+
+  test("a removed member who only pledged isn't listed at all", () => {
+    const view = potPeople(context(kept({ usedMinor: 1000, remainingMinor: 1199000 }), [
+      event({ action: "deposit", actorId: ME, amountMinor: 1000, memberId: BOB }),
+      event({ action: "pledge", actorId: GONE, amountMinor: 3000 }),
+    ], { members }), money);
+    assert.deepEqual(view.people.map((p) => p.id), [ME, BOB, CAT, GRAN]);
+  });
+
+  test("a removed holder is said as a former member, though the group still lists their name", () => {
+    const ctx = context(kept({ holderId: GONE, usedMinor: 1000, remainingMinor: 1199000 }),
+      [event({ action: "deposit", actorId: ME, amountMinor: 1000, memberId: GONE })], { members });
+    assert.deepEqual(ctx.formerIds, [GONE]);
+    const view = potPeople(ctx, money);
+    assert.deepEqual(summaryOf(view).at(-1), ["Held now, by a former member", "R 10,00"]);
+    assert.deepEqual(peopleOf(view).at(-1), [POT_PEOPLE_MESSAGES.former, "Holds the R 10,00 in the pot"]);
+    assert.ok(!peopleOf(view).some(([name]) => name === "Dee"));
+  });
+});
+
 describe("a pot each person keeps their own part of", () => {
   test("each person's net in, spending and what they hold, summing to what's in; an ask isn't broken down", () => {
     const view = potPeople(context(pot({ usedMinor: 640000, remainingMinor: 560000, askPerMemberMinor: 100000, askLeftMinor: 100000 }), [

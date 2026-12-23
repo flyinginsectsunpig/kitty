@@ -122,7 +122,7 @@ public static class PlanningEndpoints
         var tagged = month.Where(t => t.PlanId is { } id && budgets.Contains(id)).GroupBy(t => t.PlanId!.Value)
             .ToDictionary(g => g.Key, g => g.Sum(t => t.Amount));
         // An until budget counts its tagged spending on every date up to and including its end, whatever the month.
-        var until = board.Items.Where(i => i.Kind == "budget" && i.BudgetPeriod == BudgetPeriods.Until && Shown(i, first))
+        var until = board.Items.Where(i => i.Kind == "budget" && i.BudgetPeriod == BudgetPeriods.Until && Shown(i, first, board))
             .ToDictionary(i => i.Id, i => i.BudgetEndsOn!.Value);
         var spent = new Dictionary<Guid, long>();
         var missing = month.Sum(t => t.Missing);
@@ -145,13 +145,14 @@ public static class PlanningEndpoints
         var active = board.Events.Where(e => !e.Reversed).ToLookup(e => e.ItemId);
         var outflows = board.Events.Where(e => !e.Reversed && e.Action is "pay" or "spend" && e.ExpenseId == null &&
             e.Date >= first && e.Date < end).GroupBy(e => categories[e.ItemId!.Value]).ToDictionary(g => g.Key, g => g.Sum(e => e.AmountMinor));
-        var items = board.Items.Where(i => Shown(i, first) && !hidden.Contains(i.Id))
+        var items = board.Items.Where(i => Shown(i, first, board) && !hidden.Contains(i.Id))
             .OrderBy(i => i.DueOn ?? DateOnly.MaxValue).ThenBy(i => i.Id).Select(i =>
         {
             var (used, remaining) = Amounts(i, active[i.Id]);
             if (i.Kind == "budget")
             {
-                // Monthly: the month's untagged category spending, pooled outflows and anything tagged to it. Until: its tagged spending.
+                // Monthly: the shown month's untagged category spending, pooled outflows and anything tagged to it, so every
+                // month it recurs starts again from nothing. Until: its tagged spending.
                 used = i.BudgetPeriod == BudgetPeriods.Until ? spent.GetValueOrDefault(i.Id)
                     : totals.GetValueOrDefault(i.Category) + outflows.GetValueOrDefault(i.Category) + tagged.GetValueOrDefault(i.Id);
                 remaining = FinanceRules.BudgetLeft(i.AmountMinor, used);
@@ -168,9 +169,40 @@ public static class PlanningEndpoints
             group.Members.Where(m => m.FormerUserId != null).Select(m => m.Id).ToArray(), missing);
     }
 
-    /// <summary>A monthly budget shows in its own month; an until budget from its first month through the month it ends.</summary>
-    internal static bool Shown(PlanRecord i, DateOnly first) => i.Kind != "budget" ||
-        (i.BudgetPeriod == BudgetPeriods.Until ? i.DueOn <= first && i.BudgetEndsOn >= first : i.DueOn == first);
+    /// <summary>Only a budget belongs to some months and not others: those <see cref="Months"/> gives it.</summary>
+    internal static bool Shown(PlanRecord i, DateOnly first, PlanBoard board) =>
+        i.Kind != "budget" || Covers(i, board.Items, board.Events, first);
+
+    /// <summary>Whether a budget's months include the one <paramref name="day"/> falls in.</summary>
+    internal static bool Covers(PlanRecord budget, IEnumerable<PlanRecord> items, IEnumerable<PlanEntry> events, DateOnly day)
+    {
+        var (start, end) = Months(budget, items, events);
+        var month = new DateOnly(day.Year, day.Month, 1);
+        return start <= month && (end is not { } e || month < e);
+    }
+
+    /// <summary>
+    /// The first month of a budget and the month it stops before (null: it keeps going). An until budget runs through the
+    /// month it ends. A monthly one recurs, each month's spending its own, until a later monthly budget for its category
+    /// takes over (so groups that made one each month keep them apart) or, once closed, through the month it was closed.
+    /// <paramref name="items"/> are its board's plans and <paramref name="events"/> its board's entries.
+    /// </summary>
+    internal static (DateOnly Start, DateOnly? End) Months(PlanRecord budget, IEnumerable<PlanRecord> items, IEnumerable<PlanEntry> events)
+    {
+        var start = budget.DueOn!.Value;
+        if (budget.BudgetPeriod == BudgetPeriods.Until)
+            return (start, new DateOnly(budget.BudgetEndsOn!.Value.Year, budget.BudgetEndsOn.Value.Month, 1).AddMonths(1));
+        var end = items.Where(o => o.Kind == "budget" && o.BudgetPeriod != BudgetPeriods.Until && o.Category == budget.Category &&
+            o.DueOn > start).Min(o => o.DueOn);
+        if (budget.Cancelled && events.Where(e => e.ItemId == budget.Id && e.Action == "cancel" && !e.Reversed)
+                .Select(e => (DateOnly?)new DateOnly(e.Date.Year, e.Date.Month, 1).AddMonths(1)).Min() is { } closed)
+        {
+            // Closed before its first month came, it still keeps that one month.
+            var after = closed > start ? closed : start.AddMonths(1);
+            if (end is null || after < end) end = after;
+        }
+        return (start, end);
+    }
 
     internal static (long Used, long Remaining) Amounts(PlanRecord i, IEnumerable<PlanEntry> entries)
     {

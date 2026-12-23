@@ -135,6 +135,48 @@ public class PlanningTests(LedgerApiFactory factory)
     }
 
     [Fact]
+    public async Task A_member_who_owes_or_is_owed_in_any_currency_is_removed_only_once_settled()
+    {
+        var c = factory.NewUser("Coordinator");
+        var other = factory.NewUser("Flatmate");
+        var g = (await c.CreateGroupAsync()).Id;
+        await other.JoinAsync(c, g);
+        var p = await Run(c, g, Cmd(await Read(c, g), "household"));
+        var (me, member) = (p.MeId, (await Read(other, g)).MeId);
+        // They owe R200 worth of euros and are owed R200: square once converted, but not in either currency.
+        await c.SpendAsync(g, 2000, me, [me, member], "Museum", new(2026, 12, 2), currency: "EUR", fxRate: "20");
+        await other.SpendAsync(g, 40000, member, [me, member], "Groceries", new(2026, 12, 3));
+        var balances = await (await c.GetAsync($"/groups/{g}/balances", Ct)).ReadAsync<BalancesDto>();
+        Assert.Equal(0, balances.Converted!.Members.Single(m => m.MemberId == member).NetMinor);
+
+        async Task<string> Refused()
+        {
+            var r = await c.PostJsonAsync(Path(g), Cmd(await Read(c, g), "remove") with { MemberId = member });
+            var body = await r.Content.ReadAsStringAsync(Ct);
+            Assert.True(r.StatusCode == HttpStatusCode.BadRequest, r.StatusCode + " " + body);
+            // Refused before anything changed: still a member, still reading the plan.
+            Assert.Empty((await Read(c, g)).RemovedIds);
+            Assert.Equal(HttpStatusCode.OK, (await other.GetAsync(Path(g), Ct)).StatusCode);
+            return body;
+        }
+        var both = await Refused();
+        Assert.Contains("EUR, ZAR", both);
+
+        (await other.PostJsonAsync($"/groups/{g}/settlements", new
+        {
+            id = Guid.NewGuid(), fromMemberId = member, toMemberId = me, currency = "EUR", amountMinor = 1000, fxRate = "20",
+        })).EnsureSuccessStatusCode();
+        var owed = await Refused();
+        Assert.Contains("in ZAR", owed);
+        Assert.DoesNotContain("EUR", owed);
+
+        (await c.SettleAsync(g, me, member, 20000)).EnsureSuccessStatusCode();
+        p = await Run(c, g, Cmd(await Read(c, g), "remove") with { MemberId = member });
+        Assert.Contains(member, p.RemovedIds);
+        Assert.Equal(HttpStatusCode.NotFound, (await other.GetAsync(Path(g), Ct)).StatusCode);
+    }
+
+    [Fact]
     public async Task Monthly_occurrences_do_not_post_expenses_or_duplicate_reminders()
     {
         var c = factory.NewUser("Calendar");

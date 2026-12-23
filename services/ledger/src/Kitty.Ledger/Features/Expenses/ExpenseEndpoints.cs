@@ -80,8 +80,7 @@ public static class ExpenseEndpoints
         var caller = GroupMemberFilter.CallerMember(http);
         var expense = await db.Expenses.SingleOrDefaultAsync(x => x.Id == expenseId && x.GroupId == groupId && x.DeletedAt == null, ct);
         if (expense is null) return ApiError.NotFound();
-        if (await db.PlanEntries.AnyAsync(e => e.ExpenseId == expenseId && !e.Reversed, ct))
-            return ApiError.Conflict("linked_purchase", "Reverse the planning entry before changing this expense.");
+        if (await PlanHoldsAsync(db, expenseId, ct)) return LinkedPurchase();
         if (expense.SplitMethod == SplitMethod.Itemized)
             return ApiError.Conflict(ErrorCodes.EditInTable, "This expense was split at the table. Delete it and split the bill again.");
         if (body.Version is null) return ApiError.Validation("version is required when updating an expense.");
@@ -141,8 +140,7 @@ public static class ExpenseEndpoints
         var caller = GroupMemberFilter.CallerMember(http);
         var expense = await db.Expenses.SingleOrDefaultAsync(x => x.Id == expenseId && x.GroupId == groupId && x.DeletedAt == null, ct);
         if (expense is null) return ApiError.NotFound();
-        if (await db.PlanEntries.AnyAsync(e => e.ExpenseId == expenseId && !e.Reversed, ct))
-            return ApiError.Conflict("linked_purchase", "Reverse the planning entry before changing this expense.");
+        if (await PlanHoldsAsync(db, expenseId, ct)) return LinkedPurchase();
 
         var before = expense.ToDto();
         expense.Version++;
@@ -185,6 +183,16 @@ public static class ExpenseEndpoints
         return ExpenseValidator.Validate(body, memberIds.ToHashSet());
     }
 
+    /// <summary>
+    /// Whether a plan still accounts for the expense: a bill's payment or link, or a pot's spend, each reversed on the plan
+    /// first. A list's checkout only records the shop: its expense is an ordinary one, while the checkout stays as the receipt.
+    /// </summary>
+    private static Task<bool> PlanHoldsAsync(LedgerDbContext db, Guid expenseId, CancellationToken ct) =>
+        db.PlanEntries.AnyAsync(e => e.ExpenseId == expenseId && !e.Reversed && e.Action != "checkout", ct);
+
+    private static IResult LinkedPurchase() =>
+        ApiError.Conflict("linked_purchase", "Reverse the planning entry before changing this expense.");
+
     private const string PlanTagInvalid = "plan_tag_invalid";
 
     private static IResult BothPlanFields() =>
@@ -205,9 +213,11 @@ public static class ExpenseEndpoints
         if (plan is not { Kind: "budget", DueOn: { } start })
             return ApiError.BadRequest(PlanTagInvalid, "Tag the expense with a budget in this group.");
         if (plan.Cancelled) return ApiError.Conflict("plan_changed", "That budget was closed. Refresh the plan and choose another.");
+        // A monthly budget takes every month it recurs in, up to a later one for its category; being open, it has no close.
         var covered = plan.BudgetPeriod == BudgetPeriods.Until
             ? occurredOn <= plan.BudgetEndsOn
-            : occurredOn >= start && occurredOn < start.AddMonths(1);
+            : PlanningEndpoints.Covers(plan, await db.PlanRecords.AsNoTracking().Where(p => p.GroupId == groupId &&
+                p.Kind == "budget" && p.Category == plan.Category && p.DueOn > start).ToListAsync(ct), [], occurredOn);
         return covered ? null : ApiError.BadRequest(PlanTagInvalid, "That budget doesn't cover the expense's date.");
     }
 

@@ -66,7 +66,7 @@ public static class PlanResources
         var view = await PlanningEndpoints.ViewAsync(db, loaded.Group, loaded.Board, caller.Member.Id, first, true, ct);
         await tx.CommitAsync(ct);
         return Results.Ok(new PlanResourceListDto(view.Version, view.Currency, view.Month, view.Household, view.CoordinatorId,
-            view.MeId, view.Items.Select(i => Resource(i, loaded.Board, view.MeId)).ToArray(), view.MissingRates));
+            view.MeId, view.Items.Select(i => Resource(i, loaded.Board, view)).ToArray(), view.MissingRates));
     }
 
     private static async Task<IResult> GetAsync(Guid groupId, Guid planId, string? month, LedgerDbContext db, HttpContext http,
@@ -204,9 +204,11 @@ public static class PlanResources
     {
         if (board.Items.SingleOrDefault(i => i.Id == planId) is not { } item) return null;
         // A budget has figures only for the months it covers: before them show its first month, after them its last.
-        if (!PlanningEndpoints.Shown(item, first))
-            first = item.BudgetPeriod == BudgetPeriods.Until && item.BudgetEndsOn is { } ends && first > ends
-                ? new DateOnly(ends.Year, ends.Month, 1) : item.DueOn!.Value;
+        if (!PlanningEndpoints.Shown(item, first, board))
+        {
+            var (start, end) = PlanningEndpoints.Months(item, board.Items, board.Events);
+            first = first < start ? start : end!.Value.AddMonths(-1);
+        }
         var view = await PlanningEndpoints.ViewAsync(db, group, board, me, first, true, ct);
         var plan = view.Items.Single(i => i.Id == planId);
         // A list shows its items in list order; no other plan has any.
@@ -214,12 +216,14 @@ public static class PlanResources
             ? board.ListItems.Where(i => i.PlanId == planId).OrderBy(i => i.Position).ThenBy(i => i.Id)
                 .Select(i => new ListItemDto(i.Id, i.Text, i.Quantity, i.EstimatedPriceMinor, i.AddedById, i.Position, i.Ticked)).ToArray()
             : null;
-        return new PlanResourceDetailDto(view.Version, view.Currency, view.Month, view.MeId, Resource(plan, board, me),
+        return new PlanResourceDetailDto(view.Version, view.Currency, view.Month, view.MeId, Resource(plan, board, view),
             view.Activity.Where(e => e.ItemId == planId).ToArray(), view.MissingRates, items);
     }
 
-    private static PlanResourceDto Resource(PlanItemDto i, PlanBoard board, Guid me)
+    /// <summary>One plan of <paramref name="view"/>, for its caller; former members' pledges no longer count, their money still does.</summary>
+    private static PlanResourceDto Resource(PlanItemDto i, PlanBoard board, PlanDto view)
     {
+        var me = view.MeId;
         var entries = board.Events.Where(e => e.ItemId == i.Id && !e.Reversed).ToList();
         var targetless = i.Kind == "list" || i.Kind == "collection" && i.AmountMinor == 0;
         // Only a list has items: how many, and how many are still to get.
@@ -232,7 +236,7 @@ public static class PlanResources
             i.Title, i.Category, targetless ? null : i.AmountMinor, i.UsedMinor, targetless ? null : i.RemainingMinor, i.DueOn,
             i.Monthly, i.Estimated, i.ClaimedBy, i.HolderId, i.Closed,
             i.Kind switch { "goal" => PotCustody.Members, "collection" => PotCustody.Holder, _ => null },
-            entries.Where(e => e.Action == "pledge").Sum(e => e.AmountMinor), i.AskPerMemberMinor,
+            entries.Where(e => e.Action == "pledge" && !view.RemovedIds.Contains(e.ActorId)).Sum(e => e.AmountMinor), i.AskPerMemberMinor,
             // Only money the caller actually put in, less what came back to them, meets an ask; pledges never do.
             i.AskPerMemberMinor is { } ask ? Math.Max(0, ask - PlanWriter.Credited(entries, me)) : null,
             i.BudgetPeriod, i.BudgetEndsOn, items?.Count, items?.Count(x => !x.Ticked));
@@ -273,7 +277,7 @@ public static class PlanResources
             var view = await PlanningEndpoints.ViewAsync(db, group, board, me, first, true, ct);
             foreach (var item in view.Items.Where(i => !i.Closed))
             {
-                var plan = Resource(item, board, me);
+                var plan = Resource(item, board, view);
                 mine.Add(new MyPlanDto(group.Id, group.Name, group.Kind, view.Currency, plan, NeedsYou(plan, me, today)));
             }
         }

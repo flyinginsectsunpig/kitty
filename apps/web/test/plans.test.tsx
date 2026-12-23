@@ -12,7 +12,7 @@ import { PlanList } from "@/components/plans/Plans";
 import { loadGroup } from "@/lib/group-context";
 import { getLedger } from "@/lib/ledger";
 import {
-  ACTIVITY_SHOWN, allRows, cleanPlans, fridgeOrder, groupRows, PLAN_MESSAGES, planDetailView, planQuery, readMyPlans, readPlanDetail, splitFeed,
+  ACTIVITY_SHOWN, allRows, cleanPlans, fridgeOrder, groupRows, localDay, PLAN_MESSAGES, planDetailView, planQuery, readMyPlans, readPlanDetail, splitFeed,
 } from "@/lib/plan-feed";
 
 vi.mock("@/auth/sign-out", () => ({ signOutEverywhere: vi.fn() }));
@@ -110,9 +110,31 @@ const anchors = (markup: string) =>
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2026, 11, 22, 12));
+  // Midday in South Africa, as an instant, so the day is the same whatever zone the tests run in.
+  vi.setSystemTime(new Date("2026-12-22T10:00:00Z"));
 });
 afterEach(() => vi.useRealTimers());
+
+describe("the server's planning day", () => {
+  test("turns over at midnight in South Africa, not at midnight UTC or wherever the server is", () => {
+    expect(localDay(new Date("2026-12-22T21:59:59.999Z"))).toBe("2026-12-22");
+    expect(localDay(new Date("2026-12-22T22:00:00Z"))).toBe("2026-12-23");
+    // Just after midnight UTC it has long been tomorrow in South Africa; just before midnight there, still today.
+    expect(localDay(new Date("2026-12-23T00:30:00Z"))).toBe("2026-12-23");
+    expect(localDay(new Date("2026-12-31T22:00:00Z"))).toBe("2027-01-01");
+    expect(localDay(new Date("2028-02-28T22:00:00Z"))).toBe("2028-02-29");
+  });
+
+  test("a UTC container reads the South African day at midnight there", async () => {
+    vi.setSystemTime(new Date("2026-12-22T22:00:00Z"));
+    expect(localDay(new Date())).toBe("2026-12-23");
+    // The Plans page dates its rows by that day: a bill due on the 23rd is now due today, not tomorrow.
+    vi.mocked(getLedger).mockResolvedValue(fakeLedger({ "/me/plans": { status: 200, data: PLANS } }).client);
+    const markup = html(await PlansPage({ searchParams: Promise.resolve({}) }));
+    expect(words(markup)).toContain("Due today");
+    expect(words(markup)).not.toContain("Due tomorrow");
+  });
+});
 
 describe("the plans feed", () => {
   test("Needs you, then On track, each in the ledger's order and its own group's currency, never added up", () => {

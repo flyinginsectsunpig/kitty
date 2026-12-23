@@ -1,11 +1,12 @@
 import { act, renderHook } from "@testing-library/react-native";
 import { AppState, type AppStateStatus } from "react-native";
 import { config } from "../src/config";
-import { useLivePlan } from "../src/hooks/useLivePlan";
+import { MAX_QUICK_RENEWALS, RENEW_AFTER_MS, useLivePlan } from "../src/hooks/useLivePlan";
 
-// The signed-in member's token, one function for the whole session as AuthProvider gives it.
+// The signed-in member's token, one function for the whole session as AuthProvider gives it; each ask is a new token.
 jest.mock("../src/auth/AuthProvider", () => {
-  const getAccessToken = async () => "token";
+  let issued = 0;
+  const getAccessToken = async () => `token-${++issued}`;
   return { useAuth: () => ({ getAccessToken }) };
 });
 
@@ -14,6 +15,7 @@ jest.mock("../src/auth/AuthProvider", () => {
  * as SignalR logs it); stop() during a start reports "Failed to start the HttpConnection before stop() was called." to the
  * connection's logger and refuses the start, as SignalR does. Each join waits for `answer`; `drop` loses the connection
  * (what's out is cancelled, and it's reconnecting), `back` reconnects it and `giveUp` ends SignalR's reconnecting.
+ * `expire` is the hub closing it cleanly when the token runs out: no error, and SignalR doesn't reconnect after it.
  */
 jest.mock("@microsoft/signalr", () => {
   const names = ["Trace", "Debug", "Information", "Warning", "Error", "Critical", "None"];
@@ -24,15 +26,20 @@ jest.mock("@microsoft/signalr", () => {
   class Connection {
     url = "";
     logger: { log(level: number, message: string): void } = { log: () => {} };
+    tokenFactory: () => Promise<string> = async () => "";
+    /** The token this connection's start asked for, as SignalR asks for one when negotiating. */
+    token: string | null = null;
     state = "Disconnected";
     stops = 0;
     joins: { resolve: () => void; reject: (e: Error) => void; groupId: unknown }[] = [];
     private starting: { resolve: () => void; reject: (e: Error) => void } | null = null;
     private handlers = new Map<string, (...args: any[]) => void>();
+    private reconnecting: (() => void)[] = [];
     private reconnected: (() => void)[] = [];
-    private closed: (() => void)[] = [];
+    private closed: ((error?: Error) => void)[] = [];
     start() {
       this.state = "Connecting";
+      void this.tokenFactory().then((t) => (this.token = t), () => undefined);
       return new Promise<void>((resolve, reject) => (this.starting = { resolve, reject }));
     }
     open() {
@@ -72,14 +79,27 @@ jest.mock("@microsoft/signalr", () => {
     drop() {
       this.state = "Reconnecting";
       this.cancel();
+      this.reconnecting.forEach((cb) => cb());
     }
     back() {
       this.state = "Connected";
       this.reconnected.forEach((cb) => cb());
     }
     giveUp() {
+      // SignalR's own give-up closes with no error, like the hub's clean close: only its reconnecting tells them apart.
       this.state = "Disconnected";
       this.closed.forEach((cb) => cb());
+    }
+    expire() {
+      this.state = "Disconnected";
+      this.cancel();
+      this.closed.forEach((cb) => cb());
+    }
+    /** The connection lost for good with an error, as a transport failing without automatic reconnect reports it. */
+    breakWith(why: string) {
+      this.state = "Disconnected";
+      this.cancel();
+      this.closed.forEach((cb) => cb(new Error(why)));
     }
     emit(event: string, payload: unknown) {
       this.handlers.get(event)?.(payload);
@@ -87,10 +107,13 @@ jest.mock("@microsoft/signalr", () => {
     on(event: string, cb: (payload: unknown) => void) {
       this.handlers.set(event, cb);
     }
+    onreconnecting(cb: () => void) {
+      this.reconnecting.push(cb);
+    }
     onreconnected(cb: () => void) {
       this.reconnected.push(cb);
     }
-    onclose(cb: () => void) {
+    onclose(cb: (error?: Error) => void) {
       this.closed.push(cb);
     }
     private settleStart() {
@@ -105,8 +128,10 @@ jest.mock("@microsoft/signalr", () => {
   class HubConnectionBuilder {
     private url = "";
     private logger: Connection["logger"] | null = null;
-    withUrl(url: string) {
+    private tokenFactory: Connection["tokenFactory"] | null = null;
+    withUrl(url: string, options?: { accessTokenFactory?: Connection["tokenFactory"] }) {
       this.url = url;
+      this.tokenFactory = options?.accessTokenFactory ?? null;
       return this;
     }
     withAutomaticReconnect() {
@@ -120,6 +145,7 @@ jest.mock("@microsoft/signalr", () => {
       const c = new Connection();
       c.url = this.url;
       if (this.logger) c.logger = this.logger;
+      if (this.tokenFactory) c.tokenFactory = this.tokenFactory;
       connections.push(c);
       return c;
     }
@@ -128,9 +154,9 @@ jest.mock("@microsoft/signalr", () => {
 });
 
 type Hub = {
-  url: string; state: string; stops: number; joins: { groupId: unknown }[]; logger: { log(level: number, message: string): void };
+  url: string; token: string | null; state: string; stops: number; joins: { groupId: unknown }[]; logger: { log(level: number, message: string): void };
   open(): void; fail(why?: string): void; answer(n: number, joined: boolean): void; drop(): void; back(): void; giveUp(): void;
-  emit(event: string, payload: unknown): void;
+  expire(): void; breakWith(why: string): void; emit(event: string, payload: unknown): void;
 };
 const hub = jest.requireMock("@microsoft/signalr") as { connections: Hub[] };
 const network = jest.requireMock("expo-network");
@@ -447,5 +473,113 @@ describe("waking", () => {
     await step(() => view.result.current.reconnect());
     expect(hub.connections).toHaveLength(2);
     expect(hub.connections[0]!.state).toBe("Disconnected");
+  });
+});
+
+describe("the hub closing it when the token expires", () => {
+  let now: number;
+  beforeEach(() => {
+    now = 1_000_000;
+    jest.spyOn(Date, "now").mockImplementation(() => now);
+  });
+  /** Opens and joins the latest connection, then keeps it live for `ms`. */
+  const liveFor = async (latest: () => Hub, ms: number) => {
+    const c = latest();
+    await step(() => c.open());
+    await step(() => c.answer(c.joins.length - 1, true));
+    now += ms;
+    return c;
+  };
+
+  test("closed cleanly after a live while: a new connection at once, with a fresh token, that joins and catches up", async () => {
+    const { onChange, status, latest } = await live();
+    const first = await liveFor(latest, 5 * 60_000);
+    await step(() => first.expire());
+    expect(hub.connections).toHaveLength(2);
+    expect(status()).toBe("connecting"); // never a flash of offline
+    const next = latest();
+    expect(first.token).toMatch(/^token-\d+$/);
+    expect(next.token).toMatch(/^token-\d+$/);
+    expect(next.token).not.toBe(first.token);
+    await step(() => next.open());
+    expect(next.joins.map((j) => j.groupId)).toEqual([G]);
+    await step(() => next.answer(0, true));
+    expect(status()).toBe("live");
+    expect(onChange.mock.calls).toEqual([[null], [null]]); // caught up on what the gap may have missed
+    expect(logged()).toEqual([]);
+  });
+
+  test("renews every time the token runs out, however long the screen stays open", async () => {
+    const { status, latest } = await live();
+    for (let n = 0; n < 2 * MAX_QUICK_RENEWALS + 2; n++) {
+      const c = await liveFor(latest, RENEW_AFTER_MS);
+      await step(() => c.expire());
+    }
+    expect(hub.connections).toHaveLength(2 * MAX_QUICK_RENEWALS + 3);
+    expect(status()).toBe("connecting");
+  });
+
+  test("a hub that keeps closing at once gets a bounded number of tries, then offline until someone wakes it", async () => {
+    const { status, latest } = await live();
+    for (let n = 0; n <= MAX_QUICK_RENEWALS; n++) {
+      const c = await liveFor(latest, RENEW_AFTER_MS - 1);
+      await step(() => c.expire());
+    }
+    expect(hub.connections).toHaveLength(MAX_QUICK_RENEWALS + 1);
+    expect(status()).toBe("offline");
+    await wakeNetwork();
+    expect(hub.connections).toHaveLength(MAX_QUICK_RENEWALS + 2);
+    // Waking gave its tries back; a close before it ever joined counts as a quick one.
+    await step(() => latest().open());
+    await step(() => latest().expire());
+    expect(hub.connections).toHaveLength(MAX_QUICK_RENEWALS + 3);
+    expect(status()).toBe("connecting");
+  });
+
+  test("never renews after SignalR gives up, an error close, a refusal or leaving", async () => {
+    const gaveUp = await live();
+    const a = await liveFor(gaveUp.latest, 5 * 60_000);
+    await step(() => a.drop());
+    await step(() => a.giveUp());
+    expect(gaveUp.status()).toBe("offline");
+    await gaveUp.view.unmount();
+
+    const broke = await live();
+    const b = await liveFor(broke.latest, 5 * 60_000);
+    await step(() => b.breakWith("WebSocket closed with status code: 1006 ()."));
+    expect(broke.status()).toBe("offline");
+    await broke.view.unmount();
+
+    const refused = await live();
+    const c = refused.latest();
+    await step(() => c.open());
+    await step(() => c.answer(0, false));
+    expect(refused.status()).toBe("offline");
+    await refused.view.unmount();
+
+    const left = await live();
+    const d = await liveFor(left.latest, 5 * 60_000);
+    await left.view.unmount();
+    await step(() => {});
+    expect(d.stops).toBe(1);
+    expect(hub.connections).toHaveLength(4); // one each, and nothing after
+    expect(left.onChange.mock.calls).toEqual([[null]]);
+    expect(logged()).toEqual([]);
+  });
+
+  test("left while renewing: the new connection is stopped at once and nothing from either reaches the screen", async () => {
+    const { onChange, view, latest } = await live();
+    const first = await liveFor(latest, 5 * 60_000);
+    await step(() => first.expire());
+    const next = latest();
+    onChange.mockClear();
+    await view.unmount();
+    await step(() => {});
+    expect(next.stops).toBe(1);
+    expect(next.state).toBe("Disconnected");
+    await step(() => next.emit("PlanChanged", { groupId: G, version: 3 }));
+    expect(hub.connections).toHaveLength(2);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(logged()).toEqual([]);
   });
 });

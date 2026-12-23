@@ -24,11 +24,48 @@ def test_local_run_always_tears_down():
     assert "kitty-e2e_default" in run  # k6 joins the E2E stack's network, nothing else
 
 
+# Hosts no deployment can answer on: loopback, *.localhost, and the names RFC 2606 reserves for documentation and tests.
+_SAFE_HOST = re.compile(
+    r"localhost|[a-z0-9.-]+\.localhost|\[::1\]|127(?:\.\d{1,3}){3}|[a-z0-9.-]+\.(?:example|invalid|test)"
+)
+_HTTPS_HOST = re.compile(r"https://([^/?#\s\"'`]*)", re.IGNORECASE)
+
+
+def target_problems(text: str, is_test: bool) -> list[str]:
+    """Why a file under load/ could aim at a real deployment. Scripts never use https; a guard's own tests may, but only
+    to show it refusing or accepting a host no deployment can answer on."""
+    problems = ["names the production DNS provider"] if "duckdns" in text.lower() else []
+    for authority in _HTTPS_HOST.findall(text):
+        if not is_test:
+            problems.append("uses https")
+            continue
+        host = re.sub(r":\d*$", "", authority.rsplit("@", 1)[-1]).lower()
+        if not _SAFE_HOST.fullmatch(host):
+            problems.append(f"https to a host that could be real: {host}")
+    return problems
+
+
 def test_load_targets_only_the_e2e_stack():
-    for path in [p for p in LOAD.rglob("*") if p.is_file() and "out" not in p.parts]:
-        text = path.read_text(encoding="utf-8")
-        assert "duckdns" not in text, path.name
-        assert "https://" not in text, path.name
+    files = [p for p in LOAD.rglob("*") if p.is_file() and "out" not in p.parts]
+    assert any(p.name.endswith(".test.mjs") for p in files)
+    for path in files:
+        problems = target_problems(path.read_text(encoding="utf-8"), path.name.endswith(".test.mjs"))
+        assert problems == [], f"{path.name}: {problems}"
+
+
+def test_target_guard_refuses_real_looking_hosts():
+    # Scripts: https at all, even to loopback, since the E2E stack is plain http.
+    assert target_problems('const BASE = "https://[::1]:443";', is_test=False) == ["uses https"]
+    assert target_problems('const BASE = "HTTPS://kitty.localhost";', is_test=False) == ["uses https"]
+    # Tests: only loopback and reserved names; documentation IPs, private-use names and credential tricks are refused.
+    for text in ['"https://203.0.113.7/me/plans"', '"https://kitty.localhost.internal"', '"https://localhost@203.0.113.7"',
+                 '"https://kitty-split"', '"https://128.0.0.1:443"']:  # fmt: skip
+        assert len(target_problems(text, is_test=True)) == 1, text
+    assert target_problems("see the DuckDNS docs", is_test=True) == ["names the production DNS provider"]
+    for text in ['"https://[::1]:443"', '"https://kitty.localhost/"', '"https://127.0.0.1:8443"',
+                 '"https://kitty-split.example"', '"https://user:pass@localhost"']:  # fmt: skip
+        assert target_problems(text, is_test=True) == [], text
+    assert target_problems('"http://kitty.localhost"', is_test=False) == []
 
 
 # ---- CI (.github/workflows/load.yml) ----

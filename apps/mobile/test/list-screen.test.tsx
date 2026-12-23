@@ -65,6 +65,10 @@ jest.mock("@microsoft/signalr", () => {
     on(event: string, cb: (...args: any[]) => void) {
       this.handlers.set(event, cb);
     }
+    reconnecting: Array<() => void> = [];
+    onreconnecting(cb: () => void) {
+      this.reconnecting.push(cb);
+    }
     onreconnected(cb: () => void) {
       this.reconnected.push(cb);
     }

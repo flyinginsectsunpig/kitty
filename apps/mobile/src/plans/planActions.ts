@@ -50,6 +50,11 @@ export type DetailContext = {
   coordinatorId: string | null;
   /** Everyone in the group now, with the caller as "you". */
   members: PlanPerson[];
+  /**
+   * Members the group still lists who have left it: no account now, yet in this plan's history or holding it, which only a
+   * signed-in member can be. Their money stays in a pot's history; their pledges no longer count, as the ledger's don't.
+   */
+  formerIds?: readonly string[];
   plan: PlanResource;
   activity: PlanEvent[];
   /** Spending in another currency with no rate yet: left out of a budget's figures. */
@@ -126,6 +131,9 @@ export function detailContext(groupId: string, detail: PlanResourceDetail, group
   const meId = detail.meId;
   if (!group.members.some((m) => m.id === meId)) return { problem: "gone" };
   if (detail.currency.trim() !== group.baseCurrency.trim()) return { problem: "currency" };
+  const activity = detail.activity ?? [];
+  // A removed member stays in the group's list with no account, like a placeholder; a placeholder never records anything.
+  const recorded = new Set<unknown>([...activity.map((e) => e.actorId), detail.plan.holderId]);
   return {
     groupId,
     version: detail.version,
@@ -135,8 +143,9 @@ export function detailContext(groupId: string, detail: PlanResourceDetail, group
     household: group.kind === "household",
     coordinatorId: typeof group.coordinatorMemberId === "string" ? group.coordinatorMemberId : null,
     members: group.members.map((m) => ({ id: m.id, name: m.id === meId ? "you" : m.displayName })),
+    formerIds: group.members.filter((m) => m.isPlaceholder === true && m.id !== meId && recorded.has(m.id)).map((m) => m.id),
     plan: detail.plan,
-    activity: detail.activity ?? [],
+    activity,
     missingRates: minor(detail.missingRates) ? detail.missingRates : 0,
   };
 }

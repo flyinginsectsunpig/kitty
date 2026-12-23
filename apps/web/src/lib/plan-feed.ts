@@ -123,9 +123,11 @@ export function dueText(dueOn: string | null, today: string): string | null {
   return dayText(dueOn, today);
 }
 
-/** The server's date as the ledger writes dates. */
+const SOUTH_AFRICA = new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Johannesburg", year: "numeric", month: "2-digit", day: "2-digit" });
+
+/** The ledger's planning date (South African time), whatever zone the server runs in. */
 export function localDay(now: Date): string {
-  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return SOUTH_AFRICA.format(now);
 }
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);

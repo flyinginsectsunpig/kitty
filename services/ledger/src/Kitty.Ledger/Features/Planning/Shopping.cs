@@ -52,10 +52,11 @@ public sealed partial class PlanWriter
             ? (board.Items.SingleOrDefault(i => i.Id == budgetId && i.Kind == "budget" && !i.Cancelled)
                ?? throw new PlanProblem("Choose an open budget in this group."))
             : null;
-        // A monthly budget takes its own month's shops; an until budget those from its first month to its end, inclusive.
+        // A monthly budget takes the shops of every month it recurs in; an until budget those from its first month to its
+        // end, inclusive.
         Require(budget is null || (budget.BudgetPeriod == BudgetPeriods.Until
                 ? budget.DueOn <= entry.Date && entry.Date <= budget.BudgetEndsOn
-                : budget.DueOn == new DateOnly(entry.Date.Year, entry.Date.Month, 1)),
+                : PlanningEndpoints.Covers(budget, board.Items, board.Events, entry.Date)),
             "Choose a budget that covers the date of the shop.");
 
         // One ordinary expense: split as confirmed, or the shopper's alone, which owes nobody. A budget gives it its category.

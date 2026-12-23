@@ -116,9 +116,14 @@ public class PlanFieldsTests(LedgerApiFactory factory)
         Assert.Equal(0, p.MissingRates);
         Assert.Equal(2, p.Activity.Length);
 
-        var january = Assert.Single((await Read(c, g, "2027-01")).Items);
-        Assert.Equal((trip, 52500L), (january.Id, january.UsedMinor));
-        Assert.Empty((await Read(c, g, "2027-02")).Items);
+        // The monthly budget recurs, starting each month from nothing: January's tagged trip spending isn't its own.
+        var january = (await Read(c, g, "2027-01")).Items.ToDictionary(i => i.Id);
+        Assert.Equal(new[] { monthly, trip }.Order(), january.Keys.Order());
+        Assert.Equal(52500L, january[trip].UsedMinor);
+        Assert.Equal((0L, 100000L), (january[monthly].UsedMinor, january[monthly].RemainingMinor));
+        var february = Assert.Single((await Read(c, g, "2027-02")).Items);
+        Assert.Equal((monthly, 0L), (february.Id, february.UsedMinor));
+        Assert.Empty((await Read(c, g, "2026-11")).Items);
         await using var scope = factory.Services.CreateAsyncScope();
         Assert.Equal(6, await scope.ServiceProvider.GetRequiredService<LedgerDbContext>().Expenses.CountAsync(e => e.GroupId == g, Ct));
     }
@@ -149,7 +154,6 @@ public class PlanFieldsTests(LedgerApiFactory factory)
             (foreignBudget, day, HttpStatusCode.BadRequest),
             (Guid.NewGuid(), day, HttpStatusCode.BadRequest),
             (bill, day, HttpStatusCode.BadRequest),
-            (monthly, new DateOnly(2027, 1, 1), HttpStatusCode.BadRequest),
             (monthly, new DateOnly(2026, 11, 30), HttpStatusCode.BadRequest),
             (oneOff, new DateOnly(2026, 12, 21), HttpStatusCode.BadRequest),
             (closed, day, HttpStatusCode.Conflict),
@@ -161,8 +165,11 @@ public class PlanFieldsTests(LedgerApiFactory factory)
             Assert.False(await scope.ServiceProvider.GetRequiredService<LedgerDbContext>().Expenses.AnyAsync(e => e.GroupId == g, Ct));
 
         Assert.Equal(monthly, (await Created(c, g, Spend(me, currency, 100, new(2026, 12, 31), monthly))).PlanId);
+        // A monthly budget recurs, so a later month's spending takes its tag too, and counts in that month alone.
+        Assert.Equal(monthly, (await Created(c, g, Spend(me, currency, 700, new(2027, 1, 1), monthly))).PlanId);
         Assert.Equal(oneOff, (await Created(c, g, Spend(me, currency, 200, new(2026, 12, 20), oneOff))).PlanId);
         Assert.Equal(oneOff, (await Created(c, g, Spend(me, currency, 300, new(2025, 6, 1), oneOff))).PlanId);
+        Assert.Equal(700, (await Read(c, g, "2027-01")).Items.Single(i => i.Id == monthly).UsedMinor);
         p = await Read(c, g);
         Assert.Equal(100, p.Items.Single(i => i.Id == monthly).UsedMinor);
         Assert.Equal(500, p.Items.Single(i => i.Id == oneOff).UsedMinor);
@@ -315,6 +322,61 @@ public class PlanFieldsTests(LedgerApiFactory factory)
     }
 
     [Fact]
+    public async Task A_monthly_budget_recurs_with_each_months_spending_its_own_until_a_later_one_takes_over_or_it_closes()
+    {
+        var c = factory.NewUser("Recurring");
+        var g = (await c.CreateGroupAsync()).Id;
+        var p = await Read(c, g);
+        var (me, currency) = (p.MeId, p.Currency);
+        // Separate months, as groups made them before budgets recurred: February's first, then December's before it.
+        var february = (await Run(c, g, Budget(p, "groceries", 80000) with { Month = "2027-02" })).Items.Single().Id;
+        var december = (await Run(c, g, Budget(await Read(c, g), "groceries", 100000))).Items.Single().Id;
+        // A budget recurring into a month holds its category there, however far ahead; another category is free.
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await c.PostJsonAsync(Plan(g), Budget(await Read(c, g), "groceries", 1000) with { Month = "2027-01" })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await c.PostJsonAsync(Plan(g), Budget(await Read(c, g), "groceries", 1000) with { Month = "2027-06" })).StatusCode);
+        var transport = (await Run(c, g, Budget(await Read(c, g), "transport", 5000) with { Month = "2027-01" }))
+            .Items.Single(i => i.Category == "transport").Id;
+
+        await Created(c, g, Spend(me, currency, 1000, new(2026, 12, 5)));
+        await Created(c, g, Spend(me, currency, 2000, new(2027, 1, 10)));
+        await Created(c, g, Spend(me, currency, 500, new(2027, 1, 20), december, "food"));
+        await Created(c, g, Spend(me, currency, 4000, new(2027, 2, 3)));
+        await Created(c, g, Spend(me, currency, 8000, new(2027, 3, 1)));
+        // December's gave way in February, and February's doesn't reach back before its first month.
+        Assert.Equal(HttpStatusCode.BadRequest, (await Create(c, g, Spend(me, currency, 100, new(2027, 2, 1), december))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Create(c, g, Spend(me, currency, 100, new(2027, 1, 31), february))).StatusCode);
+
+        async Task<(Guid Id, long Used)[]> Groceries(string month) =>
+            (await Read(c, g, month)).Items.Where(i => i.Category == "groceries").Select(i => (i.Id, i.UsedMinor)).ToArray();
+        Assert.Empty(await Groceries("2026-11"));
+        Assert.Equal([(december, 1000L)], await Groceries("2026-12"));
+        Assert.Equal([(december, 2500L)], await Groceries("2027-01"));
+        Assert.Equal([(february, 4000L)], await Groceries("2027-02"));
+        Assert.Equal([(february, 8000L)], await Groceries("2027-03"));
+        Assert.Equal(transport, Assert.Single((await Read(c, g, "2027-05")).Items, i => i.Category == "transport").Id);
+
+        // The typed routes read the same months; a month it no longer covers opens on its last.
+        var listed = (await (await c.GetAsync($"/groups/{g}/plans?month=2027-01", Ct)).Content.ReadFromJsonAsync<PlanResourceListDto>(Json, Ct))!;
+        Assert.Equal((2500L, (long?)97500), listed.Plans.Where(x => x.Id == december).Select(x => (x.UsedMinor, x.RemainingMinor)).Single());
+        var detail = (await (await c.GetAsync($"/groups/{g}/plans/{december}?month=2027-03", Ct)).Content
+            .ReadFromJsonAsync<PlanResourceDetailDto>(Json, Ct))!;
+        Assert.Equal(("2027-01", 2500L), (detail.Month, detail.Plan.UsedMinor));
+
+        // Closed, it stops after the month it was closed in (its first, if that hadn't come yet); the category is free again after.
+        await Run(c, g, new PlanCommand(Guid.NewGuid(), (await Read(c, g)).Version, Month, "cancel", february, Date: new(2026, 12, 1)));
+        var closed = Assert.Single((await Read(c, g, "2027-02")).Items, i => i.Category == "groceries");
+        Assert.True(closed.Closed);
+        Assert.Empty(await Groceries("2027-03"));
+        Assert.Equal([(december, 2500L)], await Groceries("2027-01"));
+        var march = (await Run(c, g, Budget(await Read(c, g), "groceries", 90000) with { Month = "2027-03" }))
+            .Items.Single(i => i.Category == "groceries").Id;
+        Assert.Equal([(march, 8000L)], await Groceries("2027-03"));
+        Assert.Equal([(march, 0L)], await Groceries("2027-04"));
+    }
+
+    [Fact]
     public async Task A_budget_stored_without_a_period_stays_monthly_and_takes_tags()
     {
         var c = factory.NewUser("Legacy");
@@ -330,9 +392,13 @@ public class PlanFieldsTests(LedgerApiFactory factory)
 
         var item = Assert.Single((await Read(c, g)).Items);
         Assert.Equal(("monthly", 7000L, 13000L), (item.BudgetPeriod, item.UsedMinor, item.RemainingMinor));
-        Assert.Empty((await Read(c, g, "2027-01")).Items);
-        // It still holds the category for the month.
+        // Monthly, so it recurs into January with that month's spending alone.
+        var january = Assert.Single((await Read(c, g, "2027-01")).Items);
+        Assert.Equal((budget, "monthly", 0L), (january.Id, january.BudgetPeriod, january.UsedMinor));
+        // It still holds the category for the month, and for the months it recurs into.
         Assert.Equal(HttpStatusCode.BadRequest,
             (await c.PostJsonAsync(Plan(g), Budget(await Read(c, g), "utilities", 1000))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await c.PostJsonAsync(Plan(g), Budget(await Read(c, g), "utilities", 1000) with { Month = "2027-03" })).StatusCode);
     }
 }

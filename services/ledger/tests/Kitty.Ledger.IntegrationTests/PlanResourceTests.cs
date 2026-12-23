@@ -343,4 +343,55 @@ public class PlanResourceTests(LedgerApiFactory factory)
         Assert.Contains(theirs, f => f.GroupId == left && f.Plan.Title == "Left bill");
         Assert.DoesNotContain(theirs, f => f.GroupId == hidden);
     }
+
+    [Fact]
+    public async Task A_former_members_pledge_stops_counting_while_their_money_and_history_stay()
+    {
+        var holder = factory.NewUser("Holder");
+        var leaver = factory.NewUser("Leaver");
+        var g = (await holder.CreateGroupAsync()).Id;
+        await leaver.JoinAsync(holder, g);
+        var d = await Expect(PostPlan(holder, g, (await List(holder, g)).Version, "pot", "Gift", 10000), HttpStatusCode.Created);
+        var url = $"{Plans(g)}/{d.Plan.Id}";
+        d = await Expect(holder.PostJsonAsync(url + "/pledges", new PlanPledgeRequest(Guid.NewGuid(), d.Version, 2000)));
+        d = await Expect(leaver.PostJsonAsync(url + "/pledges", new PlanPledgeRequest(Guid.NewGuid(), d.Version, 3000)));
+        d = await Expect(leaver.PostJsonAsync(url + "/contributions", new PlanContributionRequest(Guid.NewGuid(), d.Version, 1500)));
+        var removed = d.MeId;
+        Assert.Equal((5000L, 1500L), (d.Plan.PledgedMinor, d.Plan.UsedMinor));
+
+        await Legacy(holder, g, "household");
+        await Legacy(holder, g, "remove", x => x with { MemberId = removed });
+
+        // Their promise no longer counts anywhere the pot is read; what they put in still does, and the history keeps both.
+        var after = await Expect(holder.GetAsync(url, Ct));
+        Assert.Equal((2000L, 1500L, (long?)8500), (after.Plan.PledgedMinor, after.Plan.UsedMinor, after.Plan.RemainingMinor));
+        Assert.Contains(after.Activity, e => e.Action == "pledge" && e.ActorId == removed && !e.Reversed);
+        Assert.Contains(after.Activity, e => e.Action == "deposit" && e.ActorId == removed && e.AmountMinor == 1500);
+        Assert.Equal(2000L, (await List(holder, g)).Plans.Single(p => p.Id == d.Plan.Id).PledgedMinor);
+        Assert.Equal(2000L, (await Mine(holder)).Single(p => p.Plan.Id == d.Plan.Id).Plan.PledgedMinor);
+    }
+
+    [Fact]
+    public async Task A_monthly_budget_from_an_earlier_month_reads_everywhere_with_this_months_spending_alone()
+    {
+        var c = factory.NewUser("Budgeter");
+        var g = (await c.CreateGroupAsync()).Id;
+        var month = new DateOnly(Today.Year, Today.Month, 1);
+        var last = month.AddMonths(-1).ToString("yyyy-MM", CultureInfo.InvariantCulture);
+        var created = await Expect(c.PostJsonAsync(Plans(g), new
+        {
+            id = Guid.NewGuid(), version = (await List(c, g)).Version, kind = "budget", title = "Food", category = "groceries",
+            targetMinor = 50000L, month = last
+        }), HttpStatusCode.Created);
+        var (budget, me) = (created.Plan.Id, created.MeId);
+        await c.SpendAsync(g, 7000, me, [me], "Last month", month.AddDays(-1), category: "groceries");
+        await c.SpendAsync(g, 3000, me, [me], "This month", month, category: "groceries");
+
+        var mine = Assert.Single(await Mine(c), p => p.Plan.Id == budget);
+        Assert.Equal((3000L, (long?)47000, false, "monthly"), (mine.Plan.UsedMinor, mine.Plan.RemainingMinor, mine.NeedsYou, mine.Plan.BudgetPeriod));
+        Assert.Equal(3000L, (await List(c, g)).Plans.Single(p => p.Id == budget).UsedMinor);
+        var detail = await Expect(c.GetAsync($"{Plans(g)}/{budget}", Ct));
+        Assert.Equal((ThisMonth, 3000L), (detail.Month, detail.Plan.UsedMinor));
+        Assert.Equal(7000L, (await Expect(c.GetAsync($"{Plans(g)}/{budget}?month={last}", Ct))).Plan.UsedMinor);
+    }
 }

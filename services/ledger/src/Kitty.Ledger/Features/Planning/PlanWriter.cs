@@ -2,6 +2,7 @@ using Kitty.Contracts.Events.V1;
 using Kitty.Ledger.Data;
 using Kitty.Ledger.Data.Entities;
 using Kitty.Ledger.Domain.Splits;
+using Kitty.Ledger.Features.Balances;
 using Kitty.Ledger.Features.Expenses;
 using Kitty.Ledger.Features.Groups;
 using Kitty.Ledger.Features.Notifications;
@@ -109,6 +110,11 @@ public sealed partial class PlanWriter(LedgerDbContext db, AuditWriter audit, Ou
             if (i.ClaimedBy == target.Id) i.ClaimedBy = null;
             if (i.HolderId == target.Id && i.Kind == "collection") i.Cancelled = true;
         }
+        // A former member can never settle, so whatever they owe or are owed is settled first, in every currency. Each
+        // currency's balance is the truth: debts that only net out once converted to the group's currency still count.
+        var open = (await BalanceQueries.LoadAsync(db, board.GroupId, ct)).NetByCurrency()
+            .Where(n => n.Value.GetValueOrDefault(target.Id) != 0).Select(n => n.Key).Order(StringComparer.Ordinal).ToArray();
+        Require(open.Length == 0, $"Settle up with the member first: they still owe or are owed in {string.Join(", ", open)}.");
         board.Alerts.RemoveAll(a => a.MemberId == target.Id);
         var user = target.UserId!.Value;
         target.FormerUserId = user;
@@ -133,9 +139,10 @@ public sealed partial class PlanWriter(LedgerDbContext db, AuditWriter audit, Ou
             "Choose a monthly budget or one that runs until a date.");
         Require(period == BudgetPeriods.Until ? cmd.BudgetEndsOn is { } ends && ends >= month && ends.Year <= 9998 : cmd.BudgetEndsOn is null,
             "Only a budget that runs until a date takes an end date, on or after this month.");
+        // A monthly budget recurs, so one started in an earlier month and still open already covers this one.
         if (period == BudgetPeriods.Monthly)
             Require(!board.Items.Any(i => i.Kind == "budget" && !i.Cancelled && i.BudgetPeriod != BudgetPeriods.Until &&
-                i.Category == category && i.DueOn == month), "A budget for this category already exists this month.");
+                i.Category == category && PlanningEndpoints.Shown(i, month, board)), "A budget for this category already exists this month.");
         var holder = cmd.Action == "collection" ? cmd.MemberId ?? entry.ActorId : (Guid?)null;
         Require(holder == null || group.Members.Any(m => m.Id == holder && m.UserId != null), "Choose an active collector.");
         Require(cmd.AskPerMemberMinor is null || cmd.Action == "collection" && cmd.AskPerMemberMinor is > 0 and <= SplitCalculator.MaxTotalMinor,
