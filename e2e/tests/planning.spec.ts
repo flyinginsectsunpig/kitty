@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 import { expectHero, groupWithTwo } from "../support/group";
 import { zar } from "../support/money";
@@ -11,6 +12,9 @@ const PNG = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
   "base64",
 );
+
+// A bill's folder as the browser lists it: /web-api/groups/{group}/documents/bill/{bill}.
+const folderPath = /^\/web-api\/groups\/([0-9a-f-]{36})\/documents\/bill\/([0-9a-f-]{36})$/;
 
 test("plan board: adding a bill and paying it in parts tracks what's left, without creating debt", async ({ browser }) => {
   const { thandi, sipho, groupId, close } = await groupWithTwo(browser, "Flatmates");
@@ -110,7 +114,7 @@ test("a shared budget tracks a paid bill and an ordinary purchase, and the overr
 });
 
 test("an invoice can be attached to a bill and downloaded, and stays private", async ({ browser }) => {
-  const { thandi, groupId, close } = await groupWithTwo(browser, "Receipts");
+  const { thandi, sipho, groupId, close } = await groupWithTwo(browser, "Receipts");
   const page = thandi.page;
   page.on("dialog", (d) => void d.accept()); // Documents.tsx confirms the upload's audience before sending it.
 
@@ -125,19 +129,54 @@ test("an invoice can be attached to a bill and downloaded, and stays private", a
   await expect(page.getByRole("status").filter({ hasText: "Saved to the group." })).toBeVisible();
   await expect(bill).toContainText(new RegExp(`${zar(0).source} paid · ${zar(500000).source} left`));
 
-  // A bill's files start closed behind Invoices; opened, its creator can attach one.
-  await bill.getByRole("button", { name: "Invoices", exact: true }).click();
+  // A bill's files start closed behind Invoices; opened, its creator can attach one. They're read through the web's
+  // session bridge (/web-api), never the ledger's public /api, which only takes the mobile app's bearer token.
+  const [listed] = await Promise.all([
+    page.waitForResponse((r) => r.request().method() === "GET" && folderPath.test(new URL(r.url()).pathname)),
+    bill.getByRole("button", { name: "Invoices", exact: true }).click(),
+  ]);
+  expect(listed.status()).toBe(200);
+  const [, listedGroup, billId] = folderPath.exec(new URL(listed.url()).pathname)!;
+  expect(listedGroup).toBe(groupId);
   await expect(bill.getByRole("button", { name: "Refresh documents" })).toBeVisible();
   await expect(bill.getByText("No files to show.")).toBeVisible();
   await bill.getByLabel("Attach receipt").setInputFiles({ name: "invoice.png", mimeType: "image/png", buffer: PNG });
 
-  // The scanner redraws every upload as JPEG; left unshared, it's visible to no one else.
-  await expect(bill.getByText(/JPEG · Only you/)).toBeVisible();
+  // The real scanner passes it and the renderer redraws every upload as JPEG; left unshared, it's visible to no one else.
+  await expect(bill.getByText(/^JPEG · Only you · expires \d{4}-\d{2}-\d{2}$/)).toBeVisible();
 
   const [download] = await Promise.all([
     page.waitForEvent("download"),
     bill.getByRole("button", { name: "Download" }).click(),
   ]);
   expect(await download.failure()).toBeNull();
+  const docId = /^kitty-([0-9a-f-]{36})\.jpeg$/.exec(download.suggestedFilename())?.[1];
+  expect(docId, download.suggestedFilename()).toBeTruthy();
+  const saved = await readFile((await download.path())!);
+  // The cleaned copy, not the PNG that was sent: a whole JPEG, start and end markers included.
+  expect([...saved.subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
+  expect([...saved.subarray(-2)]).toEqual([0xff, 0xd9]);
+
+  const file = `/web-api/groups/${groupId}/documents/bill/${billId}/${docId}`;
+  const own = await page.request.get(file, { headers: { "X-Kitty-Documents": "1" } });
+  expect(own.status()).toBe(200);
+  const body = (await own.json()) as { mediaType: string; content: string };
+  expect(body.mediaType).toBe("image/jpeg");
+  expect(Buffer.from(body.content, "base64").equals(saved)).toBe(true);
+
+  // Sipho is in the group and can open the same bill's invoices, but Thandi's private one isn't there for him: no file,
+  // nothing to download, and he can't attach to a bill he neither made nor handles.
+  await openPlanBoard(sipho.page, groupId);
+  const sipsBill = sipho.page.locator("article").filter({ hasText: "Rent" });
+  await sipsBill.getByRole("button", { name: "Invoices", exact: true }).click();
+  await expect(sipsBill.getByRole("button", { name: "Refresh documents" })).toBeVisible();
+  await expect(sipsBill.getByText("No files to show.")).toBeVisible();
+  await expect(sipsBill.getByText(/JPEG ·/)).toHaveCount(0);
+  await expect(sipsBill.getByRole("button", { name: "Download" })).toHaveCount(0);
+  await expect(sipsBill.getByLabel("Attach receipt")).toHaveCount(0);
+
+  // Asking for it by id, signed in as himself, finds nothing either.
+  const theirs = await sipho.page.request.get(file, { headers: { "X-Kitty-Documents": "1" } });
+  expect(theirs.status()).toBe(404);
   await close();
 });

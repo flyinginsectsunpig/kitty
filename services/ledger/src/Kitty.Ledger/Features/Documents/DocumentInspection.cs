@@ -41,10 +41,10 @@ public sealed class DocumentInspection(IDocumentScanner scanner, IConfiguration 
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true,
             RedirectStandardOutput = true, RedirectStandardError = true, ArgumentList = { "-I", "-B", script }
         };
-        var path = start.Environment["PATH"];
-        var root = start.Environment["SystemRoot"];
+        start.Environment.TryGetValue("PATH", out var path);
+        start.Environment.TryGetValue("SystemRoot", out var root);
         start.Environment.Clear();
-        start.Environment["PATH"] = path;
+        if (path != null) start.Environment["PATH"] = path;
         if (root != null) start.Environment["SystemRoot"] = root;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(12));

@@ -10,10 +10,36 @@ services:
       KITTY_PUBLIC_URL: http://kitty.localhost
 
   ledger:
+    image: local/kitty-ledger:e2e-renderer
     environment:
       # An http authority also turns off HTTPS-only metadata (Infrastructure/Auth/AuthSetup.cs).
       Auth__Authority: http://kitty.localhost/auth/realms/kitty
       Blob__PublicUrl: http://kitty.localhost/blob
+
+  clamav:
+    # E2E only: the ledger scans every attached document with clamd on its own loopback (127.0.0.1:3310, Features/
+    # Documents/DocumentStorage.cs), with no fallback. Sharing the ledger's network namespace puts clamd on that loopback;
+    # TCPAddr keeps it there, so nothing else on the compose network or the host can reach it, and no port is published.
+    # The first start downloads the signatures before clamd listens; e2e-up.sh waits for it. No freshclam daemon, so the
+    # signatures never reload mid-run.
+    image: clamav/clamav:stable
+    network_mode: "service:ledger"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - sed -i '/^TCPAddr/d' /etc/clamav/clamd.conf && echo 'TCPAddr 127.0.0.1' >> /etc/clamav/clamd.conf && exec /init
+    environment:
+      CLAMAV_NO_FRESHCLAMD: "true"
+      CLAMAV_NO_MILTERD: "true"
+    healthcheck:
+      # The image's own check asks "localhost", which may not be the IPv4 loopback clamd is bound to.
+      test: ["CMD-SHELL", "echo PING | nc -w 5 127.0.0.1 3310 | grep -q PONG"]
+      interval: 10s
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+    deploy:
+      resources: { limits: { memory: 2g } }
 
   web:
     environment:

@@ -1,0 +1,11 @@
+# Disposable browser tests only. Use the exact published ledger with its document renderer.
+FROM local/kitty-ledger:e2e AS ledger
+FROM python:3.13.18-slim-trixie
+RUN apt-get update && apt-get install -y --no-install-recommends libicu76 libgssapi-krb5-2 poppler-utils \
+    && rm -rf /var/lib/apt/lists/* && pip install --no-cache-dir pillow==13.0.0
+COPY --from=ledger /usr/share/dotnet /usr/share/dotnet
+WORKDIR /app
+COPY --from=ledger /app .
+ENV ASPNETCORE_HTTP_PORTS=8080 Documents__Python=/usr/local/bin/python DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
+USER 1654
+ENTRYPOINT ["/usr/share/dotnet/dotnet", "Kitty.Ledger.dll"]

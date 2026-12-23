@@ -36,6 +36,8 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
     <PackageVersion Include="Npgsql.OpenTelemetry" Version="10.0.4" />
     <!-- aspire -->
+    <!-- Keep the local AppHost off the GHSA-r5w3-c3gf-w53h transitive version. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" Condition="'$(MSBuildProjectName)' == 'Kitty.AppHost'" />
     <PackageVersion Include="Aspire.Hosting.AppHost" Version="17.0.1" />
     <PackageVersion Include="Aspire.Hosting.Dotnet" Version="17.0.1" />
     <PackageVersion Include="Aspire.Hosting.PostgreSQL" Version="17.0.1" />

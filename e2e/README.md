@@ -11,7 +11,7 @@ Journeys played by two people on two phones (separate browser contexts), against
 | `change-expense.spec.ts` | Editing and deleting an expense. |
 | `roulette.spec.ts`, `wrapped.spec.ts`, `sign-in*.spec.ts` | "Who pays?", Kitty Wrapped, signing in. |
 | `plan-journeys.spec.ts` | The plans as they're started today, from a group's Plans tab with Kitty's cards: a trip pot (money in from both phones, its holder spends from it, nobody owes); a household's monthly estimated bill (claimed, paid from household money, split by shares and as one's own, its total confirmed, closed); a shared grocery list (adds and ticks reach the other phone, Done shopping counted against a linked budget). |
-| `planning.spec.ts` | The plan board from before (Plans, then Plan board): bills paid in parts, a budget's overrun, an invoice attached and downloaded. |
+| `planning.spec.ts` | The plan board from before (Plans, then Plan board): bills paid in parts, a budget's overrun; an invoice attached through the real scanner, downloaded as the cleaned JPEG, and kept private (the other member sees no file, can't attach, and gets `404` asking for it by id). |
 
 Every journey ends on who owes whom, read from each phone's group page (`expectHero`), so a plan or payment that
 quietly creates or drops debt fails. Plan steps go through the review and its confirm button, as a person does; choices
@@ -36,6 +36,22 @@ Needs Docker, ports 80, 443 and 127.0.0.1:8180 free, and Node 24. The stack is `
 (deploy/compose/RUNBOOK.md, "E2E stack"). Each test creates its own Keycloak users (`e2e-<random>@kitty.test`), so
 tests never share state. The plan journeys are marked slow (triple the 60 s timeout): the grocery list waits on an open
 list's own 15 s refresh to show the other phone's changes, with no reload.
+
+**Attached documents.** Even with `E2E_SKIP_BUILD=1`, the launcher builds a disposable renderer image from the local ledger image. It runs the published ledger as a non-root user alongside Python, Pillow and Poppler. The production image still needs its own renderer and local scanner before uploads can work there.
+
+ The ledger image is Linux, so it scans every upload with clamd on its own loopback,
+`127.0.0.1:3310`, with no fallback (services/ledger/README.md, "Document scanner"). The E2E stack alone adds a `clamav`
+service (`clamav/clamav:stable`, in `deploy/compose/e2e.override.yml`) that shares the ledger container's network
+namespace and binds clamd to `127.0.0.1` only: no published port, nothing else on the network reaches it, and production
+(`docker-compose.yml`) is unchanged. `e2e-up.sh` starts it and waits until it answers `PONG` on that loopback; the
+first start may download signatures (a few hundred MB, so it needs internet and about 1.5 GB of memory) and may take
+minutes. `E2E_SCANNER_WAIT_SECONDS` (default 600) bounds that wait; a scanner that stops or never answers fails
+`e2e-up.sh` with its logs. `e2e-down.sh` removes it with the rest, including its disposable signature database.
+Without it every upload gets `503` ("File checks are unavailable right now…").
+
+The browser reads and writes documents through the web's session bridge, `/web-api/groups/…/documents/…`, which sends
+the signed-in person's token to the ledger from the server. `/api/*` goes straight to the ledger (Caddy and the ingress)
+and only takes the mobile app's bearer token, so a browser call there gets `401`.
 
 In CI (`.github/workflows/e2e.yml`) a test that only passes on its retry still fails the run, and the trace of the
 failed attempt is uploaded.

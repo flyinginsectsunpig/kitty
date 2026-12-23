@@ -118,6 +118,17 @@ public class ScannerTests
             new DocumentInspection(new LocalDocumentScanner(true, broken), config).InspectAsync(Synthetic, Ct));
     }
 
+    [Fact]
+    public async Task Clean_scan_reaches_renderer_even_on_hosts_without_SystemRoot()
+    {
+        var config = Config(null);
+        config["Documents:Python"] = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString(), "missing-python");
+        var (clean, _) = Clamd("stream: OK\0");
+        var error = await Assert.ThrowsAsync<IOException>(() =>
+            new DocumentInspection(new LocalDocumentScanner(true, clean), config).InspectAsync(Synthetic, Ct));
+        Assert.Equal("Document renderer unavailable.", error.Message);
+    }
+
     // Synthetic bytes only. No personal or financial data.
     private static readonly byte[] Synthetic = Encoding.ASCII.GetBytes(new string('k', 64));
 
