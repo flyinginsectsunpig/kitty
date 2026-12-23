@@ -41,6 +41,7 @@ const config: ExpoConfig = {
   ios: { bundleIdentifier: "za.kitty.app" },
   plugins: [
     "expo-router",
+    "./plugins/withFontScale",
     "expo-secure-store",
     // Plus Jakarta Sans (SIL Open Font License, assets/fonts/OFL.txt), built into the app: nothing loads at runtime.
     [
