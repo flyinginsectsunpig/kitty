@@ -137,7 +137,12 @@ describe("a newer planning card: checked against the group, then one confirmed r
   const posts = (calls: Call[]) => calls.filter((c) => c.method === "POST");
 
   test("a bill: nothing is read or saved until Check; Confirm sends one request at the version read, then the plan opens", async () => {
-    const { client, calls } = fakeLedger(planRoutes({ [`POST /groups/${G}/plans`]: () => json(201, planDetail(woolies)) }));
+    // The ledger makes the bill under the request's operation ID, exactly as sent.
+    const made = async (req: Request) => {
+      const { id } = (await req.json()) as { id: string };
+      return json(201, planDetail({ ...budget(id, "Water", "2026-12-25"), kind: "bill", targetMinor: 35000, remainingMinor: 35000, budgetPeriod: null }));
+    };
+    const { client, calls } = fakeLedger(planRoutes({ [`POST /groups/${G}/plans`]: made }));
     const { app } = await renderApp({ ...routes, "(app)/(tabs)/plans": () => <Text>Plans</Text> }, client, "/home", fakeAi({ draft: planningCard(billPlan) }));
 
     await type("Add bill Water R350 due Friday");
@@ -236,6 +241,26 @@ describe("a newer planning card: checked against the group, then one confirmed r
     await fireEvent.press(await screen.findByText("Check and confirm"));
     expect(await screen.findByText("This group or plan isn't available to you any more.")).toBeTruthy();
     expect(screen.queryByText("Check again")).toBeNull();
+    expect(posts(calls)).toEqual([]);
+  });
+
+  test("a member removed after the check: Confirm checks again, sends nothing and never says saved", async () => {
+    let removed = false;
+    const { client, calls } = fakeLedger(planRoutes({
+      [`GET /groups/${G}`]: () => json(200, removed ? { ...group, members: group.members.slice(1) } : group),
+      [`POST /groups/${G}/plans/${POT}/contributions`]: () => json(200, planDetail(holiday)),
+    }));
+    await renderApp(routes, client, "/home", fakeAi({ draft: planningCard(potPlan) }));
+
+    await type("I contributed R500 towards Holiday");
+    await fireEvent.press(await screen.findByText("Check and confirm"));
+    const confirm = await screen.findByRole("button", { name: /^Confirm: Add to pot · Holiday/ });
+    removed = true;
+    await fireEvent.press(confirm);
+
+    expect(await screen.findByText("This group or plan isn't available to you any more.")).toBeTruthy();
+    expect(screen.queryByText(/^Saved:/)).toBeNull();
+    expect(screen.queryByText("Try again")).toBeNull();
     expect(posts(calls)).toEqual([]);
   });
 

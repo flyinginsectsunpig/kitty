@@ -253,7 +253,10 @@ export type PlanDraftOutcome =
   | { kind: "uncertain"; message: string }
   /** Not saved: the group, the plan or the caller's place in the group is gone. */
   | { kind: "gone"; message: string }
-  /** Not saved: the ledger refused it, or the ticket isn't one this app makes. */
+  /**
+   * Not saved as this card: the ledger refused it, the group's currency changed, the ticket isn't one this app makes, or
+   * what the ledger holds under its operation ID isn't this card.
+   */
   | { kind: "refused"; message: string };
 
 const M = PLAN_DRAFT_MESSAGES;
@@ -280,23 +283,47 @@ function writeOf(client: LedgerClient, ticket: PlanDraftTicket): PlanWrite {
 /** The plan a confirmed card is in: a new bill is the plan made with the operation ID; anything else the card's plan. */
 const planIdOf = (ticket: PlanDraftTicket) => (ticket.card.kind === "bill" ? ticket.operationId : ticket.card.planId);
 
-// Confirms still waiting for an answer, by operation ID: a second tap, or a second request for the same ticket, waits for
-// the first instead of sending again.
-const inFlight = new Map<string, Promise<PlanDraftOutcome>>();
+const lower = (value: unknown) => (typeof value === "string" ? value.toLowerCase() : null);
 
 /**
- * Sends a reviewed draft, once. The caller must still be the member it was reviewed for. The board version is the one the
- * review read, so a board changed since is refused (stale), never written over. `retry`: it went before without an answer,
- * so a conflict may be this very request having landed; the plan is read back for its operation ID before calling it stale.
+ * The ledger's reply is about this ticket: read as its member, in its plan of its kind and currency; a new bill exactly as
+ * sent. Anything else is never reported as this card saved.
+ */
+function about(detail: PlanResourceDetail | undefined, ticket: PlanDraftTicket): boolean {
+  const { card } = ticket;
+  const plan = detail?.plan;
+  if (!detail || !plan || lower(detail.meId) !== ticket.memberId || lower(plan.id) !== planIdOf(ticket) || plan.kind !== card.kind) return false;
+  if (card.currency !== null && detail.currency !== card.currency) return false;
+  return card.kind !== "bill" || (plan.title === card.title.trim() && plan.targetMinor === card.amountMinor && plan.dueOn === card.dueOn);
+}
+
+/** The ticket as text. parsePlanDraftTicket builds every field in one order, so two tickets read alike only if they are. */
+const canonical = (ticket: PlanDraftTicket) => JSON.stringify(ticket);
+
+// Confirms still waiting for an answer, per ledger client (one signed-in person) and then by operation ID. Only the same
+// client sending the very same ticket again (a second tap) waits for the first instead of sending. Another client never
+// sees it: each request checks its own caller. The same operation ID with anything else changed is refused.
+const inFlight = new WeakMap<LedgerClient, Map<string, { key: string; outcome: Promise<PlanDraftOutcome> }>>();
+
+/**
+ * Sends a reviewed draft, once. The caller must still be the member it was reviewed for, and the group must keep the card's
+ * currency. The board version is the one the review read, so a board changed since is refused (stale), never written over.
+ * `retry`: it went before without an answer, so a conflict may be this very request having landed; the plan is read back
+ * for its operation ID, on an entry matching the card and made by this member, before calling it stale.
  */
 export function confirmPlanDraft(client: LedgerClient, raw: unknown, retry: boolean): Promise<PlanDraftOutcome> {
   const ticket = parsePlanDraftTicket(raw);
   if (!ticket) return Promise.resolve({ kind: "refused", message: M.invalid });
-  const running = inFlight.get(ticket.operationId);
-  if (running) return running;
-  const pending = send(client, ticket, retry).finally(() => inFlight.delete(ticket.operationId));
-  inFlight.set(ticket.operationId, pending);
-  return pending;
+  const key = canonical(ticket);
+  const mine = inFlight.get(client) ?? new Map<string, { key: string; outcome: Promise<PlanDraftOutcome> }>();
+  inFlight.set(client, mine);
+  const running = mine.get(ticket.operationId);
+  if (running) return running.key === key ? running.outcome : Promise.resolve({ kind: "refused", message: M.invalid });
+  const outcome = send(client, ticket, retry).finally(() => {
+    if (mine.get(ticket.operationId)?.outcome === outcome) mine.delete(ticket.operationId);
+  });
+  mine.set(ticket.operationId, { key, outcome });
+  return outcome;
 }
 
 async function send(client: LedgerClient, ticket: PlanDraftTicket, retry: boolean): Promise<PlanDraftOutcome> {
@@ -307,6 +334,8 @@ async function send(client: LedgerClient, ticket: PlanDraftTicket, retry: boolea
     return { kind: "uncertain", message: retry ? M.uncertain : member.reason === "offline" ? M.offline : M.failed };
   }
   if (member.value.memberId !== ticket.memberId) return { kind: "gone", message: M.gone };
+  // The amount is in the card's currency: never sent to a group that keeps another one now.
+  if (ticket.card.currency !== null && member.value.group.baseCurrency !== ticket.card.currency) return { kind: "refused", message: M.currency };
 
   const done: PlanDraftOutcome = { kind: "done", groupId: ticket.groupId, planId: planIdOf(ticket), message: planDraftSavedWords(ticket.card) };
   let write: PlanWrite;
@@ -316,8 +345,8 @@ async function send(client: LedgerClient, ticket: PlanDraftTicket, retry: boolea
     return { kind: "refused", message: M.invalid }; // built from a parsed ticket, so never: nothing was sent
   }
   try {
-    await write.send();
-    return done;
+    // A reply about something else (another plan, person or bill under this key) is never this card saved.
+    return about(await write.send(), ticket) ? done : { kind: "refused", message: M.refused };
   } catch (e) {
     const x = failureOf(e);
     switch (x.kind) {
@@ -337,17 +366,32 @@ async function send(client: LedgerClient, ticket: PlanDraftTicket, retry: boolea
   }
 }
 
-/** A retry's conflict may be this very request having landed: the ledger keeps the operation ID as the plan's or entry's ID. */
+/**
+ * A retry's conflict may be this very request having landed: the ledger keeps the operation ID as the plan's or entry's ID.
+ * Only an entry under that ID made by this member, matching the card, is this one; a bill with that ID is checked as sent
+ * (one edited since is left for Plans to show, never called saved here).
+ */
 async function landed(client: LedgerClient, ticket: PlanDraftTicket, done: PlanDraftOutcome): Promise<PlanDraftOutcome> {
   const read = await readPlan(() => planResources(client, ticket.groupId, () => ticket.operationId).get(planIdOf(ticket)));
   if (!read.ok) {
     if (read.reason !== "gone") return { kind: "uncertain", message: M.uncertain };
     return ticket.card.kind === "bill" ? { kind: "stale", message: M.stale } : { kind: "gone", message: M.gone };
   }
-  if (ticket.card.kind === "bill") return done;
-  const id = ticket.operationId;
-  const entries = [...(Array.isArray(read.value.activity) ? read.value.activity : []), ...(Array.isArray(read.value.items) ? read.value.items : [])];
-  return entries.some((e) => typeof e?.id === "string" && e.id.toLowerCase() === id) ? done : { kind: "stale", message: M.stale };
+  if (!about(read.value, ticket)) return { kind: "refused", message: M.refused };
+  const { card, operationId: id, memberId: me } = ticket;
+  if (card.kind === "bill") return done;
+  const activity = Array.isArray(read.value.activity) ? read.value.activity : [];
+  const items = Array.isArray(read.value.items) ? read.value.items : [];
+  const event = activity.find((e) => lower(e?.id) === id);
+  if (event && lower(event.actorId) !== me) return { kind: "refused", message: M.refused };
+  if (card.kind === "pot") {
+    if (!event) return { kind: "stale", message: M.stale };
+    return event.amountMinor === card.amountMinor ? done : { kind: "refused", message: M.refused };
+  }
+  const item = items.find((i) => lower(i?.id) === id);
+  if (!item) return event ? done : { kind: "stale", message: M.stale }; // added by this member, since ticked off or cleared
+  const same = lower(item.addedById) === me && item.text === card.item.text && item.quantity === card.item.quantity;
+  return same ? done : { kind: "refused", message: M.refused };
 }
 
 // The card's steps, the same in both apps --------------------------------------------------------------------------------

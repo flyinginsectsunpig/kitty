@@ -42,22 +42,31 @@ const pot = { id: POT, kind: "pot", title: "Holiday", category: "other", targetM
 const potDetail = { version: 7, currency: "ZAR", month: "2026-12", meId: ME, plan: pot, activity: [], missingRates: 0, items: null };
 
 type Call = { method: string; path: string; key: string | null; body: unknown };
+type Reply = { status: number; body?: unknown };
+type Route = (body: unknown) => Reply | Promise<Reply>;
 
-/** The ledger the server actions read and write with, as the signed-in person: "METHOD /path" routes, anything else 404. */
-function ledgerAs(routes: Record<string, () => { status: number; body?: unknown }>) {
+/** A ledger client over a fake network, as one signed-in person: "METHOD /path" routes, anything else 404. */
+function ledgerFor(routes: Record<string, Route>) {
   const calls: Call[] = [];
   const client = createLedgerClient("http://ledger.test", async () => "tok-1", async (req) => {
     const path = new URL(req.url).pathname;
     const text = req.method === "GET" ? "" : await req.clone().text();
-    calls.push({ method: req.method, path, key: req.headers.get("Idempotency-Key"), body: text ? JSON.parse(text) : undefined });
-    const reply = routes[`${req.method} ${path}`]?.() ?? { status: 404, body: { code: "not_found" } };
+    const body = text ? JSON.parse(text) : undefined;
+    calls.push({ method: req.method, path, key: req.headers.get("Idempotency-Key"), body });
+    const reply = (await routes[`${req.method} ${path}`]?.(body)) ?? { status: 404, body: { code: "not_found" } };
     return new Response(reply.body === undefined ? null : JSON.stringify(reply.body), { status: reply.status, headers: { "content-type": "application/json" } });
   });
-  vi.mocked(getLedger).mockResolvedValue(client);
-  return { calls, writes: () => calls.filter((c) => c.method !== "GET") };
+  return { client, calls, writes: () => calls.filter((c) => c.method !== "GET") };
 }
 
-const groupRoutes = (over: Record<string, () => { status: number; body?: unknown }> = {}) => ({
+/** The ledger every server action reads and writes with. */
+function ledgerAs(routes: Record<string, Route>) {
+  const ledger = ledgerFor(routes);
+  vi.mocked(getLedger).mockResolvedValue(ledger.client);
+  return ledger;
+}
+
+const groupRoutes = (over: Record<string, Route> = {}) => ({
   "GET /me": () => ({ status: 200, body: { id: "u1", displayName: "Thandi", email: null } }),
   [`GET /groups/${G}`]: () => ({ status: 200, body: GROUP }),
   [`GET /groups/${G}/plans/${POT}`]: () => ({ status: 200, body: potDetail }),
@@ -105,7 +114,8 @@ describe("the server actions: core's review and confirm, as the signed-in person
   });
 
   test("a new bill opens as the plan made with the operation ID", async () => {
-    ledgerAs(groupRoutes({ [`POST /groups/${G}/plans`]: () => ({ status: 201, body: { ...potDetail, plan: { ...pot, kind: "bill", title: "Water" } } }) }));
+    const made = (body: unknown) => ({ ...pot, id: (body as { id: string }).id, kind: "bill", title: "Water", targetMinor: 35000, dueOn: "2026-12-25", custody: null });
+    ledgerAs(groupRoutes({ [`POST /groups/${G}/plans`]: (body) => ({ status: 201, body: { ...potDetail, plan: made(body) } }) }));
     const r = await reviewPlanDraftAction(card(billPlan));
     if (!r.ok) throw new Error(r.message);
     expect(await confirmPlanDraftAction(r.review.ticket, false)).toMatchObject({ kind: "done", planId: r.review.ticket.operationId });
@@ -125,6 +135,56 @@ describe("the server actions: core's review and confirm, as the signed-in person
     ledgerAs(groupRoutes({ [`POST /groups/${G}/plans/${LIST}/items`]: () => ({ status: 409, body: { code: "plan_changed" } }) }));
     const ticket = { groupId: G, memberId: ME, operationId: "dddddddd-0000-4000-8000-000000000001", version: 3, card: listPlan };
     expect(await confirmPlanDraftAction(ticket, false)).toEqual({ kind: "stale", message: M.stale });
+  });
+
+  describe("requests at the same time are never answered for each other", () => {
+    const OP = "dddddddd-0000-4000-8000-000000000002";
+    const ticket = { groupId: G, memberId: ME, operationId: OP, version: 7, card: potPlan };
+    const contribute = `POST /groups/${G}/plans/${POT}/contributions`;
+    const asSam = { "GET /me": () => ({ status: 200, body: { id: "u2", displayName: "Sam", email: null } }) };
+
+    function hold() {
+      let release!: () => void;
+      const held = new Promise<void>((r) => (release = r));
+      return { release, after: (reply: Reply) => async () => (await held, reply) };
+    }
+
+    test("someone else sending this ticket while it's out is checked as themselves: refused, nothing sent, nothing refreshed for it", async () => {
+      const h = hold();
+      const thandi = ledgerFor(groupRoutes({ [contribute]: h.after({ status: 200, body: potDetail }) }));
+      const sam = ledgerFor(groupRoutes({ ...asSam, [contribute]: () => ({ status: 200, body: { ...potDetail, meId: SAM } }) }));
+      vi.mocked(getLedger).mockResolvedValueOnce(thandi.client).mockResolvedValueOnce(sam.client);
+
+      const mine = confirmPlanDraftAction(ticket, false);
+      const theirs = confirmPlanDraftAction(ticket, false);
+      h.release();
+      expect(await theirs).toEqual({ kind: "gone", message: M.gone });
+      expect(await mine).toMatchObject({ kind: "done", groupId: G, planId: POT });
+      expect(sam.writes()).toEqual([]);
+      expect(thandi.writes()).toHaveLength(1);
+      expect(revalidatePath).toHaveBeenCalledTimes(2); // once per page, for the one that saved
+    });
+
+    test("a changed ticket under the same operation ID is its own request: the ledger's refusal is what it hears, never the first one's save", async () => {
+      const h = hold();
+      const first = ledgerFor(groupRoutes({ [contribute]: h.after({ status: 200, body: potDetail }) }));
+      const changed = ledgerFor(groupRoutes({ [contribute]: () => ({ status: 422, body: { code: "idempotency_key_reused" } }) }));
+      vi.mocked(getLedger).mockResolvedValueOnce(first.client).mockResolvedValueOnce(changed.client);
+
+      const sent = confirmPlanDraftAction(ticket, false);
+      const other = confirmPlanDraftAction({ ...ticket, card: { ...potPlan, amountMinor: 1 } }, false);
+      h.release();
+      expect(await other).toEqual({ kind: "refused", message: M.refused });
+      expect(await sent).toMatchObject({ kind: "done" });
+      expect(changed.writes()).toEqual([{ method: "POST", path: `/groups/${G}/plans/${POT}/contributions`, key: OP, body: { id: OP, version: 7, amountMinor: 1 } }]);
+    });
+
+    test("a member removed between the review and Confirm sends nothing", async () => {
+      const ledger = ledgerAs(groupRoutes({ [`GET /groups/${G}`]: () => ({ status: 200, body: { ...GROUP, members: GROUP.members.slice(1) } }) }));
+      expect(await confirmPlanDraftAction(ticket, true)).toEqual({ kind: "gone", message: M.gone });
+      expect(ledger.writes()).toEqual([]);
+      expect(revalidatePath).not.toHaveBeenCalled();
+    });
   });
 });
 

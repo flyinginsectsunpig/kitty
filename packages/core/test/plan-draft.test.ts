@@ -64,6 +64,18 @@ const base = (over: Record<string, (body: unknown) => Reply | Promise<Reply>> = 
 
 const ticket = (c: object, version = 4): PlanDraftTicket => ({ groupId: G, memberId: ME, operationId: OP, version, card: parsePlanCard(c)! });
 
+/** What the ledger holds after each card lands: the bill made with the operation ID, or the card's pot or list. */
+const water = resource(OP, { kind: "bill", title: "Water", targetMinor: 35000, dueOn: "2026-12-25", custody: null });
+const holiday = resource(POT, {});
+const woolies = resource(LIST, { kind: "list", title: "Woolies", custody: null, targetMinor: null });
+
+/** A reply that waits until released: a request still out while another comes in. */
+function hold() {
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  return { release, after: (reply: Reply) => async () => (await held, reply) };
+}
+
 describe("the card, checked before anything is shown as actionable", () => {
   test("each shape the ai service sends, with IDs as the ledger writes them", () => {
     expect(parsePlanCard(billCard)).toEqual(billCard);
@@ -191,11 +203,12 @@ describe("review: read only, as the person, against the group now", () => {
 
 describe("confirm: one request, its operation ID as ID and key, at the reviewed version", () => {
   test.each([
-    ["a bill", billCard, `/groups/${G}/plans`, { id: OP, version: 4, kind: "bill", title: "Water", targetMinor: 35000, dueOn: "2026-12-25", monthly: false, estimated: false }, OP],
-    ["a pot contribution", potCard, `/groups/${G}/plans/${POT}/contributions`, { id: OP, version: 4, amountMinor: 50000 }, POT],
-    ["a list item", listCard, `/groups/${G}/plans/${LIST}/items`, { id: OP, version: 4, text: "bread", quantity: 2 }, LIST],
-  ])("%s", async (_, c, path, body, planId) => {
-    const l = ledger(base({ [`POST ${path}`]: () => ({ status: 200, body: detail(resource(planId, {})) }) }));
+    ["a bill", billCard, `/groups/${G}/plans`, { id: OP, version: 4, kind: "bill", title: "Water", targetMinor: 35000, dueOn: "2026-12-25", monthly: false, estimated: false }, water],
+    ["a pot contribution", potCard, `/groups/${G}/plans/${POT}/contributions`, { id: OP, version: 4, amountMinor: 50000 }, holiday],
+    ["a list item", listCard, `/groups/${G}/plans/${LIST}/items`, { id: OP, version: 4, text: "bread", quantity: 2 }, woolies],
+  ])("%s", async (_, c, path, body, plan) => {
+    const planId = plan.id;
+    const l = ledger(base({ [`POST ${path}`]: () => ({ status: 200, body: detail(plan) }) }));
     const outcome = await confirmPlanDraft(l.client, ticket(c), false);
     expect(outcome).toMatchObject({ kind: "done", groupId: G, planId });
     expect(l.writes()).toEqual([{ method: "POST", path, key: OP, body }]);
@@ -210,7 +223,7 @@ describe("confirm: one request, its operation ID as ID and key, at the reviewed 
     let tries = 0;
     const l = ledger(base({
       [`POST /groups/${G}/plans/${POT}/contributions`]: () => (++tries === 1 ? "network" : { status: 409, body: { code: "plan_changed" } }),
-      [`GET /groups/${G}/plans/${POT}`]: () => ({ status: 200, body: detail(resource(POT, {}), { activity: tries ? [{ id: OP }] : [] }) }),
+      [`GET /groups/${G}/plans/${POT}`]: () => ({ status: 200, body: detail(holiday, { activity: tries ? [{ id: OP, actorId: ME, amountMinor: 50000 }] : [] }) }),
     }));
     expect(await confirmPlanDraft(l.client, ticket(potCard), false)).toEqual({ kind: "uncertain", message: M.uncertain });
     expect(await confirmPlanDraft(l.client, ticket(potCard), true)).toMatchObject({ kind: "done", planId: POT });
@@ -221,15 +234,48 @@ describe("confirm: one request, its operation ID as ID and key, at the reviewed 
   test("a bill retried after it landed finds the plan made with its operation ID", async () => {
     const l = ledger(base({
       [`POST /groups/${G}/plans`]: () => ({ status: 409, body: { code: "plan_changed" } }),
-      [`GET /groups/${G}/plans/${OP}`]: () => ({ status: 200, body: detail(resource(OP, { kind: "bill", title: "Water" })) }),
+      [`GET /groups/${G}/plans/${OP}`]: () => ({ status: 200, body: detail(water) }),
     }));
     expect(await confirmPlanDraft(l.client, ticket(billCard), true)).toMatchObject({ kind: "done", planId: OP });
+  });
+
+  test.each([
+    ["a bill under its ID that isn't the one sent", billCard, `/groups/${G}/plans`, OP, detail({ ...water, title: "Rates" })],
+    ["a bill under its ID in another currency", billCard, `/groups/${G}/plans`, OP, detail(water, { currency: "EUR" })],
+    ["its ID on someone else's contribution", potCard, `/groups/${G}/plans/${POT}/contributions`, POT, detail(holiday, { activity: [{ id: OP, actorId: SAM, amountMinor: 50000 }] })],
+    ["its ID on another amount", potCard, `/groups/${G}/plans/${POT}/contributions`, POT, detail(holiday, { activity: [{ id: OP, actorId: ME, amountMinor: 1 }] })],
+    ["its ID on another item", listCard, `/groups/${G}/plans/${LIST}/items`, LIST, detail(woolies, { items: [{ id: OP, text: "milk", quantity: 2, addedById: ME }] })],
+    ["its ID on someone else's item", listCard, `/groups/${G}/plans/${LIST}/items`, LIST, detail(woolies, { items: [{ id: OP, text: "bread", quantity: 2, addedById: SAM }] })],
+    ["the plan read as another member", potCard, `/groups/${G}/plans/${POT}/contributions`, POT, detail(holiday, { meId: SAM, activity: [{ id: OP, actorId: ME, amountMinor: 50000 }] })],
+  ])("a retry is never called saved on %s", async (_, c, path, planId, read) => {
+    const l = ledger(base({
+      [`POST ${path}`]: () => ({ status: 409, body: { code: "plan_changed" } }),
+      [`GET /groups/${G}/plans/${planId}`]: () => ({ status: 200, body: read }),
+    }));
+    expect(await confirmPlanDraft(l.client, ticket(c), true)).toEqual({ kind: "refused", message: M.refused });
+  });
+
+  test("a retry finds its item, added by this member, still on the list", async () => {
+    const l = ledger(base({
+      [`POST /groups/${G}/plans/${LIST}/items`]: () => ({ status: 409, body: { code: "plan_changed" } }),
+      [`GET /groups/${G}/plans/${LIST}`]: () => ({ status: 200, body: detail(woolies, { items: [{ id: OP.toUpperCase(), text: "bread", quantity: 2, addedById: ME }] }) }),
+    }));
+    expect(await confirmPlanDraft(l.client, ticket(listCard), true)).toMatchObject({ kind: "done", planId: LIST });
+  });
+
+  test.each([
+    ["another plan", detail(resource(LIST, {}))],
+    ["another person", detail(holiday, { meId: SAM })],
+    ["another currency", detail(holiday, { currency: "EUR" })],
+  ])("a saved reply about %s is never this card saved", async (_, reply) => {
+    const l = ledger(base({ [`POST /groups/${G}/plans/${POT}/contributions`]: () => ({ status: 200, body: reply }) }));
+    expect(await confirmPlanDraft(l.client, ticket(potCard), false)).toEqual({ kind: "refused", message: M.refused });
   });
 
   test("a second tap while the first is out sends nothing more", async () => {
     let release!: () => void;
     const held = new Promise<void>((r) => (release = r));
-    const l = ledger(base({ [`POST /groups/${G}/plans/${LIST}/items`]: async () => (await held, { status: 200, body: detail(resource(LIST, {})) }) }));
+    const l = ledger(base({ [`POST /groups/${G}/plans/${LIST}/items`]: async () => (await held, { status: 200, body: detail(woolies) }) }));
     const a = confirmPlanDraft(l.client, ticket(listCard), false);
     const b = confirmPlanDraft(l.client, ticket(listCard), false);
     expect(b).toBe(a);
@@ -241,10 +287,81 @@ describe("confirm: one request, its operation ID as ID and key, at the reviewed 
     expect(l.writes()[1]).toEqual(l.writes()[0]);
   });
 
+  test("the same operation ID with anything else changed, while the first is out, is refused and sends nothing", async () => {
+    const h = hold();
+    const l = ledger(base({ [`POST /groups/${G}/plans/${LIST}/items`]: h.after({ status: 200, body: detail(woolies) }) }));
+    const first = confirmPlanDraft(l.client, ticket(listCard), false);
+    const changed = [
+      { ...ticket(listCard), version: 5 },
+      { ...ticket(listCard), memberId: SAM },
+      ticket({ ...listCard, item: { text: "milk", quantity: 2 } }),
+      ticket(potCard),
+    ].map((t) => confirmPlanDraft(l.client, t, false));
+    changed.forEach((p) => expect(p).not.toBe(first));
+    // The same ticket in other letters is the same ticket: it waits for the first.
+    expect(confirmPlanDraft(l.client, { ...ticket(listCard), operationId: OP.toUpperCase(), memberId: ME.toUpperCase() }, true)).toBe(first);
+    h.release();
+    expect(await Promise.all(changed)).toEqual(changed.map(() => ({ kind: "refused", message: M.invalid })));
+    expect(await first).toMatchObject({ kind: "done", planId: LIST });
+    expect(l.writes()).toHaveLength(1);
+
+    // Cleared once answered: a changed ticket is then a request of its own, checked as itself.
+    expect(await confirmPlanDraft(l.client, { ...ticket(listCard), memberId: SAM }, false)).toEqual({ kind: "gone", message: M.gone });
+    expect(l.writes()).toHaveLength(1);
+  });
+
+  test("another client's confirm of the same ticket never waits for, or hears, this one: each checks its own caller", async () => {
+    const h = hold();
+    const mine = ledger(base({ [`POST /groups/${G}/plans/${POT}/contributions`]: h.after({ status: 200, body: detail(holiday) }) }));
+    const sams = ledger(base({
+      "GET /me": () => ({ status: 200, body: { id: "user-sam", displayName: "Sam", email: null } }),
+      [`POST /groups/${G}/plans/${POT}/contributions`]: () => ({ status: 200, body: detail(holiday, { meId: SAM }) }),
+    }));
+    const a = confirmPlanDraft(mine.client, ticket(potCard), false);
+    const b = confirmPlanDraft(sams.client, ticket(potCard), false);
+    expect(b).not.toBe(a);
+    expect(await b).toEqual({ kind: "gone", message: M.gone }); // answered while the first is still out
+    expect(sams.writes()).toEqual([]);
+    h.release();
+    expect(await a).toMatchObject({ kind: "done", planId: POT });
+    expect(mine.writes()).toHaveLength(1);
+  });
+
+  test("the same person on another client sends their own request: the ledger's answer to it is the one they hear", async () => {
+    const h = hold();
+    const first = ledger(base({ [`POST /groups/${G}/plans/${POT}/contributions`]: h.after({ status: 200, body: detail(holiday) }) }));
+    const second = ledger(base({ [`POST /groups/${G}/plans/${POT}/contributions`]: () => ({ status: 409, body: { code: "request_in_progress" } }) }));
+    const a = confirmPlanDraft(first.client, ticket(potCard), false);
+    expect(await confirmPlanDraft(second.client, ticket(potCard), false)).toEqual({ kind: "uncertain", message: M.busy });
+    // The very same request, same key: the ledger, not this client, settles which one counts.
+    expect(second.writes()).toEqual([{ method: "POST", path: `/groups/${G}/plans/${POT}/contributions`, key: OP, body: { id: OP, version: 4, amountMinor: 50000 } }]);
+    h.release();
+    expect(await a).toMatchObject({ kind: "done" });
+  });
+
   test("someone no longer in the group sends nothing", async () => {
     const l = ledger(base({ [`GET /groups/${G}`]: () => ({ status: 200, body: { ...GROUP, members: GROUP.members.slice(1) } }) }));
     expect(await confirmPlanDraft(l.client, ticket(potCard), false)).toEqual({ kind: "gone", message: M.gone });
     expect(l.writes()).toEqual([]);
+  });
+
+  test("a person whose place in the group was replaced since the review sends nothing, on a first try or a retry", async () => {
+    const rejoined = { ...GROUP, members: [{ ...GROUP.members[0]!, id: "44444444-4444-4444-8444-444444444444" }, GROUP.members[1]!] };
+    const l = ledger(base({ [`GET /groups/${G}`]: () => ({ status: 200, body: rejoined }) }));
+    expect(await confirmPlanDraft(l.client, ticket(potCard), false)).toEqual({ kind: "gone", message: M.gone });
+    expect(await confirmPlanDraft(l.client, ticket(potCard), true)).toEqual({ kind: "gone", message: M.gone });
+    expect(l.writes()).toEqual([]);
+  });
+
+  test("a group that keeps another currency now is never sent the card's amount; a list item has no amount to check", async () => {
+    const l = ledger(base({
+      [`GET /groups/${G}`]: () => ({ status: 200, body: { ...GROUP, baseCurrency: "EUR" } }),
+      [`POST /groups/${G}/plans/${LIST}/items`]: () => ({ status: 200, body: detail(woolies, { currency: "EUR" }) }),
+    }));
+    expect(await confirmPlanDraft(l.client, ticket(billCard), false)).toEqual({ kind: "refused", message: M.currency });
+    expect(await confirmPlanDraft(l.client, ticket(potCard), true)).toEqual({ kind: "refused", message: M.currency });
+    expect(l.writes()).toEqual([]);
+    expect(await confirmPlanDraft(l.client, ticket(listCard), false)).toMatchObject({ kind: "done" });
   });
 
   test("a ticket changed on the way back is refused before anything is read", async () => {

@@ -65,7 +65,9 @@ export async function reviewPlanDraftAction(draft: unknown): Promise<PlanDraftCh
 
 /**
  * Sends a reviewed planning card, once: the ticket is parsed again here, and every retry is the same request with the same
- * operation ID. Once the ledger confirms it, the pages that show plans are refreshed.
+ * operation ID. Each call has its own ledger client, signed in as its caller, so core never hands it another request's
+ * answer: it checks its own caller, and two calls with one ticket are settled by the ledger's Idempotency-Key. Once the
+ * ledger confirms it, the pages that show plans are refreshed.
  */
 export async function confirmPlanDraftAction(ticket: unknown, retry: unknown): Promise<PlanDraftOutcome> {
   if (typeof retry !== "boolean") return { kind: "refused", message: PLAN_DRAFT_MESSAGES.invalid };
