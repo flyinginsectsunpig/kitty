@@ -41,7 +41,7 @@ def sanitize(source):
         first.save(output, "PDF", save_all=True, append_images=rest, resolution=160, quality=90)
     else:
         with Image.open(io.BytesIO(source), formats=["JPEG", "PNG", "WEBP"]) as image:
-            if image.n_frames != 1 or max(image.size) > 8192 or image.width * image.height > Image.MAX_IMAGE_PIXELS:
+            if getattr(image, "n_frames", 1) != 1 or max(image.size) > 8192 or image.width * image.height > Image.MAX_IMAGE_PIXELS:
                 raise ValueError("image dimensions")
             image.load()
             rgba = ImageOps.exif_transpose(image).convert("RGBA")

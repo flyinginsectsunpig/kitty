@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the E2E stack (phase 5d): local images with a test-only document renderer, over plain HTTP at
+# Starts the E2E stack (phase 5d): local images of docker-compose.yml's stack, over plain HTTP at
 # http://kitty.localhost, as Compose project kitty-e2e. Run from anywhere; stop it with e2e-down.sh.
 #   E2E_SKIP_BUILD=1  reuse the local/kitty-*:e2e images already built
 set -euo pipefail
@@ -45,10 +45,9 @@ if [ "${E2E_SKIP_BUILD:-}" != "1" ]; then
   done
 fi
 
-docker build -q -t local/kitty-ledger:e2e-renderer -f Dockerfile.e2e-ledger "$repo" > /dev/null
-
-# clamav (e2e.override.yml only) isn't anything's dependency: it runs inside the ledger's network namespace.
-"${compose[@]}" up -d caddy clamav
+# The same stack as docker-compose.yml: caddy brings up the ledger, and the ledger its scanner (clamav) and the
+# network namespace they share (ledger-net). The renderer is part of the ledger image.
+"${compose[@]}" up -d caddy
 
 # Ready means each piece answers for real, not just that its container started.
 wait_for() { # name, url, pattern the response must contain (or status codes after "status:")
@@ -70,17 +69,8 @@ wait_for keycloak "http://kitty.localhost/auth/realms/kitty/.well-known/openid-c
 wait_for ledger "http://kitty.localhost/api/health" 'status:200'
 wait_for web "http://kitty.localhost/" 'status:(200|307)'
 
-# The document scanner answers PONG on the ledger's loopback once its signatures are loaded. A first start may download them
-# (a few hundred MB), so it gets its own, longer limit; a container that has stopped fails at once.
-deadline=$((SECONDS + ${E2E_SCANNER_WAIT_SECONDS:-600}))
-until "${compose[@]}" exec -T clamav sh -c 'echo PING | nc -w 5 127.0.0.1 3310' 2>/dev/null | grep -q PONG; do
-  if [ "$SECONDS" -ge "$deadline" ] || [ -z "$("${compose[@]}" ps -q --status running clamav)" ]; then
-    echo "E2E stack: the document scanner (clamav) never became ready on the ledger's 127.0.0.1:3310" >&2
-    "${compose[@]}" ps >&2
-    "${compose[@]}" logs --tail 40 clamav >&2
-    exit 1
-  fi
-  sleep 5
-done
-echo "ready: clamav"
+# Attached documents, checked from inside the ledger: the scanner on its 127.0.0.1:3310 (a first start downloads the
+# signatures, a few hundred MB, so it gets its own, longer limit; a scanner that has stopped fails at once), and the
+# renderer on a JPEG and a PDF.
+CHECK_DOCUMENTS_WAIT_SECONDS="${E2E_SCANNER_WAIT_SECONDS:-600}" bash check-documents.sh --e2e
 echo "E2E stack ready at http://kitty.localhost"

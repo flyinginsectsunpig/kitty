@@ -49,6 +49,43 @@ file, the reply or a signature name.
 
 Remove the variable (`Remove-Item Env:Documents__UseLocalClamAv`) to go back to AMSI.
 
+## The released image
+
+`services/ledger/Dockerfile` builds one image for the ledger and its document renderer
+(`Features/Documents/sanitize.py`):
+
+- Python 3.13 (`python:3.13.18-slim-trixie`, the same base as the ai service) with Debian's latest fixes, plus
+  `poppler-utils` (`pdfinfo`, `pdftoppm`) and nothing else from apt.
+- Pillow 13.0.0, the wheel `services/ai/uv.lock` pins (the renderer's development venv), installed by hash from a
+  prebuilt wheel. Bump both together. pip is removed afterwards.
+- The ASP.NET Core 10 runtime, copied from `mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled`. It's
+  globalization-invariant, as the chiseled image was.
+- User `app`, uid 1654 (the .NET images' non-root user), for the ledger and every renderer process.
+  `Documents__Python=/usr/local/bin/python3`.
+
+The build ends with a smoke test, run as uid 1654 the way the ledger starts the renderer (an environment with only
+`PATH`, `python3 -I -B`). A generated JPEG and a generated PDF must come back rebuilt, and other bytes must be
+refused. If the renderer is broken, the build fails. The image includes Liberation fonts. The local check requires a PDF using unembedded Helvetica to render and an animated PNG to be refused. PDFs that trigger parser warnings are still rejected.
+
+The scanner isn't in the image. clamd runs next to the ledger and shares its network namespace, so the ledger's
+`127.0.0.1:3310` is clamd. clamd is bound to that IPv4 loopback address only, with no published port:
+
+| Where | How |
+| --- | --- |
+| Compose (`deploy/compose/docker-compose.yml`) | Service `clamav`. It shares `ledger-net`'s namespace with the ledger, and `ledger-net` answers to `ledger` on the network. Its signatures are kept in volume `clamav`. |
+| Helm (`deploy/charts/kitty-ledger`) | Container `clamav` in the ledger's pod. Its signatures are kept in PVC `kitty-ledger-clamav` (1 Gi). |
+
+The first start downloads the signatures (a few hundred MB) before clamd listens. After that, freshclam checks for
+updates twice a day. It downloads from ClamAV's mirrors and never sends anything. clamd reloads new signatures one at
+a time to keep within 2 GiB, and uploads get `503` for that minute. Until clamd answers, uploads get `503` and the
+rest of the ledger works. The scanner never makes the ledger unready.
+
+`bash deploy/compose/check-documents.sh` checks all of this from inside a running ledger container, as its user.
+Use `--e2e` for the E2E stack and `--k8s` for the cluster. It checks that clamd answers on `127.0.0.1:3310` and
+listens nowhere else, that the EICAR test file is found and a clean file passes, that the renderer rebuilds a JPEG and
+a PDF and refuses other bytes, and that the ledger isn't root. Deploying is covered in deploy/compose/RUNBOOK.md,
+"Attached documents".
+
 ## Tests
 
 - `dotnet test services/ledger/tests/Kitty.Ledger.UnitTests --filter FullyQualifiedName~ScannerTests` covers which
@@ -58,3 +95,4 @@ Remove the variable (`Remove-Item Env:Documents__UseLocalClamAv`) to go back to 
   private and shared bill invoices, and that a rejected, unavailable or timed-out inspection stores nothing. They need
   Docker for their Postgres, Azurite and Redpanda containers. Set `KITTY_REAL_INSPECTION=1` to use the real scanner and
   renderer instead of the stand-in inspection.
+- The image's own build smoke test, and `deploy/compose/check-documents.sh` against a running stack (above).

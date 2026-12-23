@@ -9,3 +9,9 @@ waitImage: busybox:1.37
 otel:
   endpoint: ""
   environment: production
+# The document scanner beside the ledger, in its pod (the same image and settings as Compose's clamav).
+clamav:
+  image: clamav/clamav:stable # the current supported ClamAV: an end-of-life one stops getting signatures
+  memory: 2Gi # limit: the signatures loaded, with room for a one-at-a-time reload
+  memoryRequest: 1280Mi
+  storage: 1Gi # kitty-ledger-clamav: the signatures and freshclam's working space

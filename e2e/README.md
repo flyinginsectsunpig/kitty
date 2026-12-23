@@ -37,17 +37,21 @@ Needs Docker, ports 80, 443 and 127.0.0.1:8180 free, and Node 24. The stack is `
 tests never share state. The plan journeys are marked slow (triple the 60 s timeout): the grocery list waits on an open
 list's own 15 s refresh to show the other phone's changes, with no reload.
 
-**Attached documents.** Even with `E2E_SKIP_BUILD=1`, the launcher builds a disposable renderer image from the local ledger image. It runs the published ledger as a non-root user alongside Python, Pillow and Poppler. The production image still needs its own renderer and local scanner before uploads can work there.
+**Attached documents.** The stack runs the released ledger image (`local/kitty-ledger:e2e`, built from
+`services/ledger/Dockerfile`), which includes the renderer: Python, Pillow and Poppler, run as the ledger's non-root
+user. It also runs `docker-compose.yml`'s own scanner, so there's no test-only scanner or renderer. The ledger scans
+every upload with clamd on its own loopback, `127.0.0.1:3310`, with no fallback (services/ledger/README.md, "Document
+scanner"). The `clamav` service shares the ledger's network namespace (through `ledger-net`) and binds clamd to
+`127.0.0.1` only. It has no published port, and nothing else on the network reaches it. `e2e.override.yml` only turns
+off its freshclam daemon, so signatures never reload mid-run.
 
- The ledger image is Linux, so it scans every upload with clamd on its own loopback,
-`127.0.0.1:3310`, with no fallback (services/ledger/README.md, "Document scanner"). The E2E stack alone adds a `clamav`
-service (`clamav/clamav:stable`, in `deploy/compose/e2e.override.yml`) that shares the ledger container's network
-namespace and binds clamd to `127.0.0.1` only: no published port, nothing else on the network reaches it, and production
-(`docker-compose.yml`) is unchanged. `e2e-up.sh` starts it and waits until it answers `PONG` on that loopback; the
-first start may download signatures (a few hundred MB, so it needs internet and about 1.5 GB of memory) and may take
-minutes. `E2E_SCANNER_WAIT_SECONDS` (default 600) bounds that wait; a scanner that stops or never answers fails
-`e2e-up.sh` with its logs. `e2e-down.sh` removes it with the rest, including its disposable signature database.
-Without it every upload gets `503` ("File checks are unavailable right now…").
+`e2e-up.sh` ends with `deploy/compose/check-documents.sh --e2e`, which runs inside the ledger container. It waits for
+clamd to answer on that loopback, then checks the scanner (the EICAR test file is found, a clean file passes, nothing
+else is listening) and the renderer (a JPEG and a PDF are rebuilt, other bytes refused). The first start downloads the
+signatures, a few hundred MB, so it needs internet and about 1.5 GB of memory, and can take minutes.
+`E2E_SCANNER_WAIT_SECONDS` (default 600) limits that wait. A scanner that stops or never answers fails `e2e-up.sh` and
+prints its logs. `e2e-down.sh` removes it with the rest, including its disposable signatures. Without the scanner,
+every upload gets `503` ("File checks are unavailable right now…").
 
 The browser reads and writes documents through the web's session bridge, `/web-api/groups/…/documents/…`, which sends
 the signed-in person's token to the ledger from the server. `/api/*` goes straight to the ledger (Caddy and the ingress)
