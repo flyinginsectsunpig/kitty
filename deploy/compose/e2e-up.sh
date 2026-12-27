@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts the E2E stack (phase 5d): the production images built from this checkout, over plain HTTP at
+# Starts the E2E stack (phase 5d): local images of docker-compose.yml's stack, over plain HTTP at
 # http://kitty.localhost, as Compose project kitty-e2e. Run from anywhere; stop it with e2e-down.sh.
 #   E2E_SKIP_BUILD=1  reuse the local/kitty-*:e2e images already built
 set -euo pipefail
@@ -45,6 +45,8 @@ if [ "${E2E_SKIP_BUILD:-}" != "1" ]; then
   done
 fi
 
+# The same stack as docker-compose.yml: caddy brings up the ledger, and the ledger its scanner (clamav) and the
+# network namespace they share (ledger-net). The renderer is part of the ledger image.
 "${compose[@]}" up -d caddy
 
 # Ready means each piece answers for real, not just that its container started.
@@ -66,4 +68,9 @@ wait_for keycloak "http://kitty.localhost/auth/realms/kitty/.well-known/openid-c
   '"issuer":"http://kitty.localhost/auth/realms/kitty"'
 wait_for ledger "http://kitty.localhost/api/health" 'status:200'
 wait_for web "http://kitty.localhost/" 'status:(200|307)'
+
+# Attached documents, checked from inside the ledger: the scanner on its 127.0.0.1:3310 (a first start downloads the
+# signatures, a few hundred MB, so it gets its own, longer limit; a scanner that has stopped fails at once), and the
+# renderer on a JPEG and a PDF.
+CHECK_DOCUMENTS_WAIT_SECONDS="${E2E_SCANNER_WAIT_SECONDS:-600}" bash check-documents.sh --e2e
 echo "E2E stack ready at http://kitty.localhost"

@@ -9,6 +9,7 @@ app and Caddy (automatic HTTPS). Cost: R0.
 ```
 browser ──https──► Caddy ─┬─ /auth/*  → Keycloak  (admin console blocked; SSH tunnel only)
                           ├─ /api/*   → ledger    (public API for the mobile app later)
+                          │              └─ 127.0.0.1:3310 → clamav (scans attached documents; never exposed)
                           └─ /*       → web       (Next.js; calls the ledger internally)
 ```
 
@@ -81,6 +82,65 @@ Push (the Android app) needs a free Firebase project, once:
 Phones register when someone signs in to an APK built with `google-services.json`; a phone that uninstalls the app is
 forgotten the next time a push to it fails.
 
+## 3c. Attached documents
+
+People attach invoices and receipts to expenses, payments and bills. The ledger scans each file with ClamAV, then
+rebuilds it from its pixels before storing it (services/ledger/README.md, "Document scanner" and "The released
+image"). It all happens on the server, and no file is sent anywhere. Nothing needs configuring:
+
+- The renderer (Python, Pillow, Poppler) is part of the ledger image.
+- The scanner is the `clamav` service. clamd listens only on the ledger's `127.0.0.1:3310` and has no port. clamav
+  and the ledger share the network namespace of `ledger-net`, a tiny "pause" container that answers to `ledger` on the
+  compose network. Either of them can restart without cutting the other off.
+- clamav uses about 1.3 GB of memory (limit 2 GB) and a few hundred MB of disk, in volume `kitty_clamav`.
+
+The first `up -d` downloads the signatures (a few hundred MB, over outbound HTTPS to `database.clamav.net`) before
+clamd answers. Until then, uploads get `503` ("File checks are unavailable right now…") and everything else works.
+Check it once `up -d` has returned:
+
+```bash
+bash deploy/compose/check-documents.sh   # waits up to 10 minutes for clamd, then checks the scanner and renderer
+```
+
+freshclam looks for new signatures twice a day. While clamd reloads them, about a minute, uploads get `503`.
+
+**Lifecycle**
+
+- `up -d`, `up -d caddy` and `up -d ledger` all start `ledger-net`, `clamav` and the ledger together, because the
+  ledger depends on its scanner. It doesn't wait for the signatures.
+- Restarting or recreating the ledger (a new image) leaves clamd running with its signatures loaded. Restarting or
+  recreating clamav leaves the ledger alone. Run `check-documents.sh` afterwards either way.
+- If `ledger-net` is recreated, the ledger and clamav must be recreated with it. A plain `up -d` does that. After
+  anything narrower, run `docker compose … up -d --force-recreate ledger clamav`.
+- `down` keeps the signatures. `down -v` deletes them, along with every other volume, including the database. Never
+  run it on a live server.
+- To start over with fresh signatures (a damaged database, or clamd unable to load it):
+
+  ```bash
+  c="docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env"
+  $c rm -sf clamav && docker volume rm kitty_clamav
+  $c up -d clamav                        # downloads them again; the ledger keeps running
+  bash deploy/compose/check-documents.sh
+  ```
+
+**If the check fails:** it prints clamav's recent log. "the ledger isn't running, or its image has no renderer" means
+the ledger is stopped or on an image built before the renderer (pull, then `up -d`). A scanner that never answers is
+usually a download that failed or ran out of memory (`docker compose … logs clamav`). Run `docker compose … restart
+clamav`, or start over with fresh signatures as above. Uploads keep failing safely with `503` in the meantime.
+
+**k3s (Helm, `deploy/charts/kitty-ledger`):** the same scanner runs as container `clamav` in the ledger's pod, with
+its signatures in PVC `kitty-ledger-clamav`. A rollout starts the new pod alongside the old one. The new clamd loads
+the signatures from the PVC in about a minute, and uploads that reach the new pod meanwhile get `503`. The node needs
+about 2 GB free during the overlap. After an Argo CD sync that changes the ledger:
+
+```bash
+bash deploy/compose/check-documents.sh --k8s   # waits for the rollout, then checks inside the new pod
+```
+
+To get fresh signatures there, run `kubectl -n kitty scale deployment kitty-ledger --replicas=0`, then
+`kubectl -n kitty delete pvc kitty-ledger-clamav`. Sync `kitty-ledger` in Argo CD (or `helm upgrade`) so the PVC is
+created again, then run `kubectl -n kitty scale deployment kitty-ledger --replicas=1`.
+
 ## 4. Configure and start
 
 ```bash
@@ -90,6 +150,7 @@ nano deploy/compose/.env        # fill every value; generate secrets with: opens
 docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env pull
 docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env up -d
 deploy/compose/smoke.sh kitty-yourname.duckdns.org
+bash deploy/compose/check-documents.sh   # attached documents (section 3c); the first run waits for signatures
 ```
 
 If the GHCR packages are private, either make them public in GitHub (Packages → settings) or run
@@ -104,9 +165,15 @@ git pull
 docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env pull
 docker compose -f deploy/compose/docker-compose.yml --env-file deploy/compose/.env up -d
 deploy/compose/smoke.sh kitty-yourname.duckdns.org
+bash deploy/compose/check-documents.sh
 ```
 
 Pin `KITTY_TAG=sha-…` to roll back to a known build.
+
+**Upgrading to attached documents:** the first `up -d` with this Compose file pulls `clamav/clamav` and
+`registry.k8s.io/pause`, and creates `ledger-net`, `clamav` and the `kitty_clamav` volume. It also recreates the ledger
+inside `ledger-net`, so the API is away for a few seconds. Caddy, web, pulse and ai still reach it as `ledger`. Check
+first that about 2 GB of memory and 1 GB of disk are free, then follow section 3c.
 
 **Upgrading to receipt scanning (phase 2b):** add `BLOB_ACCOUNT_KEY` (`openssl rand -base64 32`) and
 `AI_DB_PASSWORD` (`openssl rand -hex 24`) to `.env` before `up`; compose refuses to start without them.
@@ -208,7 +275,7 @@ Later realm changes are made in the admin console (or by re-importing deliberate
 | `keycloak.dump` | accounts and sign-in settings: losing this locks everyone out |
 | `azurite.tar.gz` | receipt photos |
 
-Redpanda's event log and Caddy's certificates are left out: both rebuild themselves.
+Redpanda's event log, Caddy's certificates and ClamAV's signatures are left out: all three rebuild themselves.
 
 The server keeps the newest 7; a copy of each goes to the private Object Storage bucket
 `kitty-backups` (Always Free: 20 GB), where a lifecycle rule deletes copies after 30 days.
@@ -283,3 +350,7 @@ deploy/compose/e2e-down.sh   # stops it and deletes its data
 
 `pnpm e2e` at the repository root does all three. Secrets are random, in `deploy/compose/e2e.env` (git-ignored).
 It needs ports 80, 443 and 127.0.0.1:8180 free. ai isn't started: the journeys don't use it.
+
+Attached documents work as in section 3c, with the same ledger image, `ledger-net` and `clamav`. `e2e.override.yml`
+only turns off clamav's freshclam daemon, so signatures never reload during a run. `e2e-up.sh` ends with
+`check-documents.sh --e2e`. The signatures are downloaded on each fresh start, and `e2e-down.sh` deletes them.

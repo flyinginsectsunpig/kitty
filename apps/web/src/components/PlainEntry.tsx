@@ -1,14 +1,17 @@
 "use client";
 
 import {
+  stagePlanDraft,
   afterParse,
   applyPick,
   askMessages,
   canSave,
   coverLines,
   coverNote,
+  dayMonth,
   draftMoney,
   draftShares,
+  planDraftKind,
   routeFirst,
   tickedOf,
   toggleCover,
@@ -29,8 +32,8 @@ import {
   savePayment,
   sendReminder,
 } from "@/app/plain-entry/actions";
-import { dayMonth } from "@/lib/day-month";
 import { ErrorBanner } from "./ErrorBanner";
+import { PlanDraftCard } from "./plans/PlanDraftCard";
 
 /** Errors after which a retry should replay the same request (same key): it may not have finished, or never arrived. */
 const KEEP_KEY = new Set(["request_in_progress", "unexpected", "network"]);
@@ -81,6 +84,9 @@ export function PlainEntry({
   // The card being checked is the last turn, when it's a draft.
   const last = turns.at(-1);
   const draft = last?.role === "draft" ? last.draft : null;
+  // A newer planning card, or one that fails its checks: shown by PlanDraftCard. An older one keeps Review in Planning.
+  const planKind = draft ? planDraftKind(draft) : null;
+  const planCard = planKind === "plan" || planKind === "invalid";
   const setDraft = (next: PlainDraft | null) =>
     setTurns((ts) => {
       const rest = ts.at(-1)?.role === "draft" ? ts.slice(0, -1) : ts;
@@ -256,7 +262,19 @@ export function PlainEntry({
           ))}
         </div>
       )}
-      {draft && (
+      {draft && planCard && (
+        // Checked and confirmed on the card itself; a new card (the key) starts from the top.
+        <PlanDraftCard
+          key={key}
+          draft={draft}
+          groupName={draft.groups.find((g) => g.id === draft.groupId)?.name}
+          onDone={() => {
+            void finished().then(() => router.refresh());
+          }}
+          onCancel={() => setDraft(null)}
+        />
+      )}
+      {draft && !planCard && (
         <DraftCard
           draft={draft}
           busy={busy}
@@ -273,6 +291,12 @@ export function PlainEntry({
           onSave={draft.intent === "payment" ? pay : save}
           onSend={send}
           onEdit={edit}
+          onPlan={() => {
+            if (!draft.planning || !draft.groupId || !draft.planningMemberId) return;
+            stagePlanDraft(draft.groupId, draft.planning, draft.planningMemberId);
+            setDraft(null);
+            router.push(`/groups/${draft.groupId}/planning`);
+          }}
           onCancel={() => setDraft(null)}
         />
       )}
@@ -290,6 +314,7 @@ function DraftCard({
   onSave,
   onSend,
   onEdit,
+  onPlan,
   onCancel,
 }: {
   draft: PlainDraft;
@@ -302,6 +327,7 @@ function DraftCard({
   onSave: () => void;
   onSend: () => void;
   onEdit: () => void;
+  onPlan: () => void;
   onCancel: () => void;
 }) {
   const nameOf = (id: string | null) => draft.members.find((m) => m.id === id)?.displayName ?? "?";
@@ -310,6 +336,13 @@ function DraftCard({
 
   return (
     <div className="space-y-3 rounded-xl border border-stone-200 p-3 dark:border-stone-700" aria-label="Check before saving">
+      {draft.intent === "planning" && draft.planning && (
+        <>
+          <p>{/* Draft only. */}{group?.name} · {draft.planning.kind === "goal" ? "Savings contribution" : "Bill"} · {draft.planning.title} · {draftMoney(draft.planning.amountMinor, draft.planning.currency)}
+          {draft.planning.dueOn && ` · due ${draft.planning.dueOn}`}</p>
+          <button type="button" className="btn-primary" disabled={busy} onClick={onPlan}>Review in Planning</button>
+        </>
+      )}
       {draft.intent === "unclear" && (
         <p className="text-sm">Kitty couldn&apos;t tell what to do with that. Try other words, or use the form.</p>
       )}

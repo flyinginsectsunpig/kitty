@@ -1,5 +1,7 @@
 # Kitty
 
+**Plan it. Split it. Square it.**
+
 **Split shared costs with friends, flatmates and travel groups: free, no ads, no limits.** Kitty does what you'd
 expect from a bill-splitting app, plus three things the big one doesn't: split a restaurant bill live at the table
 (everyone taps what they had on their own phone), scan the receipt, and just type "petrol R600 with Sam and Ana".
@@ -17,6 +19,10 @@ a single free Oracle Cloud server: **[kitty-split.duckdns.org](https://kitty-spl
 
 ## What it does
 
+- **Plan together.** Bills with due dates that one person can claim, monthly budgets, pots that ask each member for
+  a share (pledges are shown, but only money actually put in counts), and shared shopping lists that check out into
+  one expense or against a budget. Planning never creates a debt on its own: only an ordinary expense does.
+  [docs/planning.md](docs/planning.md)
 - **Groups and balances.** Add people before they've signed up. Split equally, by amount, percentage or shares,
   and see the fewest payments that settle everyone.
 - **Split the bill at the table.** The host enters the bill, everyone scans a QR code and taps what they had, live,
@@ -34,6 +40,30 @@ a single free Oracle Cloud server: **[kitty-split.duckdns.org](https://kitty-spl
   share.
 - **Android app** with the camera, links that open in the app, and adding expenses offline (they sync when you're
   back). The web app works on any phone too. **Use it from ChatGPT or Claude** through Kitty's MCP server.
+
+## Five journeys
+
+1. **Plan a household month:** rent and electricity with due dates, one bill claimed, a groceries budget that can
+   run over without anyone owing anyone.
+2. **Save towards something together:** a trip pot that asks each member for R1,500; a pledge shows what someone
+   means to put in, a contribution is what they did.
+3. **Shop from a shared list:** everyone adds to the list and ticks things off in the shop. Checkout makes one
+   expense: split, paid from the household's shared money or from a pot, and counted against a budget if you choose.
+4. **Split a real cost:** type it as a sentence, scan the receipt, or split the bill live at the table.
+5. **Square up:** see who owes whom with the fewest payments, settle, and ask Kitty, which answers from the ledger and
+   only ever drafts a change for you to review.
+
+The demo script walks through all five: [docs/demo-video.md](docs/demo-video.md).
+
+**Status, honestly:** Plan together (journeys 1 to 3, and the planning side of 5) is the newest part. It isn't in an
+Android release yet (0.1.0 came before it). Its automated tests were recorded passing locally
+([docs/planning.md](docs/planning.md)). The full browser and phone journeys, a recovery drill on the real schema and
+a `/me/plans` load run are still release checks and haven't been done.
+
+**Privacy:** plan responses are per person and never cached (`Cache-Control: private, no-store`). Payment proofs stay
+with the contributor and the collector. The AI reads summaries only, and invoices never reach a model.
+**Accessibility:** the planning screens give their controls labels and roles (Android accessibility props, web
+ARIA). No screen-reader pass or automated accessibility audit has been recorded yet.
 
 ## Architecture
 
@@ -88,7 +118,10 @@ flowchart TB
   - Integration tests against real Postgres, Redpanda and Azurite with Testcontainers.
   - A contract-drift check: the committed OpenAPI document and the generated client must match the code.
   - **Playwright end-to-end journeys**, each played by two people on two phones against the full stack.
-  - **k6 load tests** with p95 limits (read 100 ms, write 200 ms; recent runs: 7.5 ms and 12.9 ms).
+  - **k6 load tests** with p95 limits (read 100 ms, write 200 ms; recent runs: 7.5 ms and 12.9 ms), plus a local-only
+    test of the Plans feed (`GET /me/plans`) whose limits are still to be set from its first run.
+  - A **synthetic recovery rehearsal**: back up and restore throwaway, network-less Postgres containers and reconcile
+    totals, plan shapes, memberships and private files ([load](load/README.md)).
   - **AI evals** for receipts, sentences and Ask Kitty, with baselines CI won't let fall.
 - **Design first:** every phase has a written design and plan in [docs/superpowers](docs/superpowers), starting from
   [the overall design](docs/superpowers/specs/2026-11-15-kitty-design.md).

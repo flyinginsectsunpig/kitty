@@ -1,5 +1,6 @@
 import { supportedCurrencies } from "@kitty/money";
 import { ErrorBanner } from "@/components/ErrorBanner";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { loadGroup } from "@/lib/group-context";
 import { createTableSession } from "../actions";
 
@@ -15,8 +16,7 @@ export default async function NewTablePage({
   const { group, me } = await loadGroup(id);
 
   return (
-    <section className="space-y-4">
-      <h1 className="text-2xl font-bold">Split a bill at the table</h1>
+    <PlainPage title="Split a bill at the table" back={`/groups/${id}`} group={group}>
       <p className="text-sm text-stone-600 dark:text-stone-400">
         Enter what&apos;s on the bill, show everyone a QR code, and each person taps what they had. Shared plates and the tip are
         split fairly for you.
@@ -48,6 +48,6 @@ export default async function NewTablePage({
         </div>
         <button className="btn-primary w-full text-base">Start</button>
       </form>
-    </section>
+    </PlainPage>
   );
 }

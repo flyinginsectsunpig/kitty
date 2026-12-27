@@ -1,4 +1,4 @@
-import { allocateCovers, coverLines, coverNote, describeRate, draftMoney, errorMessage, type OpenItem } from "@kitty/core";
+import { allocateCovers, coverLines, coverNote, describeRate, draftMoney, errorMessage, type OpenItem, dayMonth, type Transfer } from "@kitty/core";
 import { convertMinor, formatMoney, parseRate } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,10 +14,8 @@ import { useGroup } from "../group/GroupContext";
 import { useAction } from "../hooks/useAction";
 import { useFetchRate } from "../hooks/useFetchRate";
 import { useLedger } from "../ledger";
-import { dayMonth } from "../lib/day-month";
 import { font, makeStyles, space, useColors } from "../theme";
 import { Folding, PaidStamp } from "./Stamp";
-import type { Transfer } from "./transfers";
 
 const FACE = 40;
 

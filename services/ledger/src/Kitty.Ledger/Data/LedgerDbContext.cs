@@ -10,6 +10,13 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
         Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter(System.Text.Json.JsonNamingPolicy.CamelCase) },
     };
 
+    public DbSet<PlanBoard> PlanBoards => Set<PlanBoard>();
+    public DbSet<PlanEntry> PlanEntries => Set<PlanEntry>();
+    public DbSet<PlanRecord> PlanRecords => Set<PlanRecord>();
+    public DbSet<PlanListItem> PlanListItems => Set<PlanListItem>();
+    public DbSet<DocumentFolder> DocumentFolders => Set<DocumentFolder>();
+    public DbSet<SupportingDocument> SupportingDocuments => Set<SupportingDocument>();
+    public DbSet<PaymentResponse> PaymentResponses => Set<PaymentResponse>();
     public DbSet<User> Users => Set<User>();
     public DbSet<Group> Groups => Set<Group>();
     public DbSet<Member> Members => Set<Member>();
@@ -30,12 +37,76 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
     public DbSet<PushDevice> PushDevices => Set<PushDevice>();
     public DbSet<WeeklySummary> WeeklySummaries => Set<WeeklySummary>();
     public DbSet<Reminder> Reminders => Set<Reminder>();
-    public DbSet<PaySettings> PaySettings => Set<PaySettings>();
-    public DbSet<Bill> Bills => Set<Bill>();
-    public DbSet<BillPayment> BillPayments => Set<BillPayment>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
+        b.Entity<PlanBoard>(e =>
+        {
+            e.HasKey(x => x.GroupId);
+            e.HasOne<Group>().WithOne().HasForeignKey<PlanBoard>(x => x.GroupId);
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.HasMany(x => x.Items).WithOne().HasForeignKey(x => x.GroupId);
+            e.HasMany(x => x.Events).WithOne().HasForeignKey(x => x.GroupId);
+            e.HasMany(x => x.Alerts).WithOne().HasForeignKey(x => x.GroupId);
+            e.HasMany(x => x.ListItems).WithOne().HasForeignKey(x => x.GroupId);
+        });
+        b.Entity<PlanRecord>(e =>
+        {
+            e.HasIndex(x => new { x.SeriesId, x.DueOn }).IsUnique();
+            e.Property(x => x.BudgetPeriod).HasMaxLength(10);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_PlanRecords_AskPerMemberMinor", "\"AskPerMemberMinor\" IS NULL OR \"AskPerMemberMinor\" > 0");
+                // Only an until budget has an end date, and it always has one.
+                t.HasCheckConstraint("CK_PlanRecords_BudgetEndsOn", "(\"BudgetEndsOn\" IS NOT NULL) = (\"BudgetPeriod\" IS NOT DISTINCT FROM 'until')");
+                t.HasCheckConstraint("CK_PlanRecords_BudgetPeriod", "\"BudgetPeriod\" IS NULL OR (\"Kind\" = 'budget' AND \"BudgetPeriod\" IN ('monthly', 'until'))");
+                // A list holds no money: no target and no ask.
+                t.HasCheckConstraint("CK_PlanRecords_List", "\"Kind\" <> 'list' OR (\"AmountMinor\" = 0 AND \"AskPerMemberMinor\" IS NULL)");
+                // Only a finalised bill keeps the positive estimate it replaced.
+                t.HasCheckConstraint("CK_PlanRecords_SeriesEstimateMinor",
+                    "\"SeriesEstimateMinor\" IS NULL OR (\"SeriesEstimateMinor\" > 0 AND \"Kind\" = 'bill' AND NOT \"Estimated\")");
+            });
+        });
+        b.Entity<PlanAlert>().HasKey(x => new { x.GroupId, x.MemberId });
+        b.Entity<PlanListItem>(e =>
+        {
+            e.Property(x => x.Text).HasMaxLength(120);
+            e.HasIndex(x => new { x.PlanId, x.Position });
+            // Its list must exist and is never deleted under it; the writer finds items only on their own group's locked board.
+            e.HasOne<PlanRecord>().WithMany().HasForeignKey(x => x.PlanId).OnDelete(DeleteBehavior.Restrict);
+            e.ToTable(t =>
+            {
+                t.HasCheckConstraint("CK_PlanListItems_EstimatedPriceMinor", "\"EstimatedPriceMinor\" IS NULL OR \"EstimatedPriceMinor\" >= 0");
+                t.HasCheckConstraint("CK_PlanListItems_Position", "\"Position\" >= 0");
+                t.HasCheckConstraint("CK_PlanListItems_Quantity", "\"Quantity\" IS NULL OR \"Quantity\" > 0");
+            });
+        });
+        b.Entity<PlanEntry>(e =>
+        {
+            e.HasIndex(x => new { x.GroupId, x.Sequence }).IsUnique();
+            e.HasIndex(x => x.ExpenseId).IsUnique().HasFilter("\"Reversed\" = FALSE");
+            e.HasOne<Expense>().WithMany().HasForeignKey(x => x.ExpenseId).OnDelete(DeleteBehavior.Restrict);
+            e.HasOne<PlanRecord>().WithMany().HasForeignKey(x => x.ItemId).OnDelete(DeleteBehavior.Restrict);
+        });
+        b.Entity<DocumentFolder>(e =>
+        {
+            e.HasKey(x => new { x.GroupId, x.Kind, x.ParentId });
+            e.Property(x => x.Version).IsConcurrencyToken();
+            e.HasOne<Group>().WithMany().HasForeignKey(x => x.GroupId);
+        });
+        b.Entity<SupportingDocument>(e =>
+        {
+            e.HasOne<DocumentFolder>().WithMany().HasForeignKey(x => new { x.GroupId, x.Kind, x.ParentId });
+            e.HasIndex(x => new { x.OwnerId, x.ExpiresAt });
+            e.HasIndex(x => new { x.PurgedAt, x.ExpiresAt });
+            e.HasIndex(x => x.ObjectId).IsUnique();
+        });
+        b.Entity<PaymentResponse>(e =>
+        {
+            e.HasOne<Settlement>().WithMany().HasForeignKey(x => x.SettlementId);
+            e.HasIndex(x => new { x.SettlementId, x.Version }).IsUnique();
+        });
+
         b.Entity<User>(e =>
         {
             e.HasIndex(u => u.KeycloakSub).IsUnique();
@@ -48,6 +119,7 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
         {
             e.Property(g => g.Name).HasMaxLength(60);
             e.Property(g => g.BaseCurrency).HasMaxLength(3).IsFixedLength();
+            e.Property(g => g.Colour).HasMaxLength(10);
             e.HasMany(g => g.Members).WithOne().HasForeignKey(m => m.GroupId).OnDelete(DeleteBehavior.Restrict);
             e.HasOne<User>().WithMany().HasForeignKey(g => g.CreatedByUserId).OnDelete(DeleteBehavior.Restrict);
         });
@@ -84,6 +156,8 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
             e.HasIndex(x => new { x.GroupId, x.OccurredOn, x.CreatedAt, x.Id });
             // One expense per schedule period, deleted ones included: a period someone deleted is not added again.
             e.HasIndex(x => new { x.RecurringScheduleId, x.RecurringPeriod }).IsUnique();
+            // A budget tag is a plain id checked on write under the group lock: no foreign key, so nothing cascades from a plan.
+            e.HasIndex(x => x.PlanId).HasFilter("\"PlanId\" IS NOT NULL");
             e.HasOne<Group>().WithMany().HasForeignKey(x => x.GroupId).OnDelete(DeleteBehavior.Restrict);
             e.OwnsMany(x => x.Payers, p =>
             {
@@ -107,29 +181,6 @@ public sealed class LedgerDbContext(DbContextOptions<LedgerDbContext> options) :
             // Every publish bumps it: two changes racing from the same version can't both publish (pulse keeps the higher).
             e.Property(x => x.Version).IsConcurrencyToken();
             e.HasOne<User>().WithOne().HasForeignKey<NotificationSettings>(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-        });
-
-        b.Entity<PaySettings>(e =>
-        {
-            e.HasKey(x => x.UserId);
-            e.Property(x => x.Currency).HasMaxLength(3).IsFixedLength();
-            e.HasOne<User>().WithOne().HasForeignKey<PaySettings>(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-        });
-
-        b.Entity<Bill>(e =>
-        {
-            e.HasKey(x => x.Id);
-            e.Property(x => x.Name).HasMaxLength(100);
-            e.Property(x => x.Currency).HasMaxLength(3).IsFixedLength();
-            e.Property(x => x.Repeat).HasConversion<string>().HasMaxLength(10);
-            e.HasIndex(x => x.UserId);
-            e.HasOne<User>().WithMany().HasForeignKey(x => x.UserId).OnDelete(DeleteBehavior.Cascade);
-        });
-
-        b.Entity<BillPayment>(e =>
-        {
-            e.HasKey(x => new { x.BillId, x.DueOn });
-            e.HasOne<Bill>().WithMany().HasForeignKey(x => x.BillId).OnDelete(DeleteBehavior.Cascade);
         });
 
         b.Entity<WeeklySummary>(e =>

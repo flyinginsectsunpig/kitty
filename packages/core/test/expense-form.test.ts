@@ -98,6 +98,35 @@ describe("toExpenseWriteDto", () => {
     const dto = toExpenseWriteDto(form({ version: 3 }));
     expect("error" in dto ? dto : dto.version).toBe(3);
   });
+
+  test("a new expense sends clearPlan false and no plan tag", () => {
+    const dto = toExpenseWriteDto(form());
+    expect(dto).toHaveProperty("clearPlan", false);
+    expect(dto).not.toHaveProperty("planId");
+  });
+
+  test("an edit of a budget-tagged expense keeps its tag: clearPlan false, planId left out", () => {
+    const tagged = {
+      id: "e1", version: 4, description: "Market", category: "groceries", currency: "ZAR", amountMinor: 5000,
+      occurredOn: "2026-12-02", payers: [{ memberId: A, amountMinor: 5000 }],
+      split: { method: "equal" as const, participants: [{ memberId: A, value: null }, { memberId: B, value: null }] },
+      planId: "99999999-9999-9999-9999-999999999999",
+    };
+    const dto = toExpenseWriteDto({ ...editExpenseForm(tagged, [A, B], A), description: "Market run" });
+    expect(dto).toMatchObject({ id: "e1", version: 4, description: "Market run", clearPlan: false });
+    expect(dto).not.toHaveProperty("planId");
+  });
+
+  test("clearPlan is false with a typed rate too, and never true", () => {
+    for (const f of [form(), form({ version: 2 }), form({ currency: "EUR", fxRate: "19.5" })]) {
+      const dto = toExpenseWriteDto(f);
+      expect("error" in dto ? dto : dto.clearPlan).toBe(false);
+    }
+  });
+
+  test("a form error has no clearPlan to send", () => {
+    expect(toExpenseWriteDto(form({ amount: "" }))).toEqual({ error: "Enter a valid amount." });
+  });
 });
 
 describe("newExpenseForm", () => {

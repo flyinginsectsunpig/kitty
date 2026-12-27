@@ -1,0 +1,23 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.kittyslip'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.kittyslip"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  // ML Kit's Latin text recognition with the model bundled in the app: no download from Play services, no network.
+  implementation "com.google.mlkit:text-recognition:16.0.1"
+}

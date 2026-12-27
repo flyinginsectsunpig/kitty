@@ -1,6 +1,7 @@
 import type { BalancesDto } from "@kitty/api-client";
 import { useState } from "react";
 import { AccessibilityInfo, ActivityIndicator, Text } from "react-native";
+import { finish, payCards, type Paid, type PayCard } from "@kitty/core";
 import { Button } from "../../../../components/Button";
 import { Card, LoadState } from "../../../../components/Screen";
 import { useGroup } from "../../../../group/GroupContext";
@@ -9,7 +10,6 @@ import { GroupPage } from "../../../../groups/GroupPage";
 import { PaidList } from "../../../../groups/PaidList";
 import { AllSquare } from "../../../../groups/Stamp";
 import { TransferCard } from "../../../../groups/TransferCard";
-import { finish, payCards, type Paid, type PayCard } from "../../../../groups/transfers";
 import { useLoad } from "../../../../hooks/useLoad";
 import { usePullToRefresh } from "../../../../hooks/usePullToRefresh";
 import { useReduceMotion } from "../../../../hooks/useReduceMotion";

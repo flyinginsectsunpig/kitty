@@ -1,14 +1,15 @@
+import { Documents } from "./Documents";
 import type { Schemas } from "@kitty/api-client";
 import { formatMoney } from "@kitty/money";
 import { useCallback, useState } from "react";
 import { Alert, Pressable, Text, View } from "react-native";
+import { dayMonth } from "@kitty/core";
 import { Button } from "../components/Button";
 import { ErrorBanner } from "../components/ErrorBanner";
 import { Icon } from "../components/Icon";
 import { useGroup } from "../group/GroupContext";
 import { useAction } from "../hooks/useAction";
 import { useLedger } from "../ledger";
-import { dayMonth } from "../lib/day-month";
 import { font, makeStyles, space, useColors } from "../theme";
 import { ListCard, SectionTitle } from "./ListCard";
 
@@ -76,6 +77,7 @@ function PaidRow({ line: r, onDeleted }: { line: PaidLine; onDeleted: () => void
       {open && (
         <View style={styles.more}>
           {what !== "" && <Text style={styles.small}>{`for: ${what}`}</Text>}
+          {(p.fromMemberId === me.id || p.toMemberId === me.id) && <Documents groupId={group.id} kind="payment" parentId={p.id} />}
           <ErrorBanner message={remove.error} />
           <Button title="Delete" variant="danger" busy={remove.busy} accessibilityLabel={`Delete payment: ${who} ${money}`} onPress={confirmDelete} />
         </View>

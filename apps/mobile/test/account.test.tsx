@@ -1,14 +1,14 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { Text } from "react-native";
 import { formatMoney as fmt } from "@kitty/money";
 import Account from "../src/app/(app)/(tabs)/account";
 import Limit from "../src/app/(app)/limit";
-import { loadCountBills, loadLimit, saveLimit } from "../src/home/limit";
-import { fakeLedger, json } from "./support/fake-ledger";
+import { loadLimit, saveLimit } from "../src/home/limit";
+import { fakeLedger, json, type Call } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
 
-const routes = { "(app)/(tabs)/account": Account, "(app)/notifications": () => <Text>Notifications page</Text>, "(app)/pay": () => <Text>Pay page</Text> };
+const routes = { "(app)/(tabs)/account": Account, "(app)/notifications": () => <Text>Notifications page</Text> };
 
 test("shows who is signed in", async () => {
   const { client } = fakeLedger({ "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: "zee@example.com" }) });
@@ -39,7 +39,6 @@ test("signing out works even when your details couldn't load", async () => {
 describe("your settings at a glance", () => {
   const ME = { id: "user-me", displayName: "Zee", email: "zee@example.com" };
   const news = { expensePush: true, expenseEmail: false, paymentPush: true, paymentEmail: false, weeklyPush: true, weeklyEmail: false, reminderPush: true, reminderEmail: false, emailAvailable: true };
-  const personal = (pay: unknown) => ({ pay, period: { start: "2026-12-01", end: "2026-12-31" }, bills: [], later: [] });
   const label = (name: RegExp) => screen.getByRole("link", { name }).props.accessibilityLabel;
 
   test("each row says how it's set", async () => {
@@ -47,31 +46,20 @@ describe("your settings at a glance", () => {
       "GET /me": () => json(200, ME),
       "GET /groups": () => json(200, []),
       "GET /me/notifications": () => json(200, news),
-      "GET /me/personal": () => json(200, personal({ payMinor: 2400000, currency: "ZAR", payday: 25 })),
     });
-    const { app } = await renderApp(routes, client, "/account");
+    await renderApp(routes, client, "/account");
     await waitFor(() => expect(label(/^Notifications/)).toBe("Notifications, Phone only"));
     await waitFor(() => expect(label(/^Owing limit/)).toBe("Owing limit, Off"));
-    await waitFor(() => expect(label(/^Your pay/)).toBe("Your pay, On the 25th"));
-    await fireEvent.press(screen.getByRole("link", { name: /^Your pay/ }));
-    expect(app.getPathname()).toBe("/pay");
-  });
-
-  test("no pay yet says so", async () => {
-    const { client } = fakeLedger({ "GET /me": () => json(200, ME), "GET /me/personal": () => json(200, personal(null)) });
-    await renderApp(routes, client, "/account");
-    await waitFor(() => expect(label(/^Your pay/)).toBe("Your pay, Not set"));
   });
 
   test("a value that couldn't load is blank, not Off or Not set", async () => {
     const down = () => {
       throw new TypeError("Network request failed");
     };
-    const { client } = fakeLedger({ "GET /me": () => json(200, ME), "GET /groups": down, "GET /me/notifications": down, "GET /me/personal": down });
+    const { client } = fakeLedger({ "GET /me": () => json(200, ME), "GET /groups": down, "GET /me/notifications": down });
     await renderApp(routes, client, "/account");
     await screen.findByText("Zee");
     expect(label(/^Notifications/)).toBe("Notifications");
-    expect(label(/^Your pay/)).toBe("Your pay");
     expect(screen.queryByText("Not set")).toBeNull();
   });
 
@@ -131,16 +119,9 @@ describe("owing limit", () => {
     expect(await loadLimit("test-user")).toBeNull();
   });
 
-  const owing = (netMinor: number, unpaid = 0) =>
+  const owing = (netMinor: number) =>
     fakeLedger({
       "GET /groups": () => json(200, [{ id: "g1", name: "Flat", baseCurrency: "ZAR", memberCount: 2, myNet: [{ currency: "ZAR", netMinor: -netMinor }] }]),
-      "GET /me/personal": () =>
-        json(200, {
-          pay: null,
-          period: { start: "2026-12-01", end: "2026-12-31" },
-          later: [],
-          bills: unpaid ? [{ id: "b1", name: "Rent", expectedMinor: unpaid, currency: "ZAR", varies: false, repeat: "monthly", dayOfMonth: 1, onDate: null, dueOn: "2026-12-01", paid: false, actualMinor: null, paidDueOn: null, removed: false }] : [],
-        }),
     }).client;
   const ring = () => screen.queryByTestId("coin-ring", { includeHiddenElements: true });
 
@@ -157,14 +138,12 @@ describe("owing limit", () => {
     expect(await loadLimit("test-user")).toEqual({ currency: "ZAR", minor: 100000 });
   });
 
-  test("bills count, until they're switched off", async () => {
+  test("only friends contribute to the limit", async () => {
     await saveLimit("test-user", { currency: "ZAR", minor: 100000 });
-    await renderApp(limitRoutes, owing(50000, 60000), "/limit");
-    expect(await screen.findByText(fmt(110000, "ZAR"))).toBeTruthy();
-    expect(await screen.findByText(`${fmt(10000, "ZAR")} over your limit`)).toBeTruthy();
-    await fireEvent(screen.getByLabelText("Count bills too"), "valueChange", false);
+    await renderApp(limitRoutes, owing(50000), "/limit");
+    expect(await screen.findByText(fmt(50000, "ZAR"))).toBeTruthy();
+    expect(screen.queryByLabelText("Count bills too")).toBeNull();
     expect(await screen.findByText("50% of your limit")).toBeTruthy();
-    expect(screen.getByText(fmt(110000, "ZAR"))).toBeTruthy(); // what you owe is the same either way
   });
 
   test("a first limit: an empty box to type in, an empty ring, and no − or + yet", async () => {
@@ -182,23 +161,6 @@ describe("owing limit", () => {
     expect(ring()).toBeTruthy();
   });
 
-  test("bills that can't load: no figure without them, and a way to try again", async () => {
-    await saveLimit("test-user", { currency: "ZAR", minor: 100000 });
-    let down = true;
-    const { client } = fakeLedger({
-      "GET /groups": () => json(200, [{ id: "g1", name: "Flat", baseCurrency: "ZAR", memberCount: 2, myNet: [{ currency: "ZAR", netMinor: -50000 }] }]),
-      "GET /me/personal": () => (down ? json(500, { code: "unexpected" }) : json(200, { pay: null, period: { start: "2026-12-01", end: "2026-12-31" }, later: [], bills: [] })),
-    });
-    await renderApp(limitRoutes, client, "/limit");
-    expect(await screen.findByText("Your bills couldn't load.")).toBeTruthy();
-    expect(screen.queryByText(fmt(50000, "ZAR"))).toBeNull();
-    expect(screen.queryByText(/of your limit/)).toBeNull();
-    expect(ring()).toBeNull();
-    down = false;
-    await fireEvent.press(screen.getByRole("button", { name: "Try again" }));
-    expect(await screen.findByText("50% of your limit")).toBeTruthy();
-    expect(screen.queryByText("Your bills couldn't load.")).toBeNull();
-  });
 
   test("tapping the amount turns it into one to type in", async () => {
     await saveLimit("test-user", { currency: "ZAR", minor: 150000 });
@@ -243,12 +205,72 @@ describe("owing limit", () => {
     await waitFor(async () => expect((await row()).props.accessibilityLabel).toBe(`Owing limit, ${fmt(50000, "EUR")}`));
   });
 
-  test("the limit screen can stop counting bills toward the limit", async () => {
-    await renderApp(limitRoutes, ledger(), "/limit");
-    const toggle = await screen.findByLabelText("Count bills too");
-    expect(toggle.props.value).toBe(true);
-    await fireEvent(toggle, "valueChange", false);
-    await waitFor(async () => expect(await loadCountBills("test-user")).toBe(false));
+  /** All the Me tab and the limit screen may ask the ledger for: me, my notification settings and my groups. */
+  const FRIENDS_ONLY = ["GET /me", "GET /me/notifications", "GET /groups"];
+  const strays = (calls: Call[]) => calls.map((c) => `${c.method} ${c.path}`).filter((r) => !FRIENDS_ONLY.includes(r));
+  const flat = (id: string, owe: number) => ({ id, name: `Flat ${id}`, baseCurrency: "ZAR", memberCount: 2, myNet: [{ currency: "ZAR", netMinor: -owe }] });
+
+  test("neither the Me tab nor the limit screen asks for personal spending, only my groups", async () => {
+    await saveLimit("test-user", { currency: "ZAR", minor: 100000 });
+    const { client, calls } = fakeLedger({
+      "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: null }),
+      "GET /groups": () => json(200, [flat("g1", 50000)]),
+    });
+    await renderApp(limitRoutes, client, "/account");
+    await waitFor(async () => expect((await row()).props.accessibilityLabel).toBe(`Owing limit, ${fmt(100000, "ZAR")}`));
+    await fireEvent.press(await row());
+    expect(await screen.findByText("50% of your limit")).toBeTruthy();
+    await act(async () => {}); // whatever else either screen was going to ask for has been asked
+    expect(calls.some((c) => c.method === "GET" && c.path === "/groups")).toBe(true);
+    expect(strays(calls)).toEqual([]);
+  });
+
+  test("over the limit between friends: what I owe across every group, by how much, with a full ring", async () => {
+    await saveLimit("test-user", { currency: "ZAR", minor: 100000 });
+    const { client, calls } = fakeLedger({ "GET /groups": () => json(200, [flat("g1", 60000), flat("g2", 50000)]) });
+    await renderApp(limitRoutes, client, "/limit");
+    expect(await screen.findByText(fmt(110000, "ZAR"))).toBeTruthy();
+    expect(await screen.findByText(`${fmt(10000, "ZAR")} over your limit`)).toBeTruthy();
+    expect(screen.queryByText(/% of your limit/)).toBeNull();
+    expect(ring()).toBeTruthy();
+    expect(screen.queryByLabelText("Count bills too")).toBeNull();
+    expect(screen.getByRole("button", { name: "Save" }).props.accessibilityState).toEqual(expect.objectContaining({ disabled: false }));
+    expect(await loadLimit("test-user")).toEqual({ currency: "ZAR", minor: 100000 }); // being over changes nothing that's saved
+    expect(strays(calls)).toEqual([]);
+  });
+
+  test("a limit kept in another currency is Off once my groups say otherwise, and isn't put in the box", async () => {
+    await saveLimit("test-user", { currency: "EUR", minor: 50000 });
+    await renderApp(limitRoutes, ledger(), "/account");
+    await waitFor(async () => expect((await row()).props.accessibilityLabel).toBe("Owing limit, Off"));
+    await fireEvent.press(await row());
+    await screen.findByLabelText("Most you want to owe (ZAR)");
+    await act(async () => {}); // the saved limit has been read
+    expect(screen.getByLabelText("Most you want to owe (ZAR)").props.value).toBe("");
+    expect(ring()).toBeNull();
+    expect(screen.queryByText(/of your limit/)).toBeNull();
+    expect(await loadLimit("test-user")).toEqual({ currency: "EUR", minor: 50000 }); // kept as it was, never converted
+  });
+
+  test("with no connection and no copy of my groups, the saved limit shows as it is and nothing is saved in a guessed currency", async () => {
+    await saveLimit("test-user", { currency: "EUR", minor: 50000 });
+    const { client, calls } = fakeLedger({
+      "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: null }),
+      "GET /groups": () => {
+        throw new TypeError("Network request failed");
+      },
+    });
+    await renderApp(limitRoutes, client, "/account");
+    await waitFor(async () => expect((await row()).props.accessibilityLabel).toBe(`Owing limit, ${fmt(50000, "EUR")}`));
+    const before = calls.filter((c) => c.path === "/groups").length;
+    await fireEvent.press(await row());
+    await waitFor(() => expect(calls.filter((c) => c.path === "/groups").length).toBeGreaterThan(before));
+    await act(async () => {}); // the failure has landed
+    const save = screen.queryByRole("button", { name: "Save" });
+    expect(save === null || save.props.accessibilityState?.disabled === true).toBe(true);
+    expect(screen.queryByLabelText(/^Most you want to owe/)).toBeNull();
+    expect(await loadLimit("test-user")).toEqual({ currency: "EUR", minor: 50000 });
+    expect(strays(calls)).toEqual([]);
   });
 });
 

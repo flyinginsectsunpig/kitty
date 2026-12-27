@@ -13,6 +13,6 @@ public sealed record ExpenseLineDto(Guid ExpenseId, string Description, DateOnly
         var paidBy = e.Payers.OrderByDescending(p => p.AmountMinor).ThenBy(p => Name(p.MemberId), StringComparer.Ordinal)
             .Select(p => Name(p.MemberId));
         return new ExpenseLineDto(e.Id, e.Description, e.OccurredOn, e.Category, MoneyDto.Of(e.AmountMinor, currency),
-            MoneyDto.Of(e.Shares.Where(s => s.MemberId == me).Sum(s => s.AmountMinor), currency), string.Join(" and ", paidBy));
+            MoneyDto.Of(e.Shares.Where(s => s.MemberId == me).Sum(s => s.AmountMinor), currency), e.Payers.Count == 0 ? "Shared funds" : string.Join(" and ", paidBy));
     }
 }

@@ -8,6 +8,16 @@ It talks to the ledger directly with a Keycloak token obtained on the phone (Aut
 client `kitty-mobile`). Tokens live only in the OS keystore (`expo-secure-store`). Shared logic (table state,
 live reconnects, expense form rules, receipt upload, error text) comes from `@kitty/core`, the same code web uses.
 
+Sign in, sign up and sign out are native screens (`src/app/sign-in-email.tsx`, `sign-up.tsx`, `forgot-password.tsx`):
+no browser tab or WebView ever opens. `src/auth/native-flow.ts` talks to Keycloak's own login/registration form
+directly over `expo/fetch` — it fetches the page the authorize URL leads to, posts the typed credentials to the
+exact form Keycloak rendered there (trusted only by its id, `kc-form-login` or `kc-register-form`, and only once its
+action is confirmed to still be on Keycloak's own server), and reads the authorization code off the final redirect.
+`src/auth/trusted-url.ts` pins every request to that one origin (HTTPS, except `localhost`/`127.0.0.1` for this
+README's dev setup) and keeps a per-attempt cookie jar that nothing else ever sees. Sign-out posts the refresh token
+to `end_session` directly (OIDC's non-browser RP-Initiated Logout), and a forgotten password is requested the same
+way, from the login page's own reset-credentials link.
+
 ## Run it locally (Android emulator or a USB phone)
 
 You need:

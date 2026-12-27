@@ -30,7 +30,7 @@ export default function TableScreen() {
 function Plain({ children }: { children: ReactNode }) {
   const { group } = useGroup();
   return (
-    <BandPage band={useBand(group.id).band} title="Splitting the bill" onBack={useGoBack(`/groups/${group.id}`)}>
+    <BandPage band={useBand(group).band} title="Splitting the bill" onBack={useGoBack(`/groups/${group.id}`)}>
       {children}
     </BandPage>
   );

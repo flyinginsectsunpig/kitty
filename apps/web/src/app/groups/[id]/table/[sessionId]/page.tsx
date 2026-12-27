@@ -1,5 +1,6 @@
 import { notFound } from "next/navigation";
 import QRCode from "qrcode";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { HostTable } from "@/components/table/HostTable";
 import { loadGroup } from "@/lib/group-context";
 import { isUuid } from "@kitty/core";
@@ -16,13 +17,15 @@ export default async function HostTablePage({ params }: { params: Promise<{ id: 
   const qrDataUrl = await QRCode.toDataURL(link, { margin: 1, width: 320 });
 
   return (
-    <HostTable
-      initial={session}
-      groupId={id}
-      members={group.members.map((m) => ({ id: m.id, displayName: m.displayName }))}
-      hubUrl={hubUrl()}
-      link={link}
-      qrDataUrl={qrDataUrl}
-    />
+    <PlainPage title={session.title} back={`/groups/${id}`} group={group}>
+      <HostTable
+        initial={session}
+        groupId={id}
+        members={group.members.map((m) => ({ id: m.id, displayName: m.displayName }))}
+        hubUrl={hubUrl()}
+        link={link}
+        qrDataUrl={qrDataUrl}
+      />
+    </PlainPage>
   );
 }

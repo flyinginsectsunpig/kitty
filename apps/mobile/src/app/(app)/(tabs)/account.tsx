@@ -1,3 +1,4 @@
+import { useGroupBalances } from "../../../home/useGroupBalances";
 import { formatMoney } from "@kitty/money";
 import { Link, type Href } from "expo-router";
 import { Pressable, Text, View } from "react-native";
@@ -11,8 +12,6 @@ import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
 import { useLedger } from "../../../ledger";
 import { newsSummary } from "../../../notifications/summary";
 import { useOffline } from "../../../offline/OfflineProvider";
-import { ordinal } from "../../../personal/payday";
-import { usePersonal } from "../../../personal/usePersonal";
 import { font, makeStyles, space, useColors } from "../../../theme";
 
 const FACE = 92;
@@ -28,14 +27,12 @@ export default function AccountScreen() {
   const { signOutSafely } = useOffline();
   const me = useLoad(() => ledger.GET("/me"), [ledger]);
   const news = useLoad(() => ledger.GET("/me/notifications"), [ledger]);
-  const { groups, personal, main } = usePersonal();
+  const { main, ready } = useGroupBalances();
   const { limit, loaded } = useOwingLimit();
   useReloadOnReturn(news.reload); // back from changing one of them
-  useReloadOnReturn(personal.reload);
 
   // Until groups load the main currency isn't known: show the saved limit as it is rather than "Off".
-  const limitText = limit && (groups.data === null || limit.currency === main) ? formatMoney(limit.minor, limit.currency) : "Off";
-  const pay = personal.data && (personal.data.pay ? `On the ${ordinal(personal.data.pay.payday)}` : "Not set");
+  const limitText = limit && (!ready || limit.currency === main) ? formatMoney(limit.minor, limit.currency) : "Off";
 
   return (
     <BandPage
@@ -62,7 +59,6 @@ export default function AccountScreen() {
       <View style={styles.card}>
         <Setting href="/notifications" icon="bell" label="Notifications" value={news.data && newsSummary(news.data)} first />
         <Setting href="/limit" icon="limit" label="Owing limit" value={loaded ? limitText : null} />
-        <Setting href="/pay" icon="pay" label="Your pay" value={pay} />
       </View>
       <View style={styles.card}>
         <Pressable accessibilityRole="button" onPress={() => void signOutSafely()} style={({ pressed }) => [styles.row, styles.first, pressed && styles.pressed]}>

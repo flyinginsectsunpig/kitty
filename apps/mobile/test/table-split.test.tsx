@@ -1,9 +1,8 @@
-import type { TableSession } from "@kitty/core";
+import { type TableSession, tipMemory } from "@kitty/core";
 import { act, fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import * as ImagePicker from "expo-image-picker";
 import { Alert, Share } from "react-native";
 import { config } from "../src/config";
-import { tipMemory } from "../src/table/tip";
 import { json } from "./support/fake-ledger";
 import { connections } from "./support/fake-signalr";
 import { G, ME, SAM } from "./support/group";

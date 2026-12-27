@@ -1,45 +1,51 @@
-import { fireEvent, renderRouter, screen, within } from "expo-router/testing-library";
+import { renderRouter, screen, fireEvent } from "expo-router/testing-library";
 import { StyleSheet, Text } from "react-native";
 import SignIn from "../src/app/sign-in";
 
-const mockAuth = { signIn: jest.fn<Promise<unknown>, []>(), notice: null as string | null };
+const mockAuth = { notice: null as string | null };
 jest.mock("../src/auth/AuthProvider", () => ({ useAuth: () => mockAuth }));
 
-const open = () => renderRouter({ "sign-in": SignIn, home: () => <Text>Home page</Text> }, { initialUrl: "/sign-in" });
-const order = () => screen.getAllByText(/./).map((t) => t.props.children);
+const open = (initialUrl = "/sign-in") =>
+  renderRouter({ "sign-in": SignIn, "sign-in-email": () => <Text>Sign-in form</Text>, "sign-up": () => <Text>Sign-up form</Text> }, { initialUrl });
 
 beforeEach(() => {
   mockAuth.notice = null;
-  mockAuth.signIn.mockReset();
 });
 
-test("signed out: the promise and one button, on the sky colour", async () => {
+test("signed out: the promise and two buttons (sign in, sign up), on the sky colour", async () => {
   await open();
   expect(screen.getByRole("header", { name: "Split costs, not friendships." })).toBeTruthy();
   expect(screen.getByText("Unlimited expenses, no ads, free forever.")).toBeTruthy();
-  expect(screen.getByText("New here? You can create an account on the next screen.")).toBeTruthy();
-  expect(screen.getAllByRole("button")).toHaveLength(1);
-  expect(within(screen.getByTestId("icon-cat", { includeHiddenElements: true })).getByText("R", { includeHiddenElements: true })).toBeTruthy(); // the cat from the app's icon
+  expect(screen.getByRole("button", { name: "Sign in" })).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Sign up" })).toBeTruthy();
+  expect(screen.getAllByRole("button")).toHaveLength(2);
+  expect(screen.getByTestId("icon-cat", { includeHiddenElements: true }).props.accessibilityElementsHidden).toBe(true);
   expect(StyleSheet.flatten(screen.getByTestId("signed-out").props.style).backgroundColor).toBe("#e0f2fe");
 });
 
-test("what went wrong, and why you were signed out, are above the button", async () => {
+test("why you were signed out shows above the buttons", async () => {
   mockAuth.notice = "You were signed out.";
-  mockAuth.signIn.mockRejectedValue(new Error("offline"));
   await open();
-  await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
-  await screen.findByText(/^Couldn't reach Kitty/);
-  const words = order();
-  const at = (start: string) => words.findIndex((w) => typeof w === "string" && w.startsWith(start));
-  expect(at("You were")).toBeGreaterThan(-1);
-  expect(at("You were")).toBeLessThan(at("Sign in"));
-  expect(at("Couldn't reach")).toBeLessThan(at("Sign in"));
+  expect(screen.getByText("You were signed out.")).toBeTruthy();
 });
 
-test("signing in goes Home", async () => {
-  mockAuth.signIn.mockResolvedValue({});
+test("Sign in opens the native email screen, not a browser", async () => {
   const app = await open();
   await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
-  expect(await screen.findByText("Home page")).toBeTruthy();
-  expect(app.getPathname()).toBe("/home");
+  expect(await screen.findByText("Sign-in form")).toBeTruthy();
+  expect(app.getPathname()).toBe("/sign-in-email");
+});
+
+test("Sign up opens its own native screen", async () => {
+  const app = await open();
+  await fireEvent.press(screen.getByRole("button", { name: "Sign up" }));
+  expect(await screen.findByText("Sign-up form")).toBeTruthy();
+  expect(app.getPathname()).toBe("/sign-up");
+});
+
+test("a signed-out QR scan's next link follows through to the email screen", async () => {
+  const app = await open("/sign-in?next=%2Ft%2Fs1%3Fg%3Dg1");
+  await fireEvent.press(screen.getByRole("button", { name: "Sign in" }));
+  await screen.findByText("Sign-in form");
+  expect(app.getSearchParams().next).toBe("/t/s1?g=g1");
 });

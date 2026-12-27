@@ -34,6 +34,7 @@ public static class SpendingEndpoints
         if (toDate is { } to) query = query.Where(e => e.OccurredOn <= to);
         if (category is not null) query = query.Where(e => e.Category == category);
         var rows = await query.ToListAsync(ct);
+        rows.AddRange(await SharedPurchases.ReadAsync(db, groupId, fromDate, toDate, category, text, ct));
         if (text is not null) rows = rows.Where(e => e.Description.Contains(text, StringComparison.OrdinalIgnoreCase)).ToList();
 
         var names = await db.Members.Where(m => m.GroupId == groupId).ToDictionaryAsync(m => m.Id, m => m.DisplayName, ct);

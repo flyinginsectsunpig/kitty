@@ -1,16 +1,21 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { AuthClient } from "./client";
+import type { AuthClient, AuthOutcome, Credentials, Registration } from "./client";
 import { createTokenKeeper, SignedOut, type TokenStore } from "./tokens";
 
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
+
+/** `ok: true` means signed in. Otherwise `message` is ready to show, and `verifyEmail` says whether it's an error or just "check your email". */
+export type AuthResult = { ok: true } | { ok: false; verifyEmail: boolean; message: string };
 
 type AuthValue = {
   status: AuthStatus;
   /** Shown on the sign-in screen after the app had to sign someone out. */
   notice: string | null;
-  /** Resolves true once signed in; false when the user cancelled. Throws when sign-in failed. */
-  signIn(): Promise<boolean>;
+  login(credentials: Credentials): Promise<AuthResult>;
+  /** Direct registration, then signs the new account in (unless it still needs email verification). */
+  register(input: Registration): Promise<AuthResult>;
   signOut(): Promise<void>;
+  requestPasswordReset(email: string): Promise<void>;
   /** A valid access token. Throws SignedOut (and flips status) when the session is gone. */
   getAccessToken(): Promise<string>;
   /**
@@ -21,6 +26,10 @@ type AuthValue = {
   /** Who's signed in, as the token's `sub`: read from the stored token, so it works with no network (offline data). */
   userKey: string | null;
 };
+
+const WRONG_CREDENTIALS_MESSAGE = "That email and password don't match. Try again.";
+const REGISTRATION_FAILED_MESSAGE = "Couldn't create your account. Check your details and try again.";
+const VERIFY_EMAIL_MESSAGE = "Check your email to verify your account, then sign in.";
 
 /** The `sub` claim of a JWT, without checking it (only used to key this user's data on the phone). */
 export function subjectOf(token: string | undefined): string | null {
@@ -75,15 +84,23 @@ export function AuthProvider({ client, store, children }: { client: AuthClient; 
     }
   }, [keeper]);
 
-  const signIn = useCallback(async () => {
-    const tokens = await client.signIn();
-    if (!tokens) return false;
-    await keeper.save(tokens);
-    setUserKey(subjectOf(tokens.accessToken));
-    setNotice(null);
-    setStatus("signedIn");
-    return true;
-  }, [client, keeper]);
+  const settle = useCallback(
+    async (outcome: AuthOutcome, fallbackMessage: string): Promise<AuthResult> => {
+      if (outcome.kind === "signedIn") {
+        await keeper.save(outcome.tokens);
+        setUserKey(subjectOf(outcome.tokens.accessToken));
+        setNotice(null);
+        setStatus("signedIn");
+        return { ok: true };
+      }
+      if (outcome.kind === "verifyEmail") return { ok: false, verifyEmail: true, message: VERIFY_EMAIL_MESSAGE };
+      return { ok: false, verifyEmail: false, message: outcome.message ?? fallbackMessage };
+    },
+    [keeper],
+  );
+  const login = useCallback((credentials: Credentials) => client.login(credentials).then((o) => settle(o, WRONG_CREDENTIALS_MESSAGE)), [client, settle]);
+  const register = useCallback((input: Registration) => client.register(input).then((o) => settle(o, REGISTRATION_FAILED_MESSAGE)), [client, settle]);
+  const requestPasswordReset = useCallback((email: string) => client.requestPasswordReset(email), [client]);
 
   const signOutHooks = useRef(new Set<() => Promise<void>>());
   const beforeSignOut = useCallback((hook: () => Promise<void>) => {
@@ -104,12 +121,12 @@ export function AuthProvider({ client, store, children }: { client: AuthClient; 
     setUserKey(null);
     setStatus("signedOut");
     // Local sign-out first, so a failed network call can't leave the app signed in.
-    await client.signOut(tokens?.idToken).catch(() => {});
+    await client.signOut(tokens?.refreshToken).catch(() => {});
   }, [client, keeper]);
 
   const value = useMemo(
-    () => ({ status, notice, signIn, signOut, getAccessToken, beforeSignOut, userKey }),
-    [status, notice, signIn, signOut, getAccessToken, beforeSignOut, userKey],
+    () => ({ status, notice, login, register, signOut, requestPasswordReset, getAccessToken, beforeSignOut, userKey }),
+    [status, notice, login, register, signOut, requestPasswordReset, getAccessToken, beforeSignOut, userKey],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

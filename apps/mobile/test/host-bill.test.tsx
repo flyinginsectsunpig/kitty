@@ -1,11 +1,10 @@
-import type { TableSession } from "@kitty/core";
+import { type TableSession, tipBehind, tipMemory } from "@kitty/core";
 import { act, screen, waitFor } from "expo-router/testing-library";
 import * as ImagePicker from "expo-image-picker";
 import { useState } from "react";
 import { Text } from "react-native";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import { useGroup } from "../src/group/GroupContext";
-import { tipBehind, tipMemory } from "../src/table/tip";
 import { draftBill, useHostBill, type HostBill } from "../src/table/useHostBill";
 import { json } from "./support/fake-ledger";
 import { connections } from "./support/fake-signalr";

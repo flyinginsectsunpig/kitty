@@ -1,3 +1,5 @@
+import { useEffect, useRef, useState } from "react";
+import { Platform, useWindowDimensions, View } from "react-native";
 import { Slot } from "expo-router";
 import { AuthProvider } from "../auth/AuthProvider";
 import { createKeycloakClient } from "../auth/client";
@@ -17,11 +19,33 @@ export default function RootLayout() {
         <LedgerProvider>
           <OfflineProvider>
             <AiProvider>
-              <Slot />
+              <LiveSlot />
             </AiProvider>
           </OfflineProvider>
         </LedgerProvider>
       </AuthProvider>
     </AppearanceShell>
+  );
+}
+
+// Android can keep Fabric's old text measurements when only fontScale changes.
+// Briefly change the available width by one dp to remeasure the mounted
+// screen without replacing the navigator or discarding an in-progress form.
+function LiveSlot() {
+  const { fontScale } = useWindowDimensions();
+  const previous = useRef(fontScale);
+  const [measuring, setMeasuring] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== "android" || previous.current === fontScale) return;
+    previous.current = fontScale;
+    setMeasuring(true);
+    const timer = setTimeout(() => setMeasuring(false), 120);
+    return () => clearTimeout(timer);
+  }, [fontScale]);
+
+  return (
+    <View style={{ flex: 1, paddingEnd: measuring ? 1 : 0 }}>
+      <Slot />
+    </View>
   );
 }

@@ -1,8 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useFocusEffect } from "expo-router";
 import { useCallback, useState } from "react";
+import type { Amount } from "@kitty/core";
 import { useOffline } from "../offline/OfflineProvider";
-import type { Amount } from "./totals";
 
 /**
  * "I don't want to owe more than R1,000": a personal setting kept on this phone, per signed-in user, so another account
@@ -29,39 +29,27 @@ export async function clearLimit(userKey: string): Promise<void> {
   await AsyncStorage.removeItem(key(userKey));
 }
 
-const countBillsKey = (userKey: string) => `kitty.owingLimit.countBills.${userKey}`;
-
-/** Whether bills count toward the limit. On unless this person turned it off. */
-export async function loadCountBills(userKey: string): Promise<boolean> {
-  return (await AsyncStorage.getItem(countBillsKey(userKey))) !== "false";
-}
-
-export async function saveCountBills(userKey: string, on: boolean): Promise<void> {
-  await AsyncStorage.setItem(countBillsKey(userKey), on ? "true" : "false");
-}
-
-/** The signed-in user's limit and whether bills count toward it; `loaded` is false until both have been read. */
+/**
+ * The signed-in user's limit; `loaded` is false until it has been read. Only what I owe friends counts toward it. An
+ * older "count bills" setting may still be stored beside it: it's no longer read, and left where it is.
+ */
 export function useOwingLimit(): {
   limit: Amount | null;
-  countBills: boolean;
   loaded: boolean;
   save(limit: Amount): Promise<void>;
   clear(): Promise<void>;
-  setCountBills(on: boolean): Promise<void>;
 } {
   const { userKey } = useOffline();
   const [limit, setLimit] = useState<Amount | null>(null);
-  const [countBills, setCountBillsState] = useState(true);
   const [loaded, setLoaded] = useState(false);
   // Read again whenever the screen comes back into view: the limit is set on its own screen.
   useFocusEffect(
     useCallback(() => {
       let live = true;
       if (!userKey) return;
-      void Promise.all([loadLimit(userKey), loadCountBills(userKey)]).then(([l, c]) => {
+      void loadLimit(userKey).then((l) => {
         if (!live) return;
         setLimit(l);
-        setCountBillsState(c);
         setLoaded(true);
       });
       return () => {
@@ -82,13 +70,5 @@ export function useOwingLimit(): {
     await clearLimit(userKey);
     setLimit(null);
   }, [userKey]);
-  const setCountBills = useCallback(
-    async (on: boolean) => {
-      if (!userKey) return;
-      await saveCountBills(userKey, on);
-      setCountBillsState(on);
-    },
-    [userKey],
-  );
-  return { limit, countBills, loaded, save, clear, setCountBills };
+  return { limit, loaded, save, clear };
 }

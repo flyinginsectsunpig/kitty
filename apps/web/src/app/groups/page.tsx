@@ -1,5 +1,7 @@
+import { groupDefaults, groupEntry, isGroupKind } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import Link from "next/link";
+import { PlainPage } from "@/components/frame/PlainPage";
 import { PlainEntry } from "@/components/PlainEntry";
 import { getLedger, unwrap } from "@/lib/ledger";
 
@@ -8,13 +10,10 @@ export default async function GroupsPage() {
   const groups = unwrap(await ledger.GET("/groups"));
 
   return (
-    <section className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Your groups</h1>
-        <div className="flex items-center gap-4">
-          <Link href="/settings/notifications" className="text-sm text-brand-600 hover:underline">Notifications</Link>
-          <Link href="/groups/new" className="btn-primary">New group</Link>
-        </div>
+    <PlainPage title="Your groups">
+      <div className="flex flex-wrap gap-2">
+        <Link href="/groups/new" className="btn-primary">New group</Link>
+        <Link href="/plans" className="btn-secondary">Your plans</Link>
       </div>
 
       {groups.length > 0 && <PlainEntry />}
@@ -27,11 +26,11 @@ export default async function GroupsPage() {
         <ul className="space-y-3">
           {groups.map((g) => (
             <li key={g.id}>
-              <Link href={`/groups/${g.id}`} className="card flex items-center justify-between hover:border-brand-500">
+              <Link href={groupEntry(g).path} className="card flex items-center justify-between hover:border-brand-500">
                 <div>
                   <p className="font-semibold">{g.name}</p>
                   <p className="text-sm text-stone-500">
-                    {g.memberCount} {g.memberCount === 1 ? "person" : "people"}
+                    {kindName(g.kind)} · {g.memberCount} {g.memberCount === 1 ? "person" : "people"}
                   </p>
                 </div>
                 <div className="text-right text-sm">
@@ -51,6 +50,11 @@ export default async function GroupsPage() {
           ))}
         </ul>
       )}
-    </section>
+    </PlainPage>
   );
+}
+
+/** A kind this app doesn't know (an older or newer ledger) shows as Casual rather than breaking the list. */
+function kindName(kind: unknown): string {
+  return groupDefaults(isGroupKind(kind) ? kind : "casual").wording.name;
 }

@@ -1,0 +1,229 @@
+/*
+ * Start a plan's cards, as the app deals them (apps/mobile/src/plans/StartPlan.tsx): orange Kitty over a slight fan of
+ * four, dealt one after another, the picked one raised; and, once the ledger confirms it, that card dealt onto the group's
+ * Table or into its Fridge. Sizes are in em, so the cards and their words grow with the text, and the fan wraps rather than
+ * cuts anything off. With motion reduced nothing moves: the cards are simply there, and so is the dealt card.
+ */
+
+.stage {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding: 1rem;
+  container-type: inline-size;
+}
+
+.dealer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.kitty {
+  position: relative;
+  z-index: 3;
+  width: clamp(64px, 5em, 96px);
+  height: auto;
+  margin-bottom: -0.5em;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .brows { animation: brows 4.4s ease-in-out infinite; }
+}
+
+@keyframes brows {
+  0%, 86%, 100% { translate: 0 0; }
+  89%, 95% { translate: 0 -4px; }
+}
+
+.fan {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.1em 0.25em;
+  margin: 0;
+  padding: 1em 0 0.9em;
+  list-style: none;
+}
+
+.slot {
+  position: relative;
+  z-index: 1;
+  display: flex;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.3em;
+  min-width: 6.4em;
+  max-width: 9em;
+  min-height: 8.6em;
+  padding: 0.6em 0.65em;
+  border: 1.5px solid #fed7aa;
+  border-radius: 12px;
+  background: var(--card);
+  color: #c2410c;
+  text-align: left;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+  transform: translateY(var(--y, 0)) rotate(var(--deg, 0deg));
+  cursor: pointer;
+}
+
+.card[aria-pressed="true"] {
+  border-color: #ea580c;
+  background: #fff7ed;
+  transform: translateY(calc(var(--y, 0px) - 16px)) rotate(var(--deg, 0deg));
+}
+
+.slot:has([aria-pressed="true"]) { z-index: 2; }
+
+.card[aria-disabled="true"] { cursor: default; }
+
+.card:focus-visible {
+  outline: 3px solid #ea580c;
+  outline-offset: 3px;
+}
+
+.cardName {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cardBlurb {
+  font-size: 0.85em;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-color-scheme: dark) {
+  .card { border-color: #7c2d12; color: #fdba74; }
+  .card[aria-pressed="true"] { border-color: #f97316; background: #431407; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card {
+    transition: transform 0.18s ease-out, border-color 0.18s, background-color 0.18s;
+    animation: deal 0.28s cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+    animation-delay: calc(var(--i, 0) * 90ms);
+  }
+}
+
+@keyframes deal {
+  from { opacity: 0; transform: translateY(-90px) rotate(0deg); }
+}
+
+/* On a narrow card, or with large text, the fan wraps to rows: then the cards sit straight, so none lies over another. */
+@container (width < 30em) {
+  .card { transform: none; }
+  .card[aria-pressed="true"] { transform: translateY(-6px); }
+}
+
+/* Bill's How often and The amount is, and a budget's How long: real radio buttons, drawn as pills. */
+.choice {
+  display: inline-flex;
+  cursor: pointer;
+}
+
+.choice span {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0.4em 1em;
+  border: 1.5px solid var(--field, #d6d3d1);
+  border-radius: 999px;
+  font-weight: 600;
+}
+
+.choice input:checked + span {
+  border-color: #ea580c;
+  background: #fff7ed;
+  color: #9a3412;
+}
+
+.choice input:focus-visible + span {
+  outline: 3px solid #ea580c;
+  outline-offset: 2px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .choice input:checked + span { background: #431407; color: #fed7aa; }
+}
+
+/* The summary: each label over its figure on a narrow screen, beside it where there's room; a figure never splits. */
+.facts {
+  display: grid;
+  gap: 0.6em;
+  margin: 0;
+}
+
+.fact {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.1em 1em;
+  padding-bottom: 0.5em;
+  border-bottom: 1px solid var(--line);
+}
+
+.fact dd { margin: 0; text-align: right; }
+
+/* Dealt: the card goes onto the Table or into the Fridge, a moment, then the plan opens. */
+.dealt {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35em;
+  padding: 0.5em 0;
+  text-align: center;
+}
+
+.scene {
+  position: relative;
+  display: grid;
+  height: 72px;
+  place-items: center;
+}
+
+.table {
+  width: 104px;
+  height: 60px;
+  border-radius: 50%;
+  border: 5px solid #8a5a32;
+  background: #1f7a4c;
+}
+
+.fridge {
+  width: 46px;
+  height: 64px;
+  border: 1px solid #5fb898;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #a8e6cf 0 33%, #5fb898 33% calc(33% + 2px), #a8e6cf calc(33% + 2px));
+}
+
+.fly {
+  position: absolute;
+  display: grid;
+  width: 26px;
+  height: 36px;
+  place-items: center;
+  border: 2px solid #ea580c;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #c2410c;
+  transform: scale(0.75);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fly { animation: fly 0.65s cubic-bezier(0.33, 1, 0.68, 1) backwards; }
+}
+
+@keyframes fly {
+  from { transform: translateY(-70px) rotate(-14deg) scale(1); }
+}
+
+@media (forced-colors: active) {
+  .card, .choice span, .fly { border-color: CanvasText; }
+  .card[aria-pressed="true"], .choice input:checked + span { border-color: Highlight; outline: 2px solid Highlight; }
+}

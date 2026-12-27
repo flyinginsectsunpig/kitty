@@ -13,7 +13,13 @@ import { Card } from "./Screen";
  * what the ledger accepted. `showGroup` on the groups list, where items for every group (even one you can no longer
  * open) appear. `litId`: the one that was just saved lights up, and says what happens to it.
  */
-export function WaitingToSync({ items, showGroup = false, litId = null }: { items: QueueItem[]; showGroup?: boolean; litId?: string | null }) {
+export function WaitingToSync({ items, group, showGroup = false, litId = null }: {
+  items: QueueItem[];
+  /** The group these belong to, when they all do: its saved colour is the glow. Without it (the groups list) nothing glows. */
+  group?: { id: string; colour?: string | null };
+  showGroup?: boolean;
+  litId?: string | null;
+}) {
   const styles = useStyles();
   const { discard } = useOffline();
   if (items.length === 0) return null;
@@ -31,7 +37,7 @@ export function WaitingToSync({ items, showGroup = false, litId = null }: { item
           {showGroup ? `${items.length} ${items.length === 1 ? "expense" : "expenses"} waiting to sync` : "Waiting to sync"}
         </Text>
         {items.map((item) => (
-          <Lit key={item.id} on={item.id === litId} groupId={item.groupId}>
+          <Lit key={item.id} on={item.id === litId} group={group ?? { id: item.groupId }}>
             <View style={styles.row}>
               <View style={styles.what}>
                 <Text style={styles.name}>{item.body.description}</Text>

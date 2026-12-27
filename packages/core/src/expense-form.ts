@@ -59,7 +59,10 @@ const VALUE_ERRORS: Record<SplitMethod, string> = {
   shares: "Each person needs a valid share.",
 };
 
-/** Converts the form into the ledger's request body, or a message to show next to the form. */
+/**
+ * Converts the form into the ledger's request body, or a message to show next to the form. The form never tags or
+ * untags a budget: it leaves planId out and sends clearPlan false, so an edit keeps whatever tag the expense has.
+ */
 export function toExpenseWriteDto(form: ExpenseFormState): ExpenseWriteDto | { error: string } {
   const amountMinor = parseMoney(form.amount, form.currency);
   if (amountMinor === null || amountMinor <= 0) return { error: "Enter a valid amount." };
@@ -92,6 +95,7 @@ export function toExpenseWriteDto(form: ExpenseFormState): ExpenseWriteDto | { e
     split: { method: form.method, participants },
     version: form.version,
     ...(fxRate === undefined ? {} : { fxRate }),
+    clearPlan: false,
   };
 }
 

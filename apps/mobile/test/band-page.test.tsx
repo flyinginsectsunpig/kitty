@@ -2,11 +2,11 @@ import { router, type Href } from "expo-router";
 import { act, fireEvent, renderRouter, screen } from "expo-router/testing-library";
 import type { ReactNode } from "react";
 import { StyleSheet, Text } from "react-native";
+import { inBox } from "@kitty/core";
 import { BandPage } from "../src/components/BandPage";
 import { RoundButton } from "../src/components/RoundButton";
 import { Sheet } from "../src/components/Sheet";
 import { useGoBack } from "../src/hooks/useGoBack";
-import { inBox } from "../src/lib/amount";
 import { fakeKeyboard } from "./support/keyboard";
 
 const show = (node: ReactNode) => renderRouter({ index: () => <>{node}</> }, { initialUrl: "/" });
@@ -18,10 +18,10 @@ function Page({ to }: { to: Href }) {
     </BandPage>
   );
 }
-const pages = { home: () => <Text>Home page</Text>, personal: () => <Text>Personal page</Text>, pay: () => <Page to="/personal" /> };
+const pages = { home: () => <Text>Home page</Text>, settings: () => <Text>Settings page</Text>, pay: () => <Page to="/settings" /> };
 
 test("the title is a header on the band's colour", async () => {
-  await show(<Page to="/personal" />);
+  await show(<Page to="/settings" />);
   expect(screen.getByRole("header", { name: "Your pay" })).toBeTruthy();
   expect(StyleSheet.flatten(screen.getByTestId("band").props.style).backgroundColor).toBe("#e0f2fe");
 });
@@ -36,7 +36,7 @@ test("back goes to where you came from", async () => {
 test("opened from a link, back goes to the fallback", async () => {
   const app = await renderRouter(pages, { initialUrl: "/pay" });
   await fireEvent.press(screen.getByRole("button", { name: "Back" }));
-  expect(app.getPathname()).toBe("/personal");
+  expect(app.getPathname()).toBe("/settings");
 });
 
 test("a page without anywhere to go back to has no arrow", async () => {

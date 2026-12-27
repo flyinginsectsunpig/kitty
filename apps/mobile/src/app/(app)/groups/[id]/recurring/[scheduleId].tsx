@@ -36,7 +36,7 @@ export default function RecurringScreen() {
 function Plain({ children }: { children: ReactNode }) {
   const { group } = useGroup();
   return (
-    <FormPage groupId={group.id} title={TITLE} onClose={useCloseForm()}>
+    <FormPage group={group} title={TITLE} onClose={useCloseForm()}>
       {children}
     </FormPage>
   );
@@ -99,7 +99,7 @@ function Editor({ schedule: s, reload, reloadError }: { schedule: RecurringDto; 
 
   return (
     <ExpenseForm
-      groupId={group.id}
+      group={group}
       title={TITLE}
       onClose={close}
       note={s.paused ? "Paused: nothing is added until you resume it." : "Changes apply to the next ones; expenses already added stay as they are."}

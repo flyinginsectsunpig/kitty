@@ -28,7 +28,11 @@ export function useCachedLoad<T>(name: string, load: () => Promise<LedgerResult<
     }
     try {
       if (request !== latest.current) return result; // a newer load is on its way: it saves its own copy
-      if (userKey && result.response.status === 404) await dropCache(userKey, name);
+      if (userKey && result.response.status === 404) {
+        await dropCache(userKey, name);
+        const groupId = /^(?:group|group-home):(.+)$/.exec(name)?.[1];
+        if (groupId) await dropCache(userKey, (name.startsWith("group:") ? "group-home:" : "group:") + groupId);
+      }
       else if (userKey && result.data !== undefined) await writeCache(userKey, name, result.data);
     } catch (e) {
       console.warn(`offline cache: couldn't save ${name}`, e); // a full disk mustn't break a good online load

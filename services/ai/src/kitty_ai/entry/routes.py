@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
+from kitty_ai import planning
 from kitty_ai.auth import TokenVerifier, Unauthorized
 from kitty_ai.entry.drafting import draft_for
 from kitty_ai.entry.parse import Parser
@@ -91,6 +92,28 @@ def make_router(
         page = next((g for g in groups if g.id == body.groupId), None)
         only = groups[0] if len(groups) == 1 else None
         # Only when the group is already known: otherwise the draft takes the currency of the group the sentence names.
+        if planning.is_command(text) or planning.is_question(text):
+            selected = page if body.groupId is not None else only
+            if body.groupId and not selected:
+                return _error(404, "not_found")
+            if planning.is_command(text):
+                if not selected:
+                    return _error(422, "unclear")
+                try:
+                    plan = planning.draft(reader, selected, text, today())
+                    if not plan:
+                        return _error(422, "unclear")
+                    card = planning.reopen(reader, selected, plan)
+                except NotFound:
+                    return _error(404, "not_found")
+                except ValueError:
+                    return _error(422, "unclear")
+                return JSONResponse(card | {"parsed": None, "groups": [{"id": selected.id, "name": selected.name}]})
+            return respond(
+                {"intent": "question", "groupId": body.groupId, "issues": [], "members": []},
+                ParsedSentence(intent="question"),
+                groups,
+            )
         default_currency = (page or only).base_currency if (page or only) else None
         try:
             with model_call("sentence"):

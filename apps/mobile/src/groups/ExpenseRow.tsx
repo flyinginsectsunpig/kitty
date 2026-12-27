@@ -18,7 +18,7 @@ export function ExpenseRow({ expense: e, lit }: { expense: ExpenseDto; lit: bool
   const only = e.payers.length === 1 ? e.payers[0]!.memberId : null;
   const payer = only === null ? `${e.payers.length} people` : only === me.id ? "You" : nameOf(only);
   return (
-    <Lit on={lit} groupId={group.id}>
+    <Lit on={lit} group={group}>
       <Link href={`/groups/${group.id}/expenses/${e.id}`} asChild>
         <LinkRow
           title={e.description}

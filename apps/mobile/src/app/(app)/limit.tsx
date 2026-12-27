@@ -1,6 +1,7 @@
 import { parseMoney } from "@kitty/money";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Pressable, Text, View } from "react-native";
+import { Pressable, Text, View } from "react-native";
+import { coinTotals, inBox } from "@kitty/core";
 import { AmountInput } from "../../components/AmountInput";
 import { BandPage } from "../../components/BandPage";
 import { Button } from "../../components/Button";
@@ -8,32 +9,28 @@ import { ErrorBanner } from "../../components/ErrorBanner";
 import { Icon } from "../../components/Icon";
 import { LoadState } from "../../components/Screen";
 import { TextLink } from "../../components/TextLink";
-import { Toggle } from "../../components/Toggle";
 import { useSky } from "../../groups/colour";
 import { CoinDisc } from "../../home/CoinDisc";
 import { owingFace } from "../../home/faces";
 import { useOwingLimit } from "../../home/limit";
 import { stepped } from "../../home/limitSteps";
-import { coinTotals } from "../../home/totals";
 import { useGoBack } from "../../hooks/useGoBack";
-import { inBox } from "../../lib/amount";
-import { personalTotals } from "../../personal/totals";
-import { usePersonal } from "../../personal/usePersonal";
+import { useGroupBalances } from "../../home/useGroupBalances";
 import { font, makeStyles, space, useColors } from "../../theme";
 
 const COIN = 222;
 
 /**
  * "I don't want to owe more than…": an amount in the main currency, kept on this phone. The coin is Home's, its ring
- * filling toward the limit as it changes; nothing is saved until Save, except whether bills count.
+ * filling toward the limit as it changes; nothing is saved until Save.
  */
 export default function LimitScreen() {
   const styles = useStyles();
   const c = useColors();
   const sky = useSky();
   const done = useGoBack("/account");
-  const { groups, personal, main, ready } = usePersonal(); // until groups load the main currency isn't known: never guess it
-  const { limit, loaded, save, clear, countBills, setCountBills } = useOwingLimit();
+  const { groups, main, ready } = useGroupBalances();
+  const { limit, loaded, save, clear } = useOwingLimit();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const saved = limit && limit.currency === main ? limit.minor : null;
@@ -70,24 +67,11 @@ export default function LimitScreen() {
     >
       <LoadState state={groups}>
         {(list) => {
-          const face = owingFace(coinTotals(list), minor ? { currency: main, minor } : null, personal.data && personalTotals(personal.data, main), countBills);
+          const face = owingFace(coinTotals(list), minor ? { currency: main, minor } : null);
           return (
             <>
               <View style={styles.coin}>
-                <CoinDisc size={COIN} rim={10} fraction={personal.data ? face.fraction : 0} ring={face.over ? c.owes : c.brand700}>
-                  {/* Bills are part of it: no figure without them. */}
-                  {personal.data === null ? (
-                    personal.loading ? (
-                      <ActivityIndicator accessibilityLabel="Loading" />
-                    ) : (
-                      <View style={styles.words}>
-                        <Text style={styles.small} accessibilityRole="alert">
-                          Your bills couldn&apos;t load.
-                        </Text>
-                        <TextLink title="Try again" onPress={() => void personal.reload()} />
-                      </View>
-                    )
-                  ) : (
+                <CoinDisc size={COIN} rim={10} fraction={face.fraction} ring={face.over ? c.owes : c.brand700}>
                     <View style={styles.words}>
                       <Text style={styles.small}>You owe</Text>
                       <Text style={styles.amount} adjustsFontSizeToFit numberOfLines={1}>
@@ -95,7 +79,6 @@ export default function LimitScreen() {
                       </Text>
                       {face.line && <Text style={[styles.small, face.over && styles.over]}>{face.line}</Text>}
                     </View>
-                  )}
                 </CoinDisc>
               </View>
               {loaded && (
@@ -109,10 +92,6 @@ export default function LimitScreen() {
                 </View>
               )}
               <Text style={styles.hint}>Tap the amount to type your own.</Text>
-              <View style={styles.card}>
-                <Text style={styles.label}>Count bills too</Text>
-                <Toggle label="Count bills too" on={countBills} onChange={(on) => void setCountBills(on)} />
-              </View>
             </>
           );
         }}

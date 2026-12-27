@@ -1,10 +1,9 @@
-import type { TableSession } from "@kitty/core";
+import { billTotal, type TableSession } from "@kitty/core";
 import { formatMoney } from "@kitty/money";
 import { useEffect, useRef, type ReactNode } from "react";
 import { Animated, Easing, Pressable, Text, View } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { useReduceMotion } from "../../hooks/useReduceMotion";
-import { billTotal } from "../../table/tip";
 import { font, makeStyles, space, useColors } from "../../theme";
 import { Avatar } from "../Avatar";
 import { Icon } from "../Icon";

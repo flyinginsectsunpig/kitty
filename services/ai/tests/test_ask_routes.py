@@ -103,6 +103,14 @@ def test_entry_kind_when_not_a_question(keys):
     assert (r.status_code, r.json()) == (200, {"kind": "entry"})
 
 
+def test_adding_to_a_list_is_entry_without_the_model(keys):
+    chat = FakeChat()
+    client = app_with(chat, ledger([]), keys)
+    r = client.post("/ask", json=ask("Add milk to the shopping list"))
+    assert (r.status_code, r.json()) == (200, {"kind": "entry"})
+    assert chat.seen == []
+
+
 def test_last_message_must_be_the_persons(keys):
     client = app_with(FakeChat(), ledger([]), keys)
     body = {"messages": [{"role": "person", "text": "hi"}, {"role": "kitty", "text": "Hello"}]}

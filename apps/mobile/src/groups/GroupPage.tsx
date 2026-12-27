@@ -2,6 +2,7 @@ import { useRouter } from "expo-router";
 import { useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from "react";
 import { Animated, Pressable, RefreshControl, Text, useWindowDimensions, View, type ScrollView, type NativeScrollEvent } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import type { Standing } from "@kitty/core";
 import { Avatar } from "../components/Avatar";
 import { Icon } from "../components/Icon";
 import { useGroup } from "../group/GroupContext";
@@ -16,7 +17,6 @@ import { CARD_LIFT, type HeroStage } from "./Hero";
 import type { SavedExpense } from "./justSaved";
 import { SectionTitle } from "./ListCard";
 import { nextFold, OPEN } from "./scroll";
-import type { Standing } from "./standing";
 
 const TABS = [
   { path: "", label: "Overview" },
@@ -53,7 +53,7 @@ type Props = {
 /** One of a group's four tabs: the top in the group's colour, pinned, over a scrolling page. */
 export function GroupPage({ tab, children, onRefresh, refreshing = false, hero, coin = null, onLanded, small, days = [], after, footer }: Props) {
   const styles = useStyles();
-  const band = useBand(useGroup().group.id);
+  const band = useBand(useGroup().group);
   const insets = useSafeAreaInsets();
   const reduce = useReduceMotion();
   // Ending at the keyboard makes the page scroll to the box being typed in. The Overview has none of its own: there the
@@ -154,7 +154,7 @@ function TitleBar({ small }: { small?: Small | null }) {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { group } = useGroup();
-  const band = useBand(group.id);
+  const band = useBand(group);
   // Opened from a link there's nothing behind this page: go to the groups instead.
   const back = () => (router.canGoBack() ? router.back() : router.replace("/groups"));
   return (

@@ -88,6 +88,8 @@ def test_tools_list_names_and_hints(rig):
     assert set(listed) == {
         "list_groups",
         "get_balances",
+        "draft_plan",
+        "group_plans",
         "group_spending",
         "list_expenses",
         "draft_expense",

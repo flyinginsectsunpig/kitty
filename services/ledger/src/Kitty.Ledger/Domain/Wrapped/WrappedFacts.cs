@@ -55,7 +55,7 @@ public static class WrappedFacts
 
         var big = counted.OrderByDescending(c => c.Minor).ThenByDescending(c => c.Row.OccurredOn).ThenBy(c => c.Row.Id).FirstOrDefault();
         var bigOne = big is null ? null : new WrappedBigOne(big.Row.Description, big.Row.AmountMinor, big.Row.Currency.Trim(),
-            big.Row.Payers.Count == 1 ? Name(big.Row.Payers[0].MemberId) : $"{big.Row.Payers.Count} people", big.Row.OccurredOn);
+            big.Row.Payers.Count == 0 ? "Shared funds" : big.Row.Payers.Count == 1 ? Name(big.Row.Payers[0].MemberId) : $"{big.Row.Payers.Count} people", big.Row.OccurredOn);
 
         var banker = total == 0 ? null : counted.SelectMany(c => c.Payers).GroupBy(p => p.MemberId)
             .Select(g => (Name: Name(g.Key), Paid: g.Sum(p => p.Minor)))
@@ -71,7 +71,7 @@ public static class WrappedFacts
 
         var mine = counted.Select(c => c.Shares.Where(s => s.MemberId == me).Sum(s => s.Minor)).ToList();
         return new WrappedSummary(total, counted.Count, memberCount,
-            memberCount == 0 ? null : (total + memberCount / 2) / memberCount,
+            memberCount == 0 || counted.Any(c => c.Shares.Count == 0) ? null : (total + memberCount / 2) / memberCount,
             bigOne, banker, topCategory, busiest is { Count: >= 2 } ? busiest : null,
             mine.Sum(), mine.Count(m => m > 0),
             counted.Count == 0 ? null : counted.Min(c => c.Row.OccurredOn), counted.Count == 0 ? null : counted.Max(c => c.Row.OccurredOn),

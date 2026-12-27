@@ -49,6 +49,8 @@ public sealed class LedgerApiFactory : WebApplicationFactory<Program>, IAsyncLif
         builder.UseSetting("Fx:Url", "http://localhost:1"); // never called: IFxRates is replaced below
         builder.ConfigureTestServices(services =>
         {
+            if (Environment.GetEnvironmentVariable("KITTY_REAL_INSPECTION") != "1")
+                services.AddSingleton<Kitty.Ledger.Features.Documents.IDocumentInspection, TestDocumentInspection>();
             services.AddSingleton<Kitty.Ledger.Infrastructure.Fx.IFxRates>(Fx);
             services.PostConfigure<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme, o =>
             {

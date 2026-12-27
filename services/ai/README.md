@@ -42,6 +42,43 @@ Kitty's AI service:
   - **Try it locally:** `claude mcp add --transport http kitty http://localhost:5085/mcp`. To check sign-in against
     the running stack, run `uv run python scripts/check_mcp_auth.py <users-file> <email>`.
   - See `docs/superpowers/specs/2026-11-27-kitty-phase4d-mcp-design.md`.
+- **Plans: bills, budgets, pots and lists (phase 8).** Questions and sentences about shared plans never reach a model.
+  They're answered and drafted here from the ledger, read with the person's token.
+  - **Membership.** Every answer, draft and reopened draft first reads `GET /me` and `GET /groups/{id}` and needs the
+    person among the members. A revoked, departed or foreign member gets 404 (`/ask`, `/parse`, `/drafts/{id}`) or
+    `{"error": "not_found"}` (MCP). When the person has several groups, the group comes from `groupId`. An unclear
+    list or pot (none, several or closed) is `422 unclear` / `bad_arguments`, never a guess.
+  - **Questions** (`/ask`, matched by topic words): bills, budgets (with `until` periods), pots (goals and
+    collections; a collection without a target says "no target") come from `GET /groups/{id}/planning`. Lists come
+    from `GET /groups/{id}/plans`. The answer shows the items still to get only for the list the question names, or
+    the group's only open list (`GET /plans/{planId}`, unticked items, at most 25). Otherwise it shows each list's
+    count. Item text is shown only to the person who asked. Answers start `{group} · {month} · Shared plans`, and
+    those replies are taken out of the conversation before any later model call. Questions about salary, bank
+    details, proof, attachments, documents, invoices or files are refused without reading the ledger.
+  - **Sentences** (`/parse`; `/ask` answers `{ kind: "entry" }` first): `Add bill Water R350 due Friday`,
+    `I contributed R500 towards Holiday` / `Put R200 into the braai pot`, and `Add milk to the shopping list` /
+    `Put 2 loaves of bread on our Woolies list` (one item each, a leading number is the quantity, any currency).
+    Ordinary expenses still go to the model parser. Nothing is written: the app confirms, then calls the ledger.
+  - **Card contract (additive).** A planning card is
+    `{ intent: "planning", groupId, issues: [], members: [], planningMemberId, planning, plan, parsed: null, groups }`.
+    - `planning` is the legacy card, unchanged: `{ kind: "bill" | "goal", title, currency, amountMinor, dueOn,
+      itemId }`. It is `null` for collection deposits and list items, which older apps (they show any other kind
+      as a bill) can't act on, so they show no plan action for those drafts.
+    - `plan` is new and present on every planning card: `{ kind: "bill" | "pot" | "list", action: "create" |
+      "contribute" | "add_item", planId, title, currency, amountMinor, dueOn, custody: "members" | "holder" | null,
+      item: { text, quantity } | null }`. Money is integer minor units of `currency`. A list item has
+      `currency`/`amountMinor` `null`. After the person confirms, the app calls the ledger, adding its own operation
+      `id` and the board `version`:
+      - bill `create` → `POST /groups/{id}/plans` `{ kind: "bill", title, targetMinor: amountMinor, dueOn }`
+      - pot `contribute` → `POST /groups/{id}/plans/{planId}/contributions` `{ amountMinor }`
+      - list `add_item` → `POST /groups/{id}/plans/{planId}/items` `{ text, quantity }`
+  - **MCP.** `group_plans` keeps `items` (the legacy rows, now also `budgetPeriod`/`budgetEndsOn`) and adds `plans`:
+    every bill, budget, pot and list as `{ title, kind, closed, ... }`, with money already formatted. Pots add
+    `custody` and `pledged`; lists only `itemCount` and `itemsLeft`. No ids, people, activity or item text.
+    `draft_plan` also takes list sentences. Its links reopen through `GET /drafts/{id}`, which checks membership
+    and that the list or pot is still open under the same title.
+  - **Offline evaluation:** `evals/plan_shapes.jsonl` (every shape, refusals, privacy and membership), run by
+    `tests/test_plan_shapes.py` against a synthetic ledger. No model, no network.
 
 | Variable | | |
 |---|---|---|

@@ -12,7 +12,8 @@ test("Kitty Wrapped tells the group's story one moment at a time, and draws a ca
   await addEqualExpense(page, groupId, "Braai", "300.00");
 
   await page.goto(`/groups/${groupId}`);
-  await page.getByRole("link", { name: "Kitty Wrapped" }).click();
+  await page.getByRole("link", { name: "Wrapped", exact: true }).click();
+  await page.waitForURL(new RegExp(`/groups/${groupId}/wrapped$`));
   // The e2e stack runs without the AI service, so these are Kitty's own lines.
   const moment = page.getByTestId("wrapped-moment");
   await expect(moment).toHaveText(/Wrapped$/);

@@ -25,6 +25,10 @@ export class FakeConnection {
   on(event: string, cb: Handler) {
     this.handlers.set(event, cb);
   }
+  reconnecting: Array<Handler> = [];
+  onreconnecting(cb: Handler) {
+    this.reconnecting.push(cb);
+  }
   onreconnected(cb: Handler) {
     this.reconnected.push(cb);
   }

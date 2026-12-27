@@ -3,18 +3,20 @@ import { Animated, StyleSheet, View } from "react-native";
 import { useReduceMotion } from "../hooks/useReduceMotion";
 import { useBand } from "./colour";
 
+type BandGroup = Parameters<typeof useBand>[0];
+
 /** A row that can light up in its group's colour and fade: the expense that was just saved. */
-export function Lit({ on, groupId, children }: { on: boolean; groupId: string; children: ReactNode }) {
+export function Lit({ on, group, children }: { on: boolean; group: BandGroup; children: ReactNode }) {
   return (
     <View>
-      {on && <Glow groupId={groupId} />}
+      {on && <Glow group={group} />}
       {children}
     </View>
   );
 }
 
-function Glow({ groupId }: { groupId: string }) {
-  const { band } = useBand(groupId);
+function Glow({ group }: { group: BandGroup }) {
+  const { band } = useBand(group);
   const reduce = useReduceMotion(); // then it's lit, and after a moment it isn't
   const glow = useRef(new Animated.Value(1)).current;
   useEffect(() => {

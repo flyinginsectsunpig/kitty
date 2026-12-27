@@ -54,7 +54,12 @@ export type PaymentDraft = {
 
 /** What the ai service's /parse and /resolve return: one sentence, read and matched to a group. Nothing is saved. */
 export type PlainDraft = {
-  intent: "expense" | "reminder" | "payment" | "question" | "unclear";
+  intent: "expense" | "reminder" | "payment" | "question" | "unclear" | "planning";
+  planningMemberId?: string;
+  /** The legacy planning card: null for pot deposits and list items, which only `plan` describes. */
+  planning?: { kind: "goal" | "bill"; title: string; amountMinor: number; currency: string; dueOn: string | null; itemId: string | null } | null;
+  /** The typed planning card on newer services: unchecked until parsePlanCard (see plan-draft.ts) says otherwise. */
+  plan?: unknown;
   groupId: string | null;
   expense?: ExpenseDraft;
   reminder?: ReminderDraft;
@@ -65,6 +70,22 @@ export type PlainDraft = {
   /** The model's reading, sent back to /resolve when the person picks another group. */
   parsed: unknown;
 };
+
+const INTENTS: readonly string[] = ["expense", "reminder", "payment", "question", "unclear", "planning"];
+
+/** Whether a reply has the parts every card needs; anything else (a link opening garbage, say) is never shown. */
+export function isPlainDraft(raw: unknown): raw is PlainDraft {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return false;
+  const d = raw as Record<string, unknown>;
+  return (
+    typeof d.intent === "string" &&
+    INTENTS.includes(d.intent) &&
+    (d.groupId === null || d.groupId === undefined || typeof d.groupId === "string") &&
+    Array.isArray(d.issues) &&
+    Array.isArray(d.members) &&
+    Array.isArray(d.groups)
+  );
+}
 
 /** The expense form, filled in from a draft: everyone in the group listed, the people named ticked. */
 export function draftToForm(draft: PlainDraft, o: { id: string }): ExpenseFormState {

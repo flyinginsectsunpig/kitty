@@ -39,6 +39,7 @@ public static class WrappedEndpoints
         if (fromDate is { } from) query = query.Where(e => e.OccurredOn >= from);
         if (toDate is { } to) query = query.Where(e => e.OccurredOn <= to);
         var rows = await query.ToListAsync(ct);
+        rows.AddRange(await SharedPurchases.ReadAsync(db, groupId, fromDate, toDate, null, null, ct));
         var names = await db.Members.Where(m => m.GroupId == groupId).ToDictionaryAsync(m => m.Id, m => m.DisplayName, ct);
         var group = await db.Groups.Where(g => g.Id == groupId).Select(g => new { g.Name, g.BaseCurrency }).SingleAsync(ct);
         var currency = group.BaseCurrency.Trim();

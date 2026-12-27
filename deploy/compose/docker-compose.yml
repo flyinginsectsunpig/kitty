@@ -225,9 +225,53 @@ services:
     deploy:
       resources: { limits: { memory: 128m } }
 
+  ledger-net:
+    <<: *restart
+    # Holds the network namespace the ledger and its document scanner share, like a Kubernetes pod, and answers to
+    # "ledger" on the compose network. Either of them can restart or be recreated without cutting the other off from
+    # 127.0.0.1:3310 (a container joined to the ledger's own namespace would lose it whenever the ledger restarted).
+    image: registry.k8s.io/pause:3.10
+    networks:
+      default:
+        aliases: [ledger]
+    deploy:
+      resources: { limits: { memory: 16m } }
+
+  clamav:
+    <<: *restart
+    # The ledger's document scanner (services/ledger/README.md, "Document scanner"): clamd on the ledger's
+    # 127.0.0.1:3310, with no fallback. TCPAddr keeps it on the IPv4 loopback of the namespace it shares with the
+    # ledger, so nothing else on the compose network or the host reaches it, and no port is published. Reloading new
+    # signatures one at a time keeps it within its memory; uploads get 503 for that minute.
+    image: clamav/clamav:stable
+    network_mode: "service:ledger-net"
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        sed -i -e '/^TCPAddr/d' -e '/^ConcurrentDatabaseReload/d' /etc/clamav/clamd.conf
+        && printf 'TCPAddr 127.0.0.1\nConcurrentDatabaseReload no\n' >> /etc/clamav/clamd.conf && exec /init
+    environment:
+      CLAMAV_NO_MILTERD: "true"
+      FRESHCLAM_CHECKS: "2" # signature updates twice a day; freshclam only downloads, nothing is ever sent
+    volumes:
+      # Signatures survive restarts and recreation; only the first start downloads them (a few hundred MB).
+      - clamav:/var/lib/clamav
+    healthcheck:
+      # The image's own check asks "localhost", which may not be the IPv4 loopback clamd is bound to.
+      test: ["CMD-SHELL", "echo PING | nc -w 5 127.0.0.1 3310 | grep -q PONG"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10m
+    deploy:
+      resources: { limits: { memory: 2g } }
+
   ledger:
     <<: *restart
     image: ${KITTY_IMAGE_PREFIX:?set KITTY_IMAGE_PREFIX}kitty-ledger:${KITTY_TAG:-latest}
+    # Reached as ledger:8080 / ledger:8082 through ledger-net, whose 127.0.0.1:3310 is clamav's.
+    network_mode: "service:ledger-net"
     environment:
       ConnectionStrings__ledger: Host=postgres;Database=ledger;Username=postgres;Password=${POSTGRES_PASSWORD}
       Auth__Authority: https://${KITTY_HOST}/auth/realms/kitty
@@ -250,6 +294,9 @@ services:
       redis: { condition: service_healthy }
       redpanda: { condition: service_healthy }
       azurite: { condition: service_started }
+      # Whatever starts the ledger (up -d, up -d caddy) starts its scanner too. Not its signatures: until clamd
+      # answers, uploads get 503 and everything else works.
+      clamav: { condition: service_started }
     deploy:
       resources: { limits: { memory: 512m } }
 
@@ -300,5 +347,6 @@ volumes:
   pgdata:
   redpanda:
   azurite:
+  clamav:
   caddy-data:
   caddy-config:

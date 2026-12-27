@@ -1,7 +1,7 @@
 import { formatMoney, parseMoney } from "@kitty/money";
 import { useState } from "react";
 import { TextInput, type TextInputProps } from "react-native";
-import { inBox } from "../lib/amount";
+import { inBox } from "@kitty/core";
 import { useColors } from "../theme";
 
 /** An amount shown as money ("R 1 500,00") until it's tapped, then as what's being typed ("1500,00"). */

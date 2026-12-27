@@ -10,10 +10,17 @@ services:
       KITTY_PUBLIC_URL: http://kitty.localhost
 
   ledger:
+    # The released image (local/kitty-ledger:e2e) with its renderer, beside docker-compose.yml's clamav.
     environment:
       # An http authority also turns off HTTPS-only metadata (Infrastructure/Auth/AuthSetup.cs).
       Auth__Authority: http://kitty.localhost/auth/realms/kitty
       Blob__PublicUrl: http://kitty.localhost/blob
+
+  clamav:
+    # docker-compose.yml's scanner, unchanged but for its freshclam daemon: the first start downloads the signatures
+    # (e2e-up.sh waits for them, and e2e-down.sh deletes them), and they never reload mid-run.
+    environment:
+      CLAMAV_NO_FRESHCLAMD: "true"
 
   web:
     environment:

@@ -13,7 +13,7 @@ export function BowlDone({ title, children, action, onAction }: { title: string;
   const { group } = useGroup();
   return (
     <ScrollView
-      style={{ backgroundColor: useBand(group.id).band }}
+      style={{ backgroundColor: useBand(group).band }}
       contentContainerStyle={[styles.page, { paddingTop: insets.top + space.xl, paddingBottom: insets.bottom + space.xl }]}
     >
       <View importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>

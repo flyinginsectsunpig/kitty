@@ -2,7 +2,7 @@ import { errorMessage } from "@kitty/core";
 import * as Clipboard from "expo-clipboard";
 import { fireEvent, screen, waitFor, within } from "expo-router/testing-library";
 import { Text } from "react-native";
-import NewBill from "../src/app/(app)/bills/new";
+import { Stack } from "expo-router";
 import Invite from "../src/app/(app)/invite/[token]";
 import Join from "../src/app/(app)/join";
 import { fakeLedger, json } from "./support/fake-ledger";
@@ -86,10 +86,11 @@ describe("an invite", () => {
 });
 
 test("screen headers outside the tabs use Kitty's font", async () => {
-  await renderApp({ "(app)/bills/new": NewBill }, fakeLedger({}).client, "/bills/new");
-  await screen.findByLabelText("Name");
+  const Detail = () => <><Stack.Screen options={{ title: "Details" }} /><Text>Detail body</Text></>;
+  await renderApp({ "(app)/detail": Detail }, fakeLedger({}).client, "/detail");
+  await screen.findByText("Detail body");
   // A native header: its title and font are props of the header element, not text on screen.
-  const header = findHost(screen.root, (n) => n.props?.title === "Add a bill" && "titleFontFamily" in n.props);
+  const header = findHost(screen.root, (n) => n.props?.title === "Details" && "titleFontFamily" in n.props);
   expect(header?.props?.titleFontFamily).toBe("PlusJakartaSans-Bold");
   expect(["normal", "400", undefined]).toContain(header?.props?.titleFontWeight); // a weight on top of a custom font falls back to the system font
 });

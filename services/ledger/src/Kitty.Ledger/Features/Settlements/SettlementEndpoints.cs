@@ -3,6 +3,7 @@ using Kitty.Ledger.Data.Entities;
 using Kitty.Ledger.Domain;
 using Kitty.Ledger.Domain.Fx;
 using Kitty.Ledger.Domain.Splits;
+using Kitty.Ledger.Features.Balances;
 using Kitty.Ledger.Features.Common;
 using Kitty.Ledger.Features.Expenses;
 using Kitty.Ledger.Features.Fx;
@@ -59,8 +60,9 @@ public static class SettlementEndpoints
         if (!Currencies.IsSupported(body.Currency ?? ""))
             return ApiError.BadRequest(ErrorCodes.CurrencyUnsupported, $"'{body.Currency}' is not a supported currency.");
 
-        var inGroup = await db.Members.CountAsync(m => m.GroupId == groupId && (m.Id == body.FromMemberId || m.Id == body.ToMemberId), ct);
-        if (inGroup != 2) return ApiError.BadRequest(ErrorCodes.MemberNotInGroup, "Both members must be in this group.");
+        async Task<bool> BothActiveAsync() => await db.Members.CountAsync(m => m.FormerUserId == null && m.GroupId == groupId &&
+            (m.Id == body.FromMemberId || m.Id == body.ToMemberId), ct) == 2;
+        if (!await BothActiveAsync()) return NotBothInGroup();
         if (await db.Settlements.AnyAsync(s => s.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
 
         var groupCurrency = await ExpenseEndpoints.GroupCurrencyAsync(db, groupId, ct);
@@ -94,6 +96,10 @@ public static class SettlementEndpoints
             return ApiError.BadRequest(ErrorCodes.CoverInvalid, coverProblem);
 
         var caller = GroupMemberFilter.CallerMember(http);
+        // Rechecked under the group lock removal takes (the rate lookup stays outside it), so neither can leave before it saves.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
+        if (!await BothActiveAsync()) return NotBothInGroup();
         var settlement = new Settlement
         {
             Id = body.Id, GroupId = groupId, FromMemberId = body.FromMemberId, ToMemberId = body.ToMemberId,
@@ -108,19 +114,29 @@ public static class SettlementEndpoints
         var dto = ToDto(settlement);
         audit.Record(caller.User.Id, groupId, EntityType, settlement.Id, AuditActions.Created, null, dto);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return Results.Created($"/groups/{groupId}/settlements/{settlement.Id}", dto);
     }
+
+    private static IResult NotBothInGroup() => ApiError.BadRequest(ErrorCodes.MemberNotInGroup, "Both members must be in this group.");
 
     private static async Task<IResult> DeleteAsync(Guid groupId, Guid settlementId, HttpContext http, LedgerDbContext db,
         AuditWriter audit, TimeProvider clock, CancellationToken ct)
     {
+        // Under the group lock removal takes, so whether either side has left is decided as it saves.
+        var caller = GroupMemberFilter.CallerMember(http);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         var settlement = await db.Settlements.SingleOrDefaultAsync(s => s.Id == settlementId && s.GroupId == groupId && s.DeletedAt == null, ct);
         if (settlement is null) return ApiError.NotFound();
+        var former = await FormerMemberGuard.FormerAsync(db, groupId, ct);
+        if (new[] { settlement.FromMemberId, settlement.ToMemberId }.Where(former.ContainsKey).ToList() is { Count: > 0 } leavers)
+            return FormerMemberGuard.Refused(FormerMemberGuard.PaymentDelete(leavers, former));
 
-        var caller = GroupMemberFilter.CallerMember(http);
         settlement.DeletedAt = clock.NowMicros();
         audit.Record(caller.User.Id, groupId, EntityType, settlement.Id, AuditActions.Deleted, ToDto(settlement), null);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return Results.NoContent();
     }
 

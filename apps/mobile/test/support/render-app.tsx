@@ -17,9 +17,11 @@ export function memoryStore(): TokenStore & { data: Map<string, string> } {
 }
 
 export const fakeAuthClient = (): AuthClient => ({
-  signIn: jest.fn(async () => null),
+  login: jest.fn(async () => ({ kind: "rejected" as const })),
+  register: jest.fn(async () => ({ kind: "rejected" as const })),
   refresh: jest.fn(async () => Promise.reject(new Error("no refresh in tests"))),
   signOut: jest.fn(async () => {}),
+  requestPasswordReset: jest.fn(async () => {}),
 });
 
 /** Renders signed-in app routes (keys under "(app)/") against a fake ledger. */

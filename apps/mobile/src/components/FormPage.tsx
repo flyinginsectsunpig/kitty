@@ -12,8 +12,9 @@ const LIFT = 28; // how far the first card sits over the colour's lower edge
  * A form that fills the screen: a top in the group's colour with × and a title, the one big thing to fill in, the rest
  * scrolling below it, and the main button fixed at the bottom, above the keyboard.
  */
-export function FormPage({ groupId, title, onClose, big, children, footer, opened = null }: {
-  groupId: string;
+export function FormPage({ group, title, onClose, big, children, footer, opened = null }: {
+  /** Its colour is the page's. A group that's only just being made has no colour yet: just its id. */
+  group: { id: string; colour?: string | null };
   title: string;
   onClose: () => void;
   /** On the colour. With it, the first child overlaps the colour's edge, so that child should be a card. */
@@ -24,7 +25,7 @@ export function FormPage({ groupId, title, onClose, big, children, footer, opene
   opened?: string | null;
 }) {
   const styles = useStyles();
-  const band = useBand(groupId);
+  const band = useBand(group);
   const insets = useSafeAreaInsets();
   const { covered, onLayout } = useKeyboardCover();
   const scroller = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -70,15 +71,15 @@ export function sizeToFit(text: string, width: number): number {
 }
 
 /** The form's one big box, written straight on the colour. `beside`: the width of whatever is to its right. */
-export function BigInput({ groupId, label, prefix = "", beside = 0, value, placeholder = "", ...input }: {
-  groupId: string;
+export function BigInput({ group, label, prefix = "", beside = 0, value, placeholder = "", ...input }: {
+  group: { id: string; colour?: string | null };
   label: string;
   prefix?: string;
   beside?: number;
   value: string;
 } & TextInputProps) {
   const styles = useStyles();
-  const band = useBand(groupId);
+  const band = useBand(group);
   const c = useColors();
   const { width } = useWindowDimensions();
   const fontSize = sizeToFit(prefix + (value || placeholder), width - space.lg * 2 - beside);

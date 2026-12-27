@@ -30,6 +30,9 @@ test("a weighted spin favours who owes, shows in both people's activity, and sta
   // The bill starts with the winner as the payer.
   await page.getByRole("link", { name: /^Add the bill, paid by / }).click();
   await expect(page).toHaveURL(/\/expenses\/new\?payer=/);
-  await expect(page.getByLabel("Paid by").locator("option:checked")).toHaveText(winner);
+  // Paid by is a row of radio buttons, one per person: only the winner's is picked.
+  const paidBy = page.getByRole("radiogroup", { name: "Paid by" }).getByRole("radio", { checked: true });
+  await expect(paidBy).toHaveCount(1);
+  await expect(paidBy).toHaveAccessibleName(winner);
   await close();
 });

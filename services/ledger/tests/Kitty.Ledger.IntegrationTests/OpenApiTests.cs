@@ -44,6 +44,19 @@ public class OpenApiTests(LedgerApiFactory factory)
         Assert.Equal("integer", amount["type"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task Personal_paths_are_gone_and_me_and_groups_remain()
+    {
+        var doc = JsonNode.Parse(await factory.CreateClient().GetStringAsync("/openapi/v1.json", Ct))!;
+        var paths = doc["paths"]!.AsObject().Select(p => p.Key).ToList();
+        string[] retired = ["/me/pay", "/me/bills", "/me/personal"];
+
+        Assert.DoesNotContain(paths, p => retired.Any(r =>
+            p.Equals(r, StringComparison.OrdinalIgnoreCase) || p.StartsWith(r + "/", StringComparison.OrdinalIgnoreCase)));
+        Assert.Contains("/me", paths);
+        Assert.Contains("/groups", paths);
+    }
+
     private static string Normalize(string json)
     {
         var node = JsonNode.Parse(json)!;

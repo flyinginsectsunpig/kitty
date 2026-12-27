@@ -31,6 +31,8 @@ type Snapshot = {
   description?: string;
   displayName?: string;
   name?: string;
+  /** A group's colour, when its change touched it. */
+  colour?: string;
   title?: string;
   status?: string;
   amountMinor?: number;
@@ -133,7 +135,8 @@ export function activityLine(a: ActivityEntry, people: ActivityPeople): Activity
 
     case "group":
       if (created) return line("group", `${actor} started the group`);
-      return updated && now.name ? line("group", `${actor} renamed the group to `, { text: now.name, strong: true }) : unknown();
+      if (updated && now.name) return line("group", `${actor} renamed the group to `, { text: now.name, strong: true });
+      return updated && now.colour ? line("group", `${actor} changed the group's colour`) : unknown();
 
     case "invite":
       return created ? line("link", `${actor} made an invite link`) : unknown();

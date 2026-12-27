@@ -1,6 +1,5 @@
-import type { TableSession } from "@kitty/core";
+import { type TableSession, tipMemory } from "@kitty/core";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { tipMemory } from "../src/table/tip";
 import { json } from "./support/fake-ledger";
 import { connections } from "./support/fake-signalr";
 import { ME, SAM } from "./support/group";

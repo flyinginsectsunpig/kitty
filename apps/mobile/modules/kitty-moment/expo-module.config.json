@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["KittyMomentModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.kittymoment.KittyMomentModule"]
+  }
+}

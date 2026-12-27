@@ -1,7 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { Animated, Easing, StyleSheet, Text, View } from "react-native";
 import Svg, { Ellipse } from "react-native-svg";
-import { art } from "../mascot/art.generated";
+import { art } from "@kitty/core/art";
 import { ArtPaths, CatArt } from "../mascot/CatArt";
 import { fonts } from "../theme";
 import { inColour, NamedFish } from "./NamedFish";

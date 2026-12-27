@@ -26,14 +26,14 @@ const config: ExpoConfig = {
   version: "0.1.0",
   orientation: "portrait",
   userInterfaceStyle: "automatic",
-  // The cat hugging a coin, rendered by docs/design/mascot/export_icon.py.
+  // The cat hugging a coin, from the shared iconBack and iconFront artwork.
   icon: "./assets/icon/icon.png",
   android: {
     package: "za.kitty.app",
     adaptiveIcon: {
       foregroundImage: "./assets/icon/adaptive-foreground.png",
       monochromeImage: "./assets/icon/adaptive-monochrome.png",
-      backgroundColor: "#ffedd5",
+      backgroundColor: "#092342",
     },
     intentFilters: appLinks,
     ...(googleServicesFile ? { googleServicesFile } : {}),
@@ -41,6 +41,7 @@ const config: ExpoConfig = {
   ios: { bundleIdentifier: "za.kitty.app" },
   plugins: [
     "expo-router",
+    "./plugins/withFontScale",
     "expo-secure-store",
     // Plus Jakarta Sans (SIL Open Font License, assets/fonts/OFL.txt), built into the app: nothing loads at runtime.
     [

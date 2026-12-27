@@ -5,7 +5,8 @@ import NewExpense from "../src/app/(app)/groups/[id]/expenses/new";
 import { takeSaved } from "../src/groups/justSaved";
 import { listQueue } from "../src/offline/queue";
 import { fakeLedger, json } from "./support/fake-ledger";
-import { G, groupRoutes } from "./support/group";
+import { budget, G, groupRoutes, planList } from "./support/group";
+import { pickDate } from "./support/pick-date";
 import { renderApp } from "./support/render-app";
 
 const routes = {
@@ -64,6 +65,44 @@ test("a refusal from the ledger shows in the form and queues nothing", async () 
   await fireEvent.press(screen.getByText(/^Save expense/));
   expect(await screen.findByText("Some details aren't valid. Check the form and try again.")).toBeTruthy();
   expect(await listQueue("test-user")).toEqual([]);
+});
+
+test("offline, no budget can be picked, and the expense is queued untagged", async () => {
+  goOffline();
+  const { client } = fakeLedger(groupRoutes());
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await fireEvent.press(await screen.findByLabelText("Budget: None"));
+  expect(await screen.findByText("Choosing a budget needs a connection.")).toBeTruthy();
+  expect(screen.queryByRole("radio", { name: /·/ })).toBeNull();
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  const [item] = await listQueue("test-user");
+  expect(item!.body).toEqual(expect.objectContaining({ clearPlan: false }));
+  expect(item!.body).not.toHaveProperty("planId");
+});
+
+test("a picked budget stays on an expense queued when the connection drops, exactly as it was sent", async () => {
+  const GROC = "a1111111-1111-4111-8111-111111111111";
+  const { client, calls } = fakeLedger(
+    groupRoutes({
+      [`GET /groups/${G}/plans`]: () => json(200, planList("2026-12", [budget(GROC, "Groceries", "2026-12-01")])),
+      [`POST /groups/${G}/expenses`]: () => Promise.reject(new TypeError("Network request failed")),
+    }),
+  );
+  await renderApp(routes, client, `/groups/${G}/expenses/new`);
+  await fillNew();
+  await pickDate("Date", "2026-12-15");
+  await fireEvent.press(await screen.findByLabelText("Budget: None"));
+  await fireEvent.press(await screen.findByRole("radio", { name: "Groceries · Dec 2026" }));
+  await fireEvent.press(screen.getByText(/^Save expense/));
+  expect(await screen.findByText("Group home")).toBeTruthy();
+  const [item] = await listQueue("test-user");
+  const sent = calls.filter((c) => c.method === "POST");
+  expect(sent).toHaveLength(1);
+  expect(item!.body).toEqual(sent[0]!.body);
+  expect(item!.body).toEqual(expect.objectContaining({ planId: GROC, clearPlan: false, occurredOn: "2026-12-15" }));
+  expect(item!.idempotencyKey).toBe(sent[0]!.headers.get("Idempotency-Key"));
 });
 
 test("offline, a repeating expense can't be saved and says it needs a connection", async () => {

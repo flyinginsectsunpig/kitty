@@ -10,6 +10,7 @@ from datetime import date
 import httpx
 from pydantic import ValidationError
 
+from kitty_ai import planning
 from kitty_ai.ask.tools import CATEGORIES, MAX_TEXT, iso_date
 from kitty_ai.entry.drafting import draft_for
 from kitty_ai.entry.resolve import match_group, match_member
@@ -17,6 +18,7 @@ from kitty_ai.entry.schema import ParsedSentence
 from kitty_ai.ledger import GroupSummary, LedgerReader, NotFound
 from kitty_ai.mcp import summary
 from kitty_ai.mcp.drafts import DraftStore
+from kitty_ai.money_text import money_text
 
 PAGE = 20
 # What one draft may hold: an assistant can send anything, and the draft is stored. 120 is the card's own description
@@ -95,6 +97,55 @@ def _guarded(work) -> dict:
     except httpx.HTTPError as e:
         log.warning("ledger unreachable from an MCP tool: %s", type(e).__name__)
         return {"error": "unavailable"}
+
+
+def group_plans(reader: LedgerReader, group: str, month: str | None) -> dict:
+    """items: the legacy /planning rows, unchanged. plans: every typed shape (bill, budget, pot, list), additive.
+    Neither has ids, people, activity or list item text."""
+
+    def work():
+        selected = _group(reader, group)
+        planning.member_id(reader, selected)
+        try:
+            result = planning.rows(reader, selected, month)
+            result["plans"] = planning.shapes(reader, selected, result["month"])
+        except ValueError:
+            return _bad("month")
+        for item in result["items"]:
+            for field in ("amount", "used", "remaining"):
+                item[field] = money_text(item.pop(field + "Minor"), selected.base_currency)
+        for row in result["plans"]:
+            for key in [k for k in row if k.endswith("Minor")]:
+                value = row.pop(key)
+                row[key.removesuffix("Minor")] = None if value is None else money_text(value, selected.base_currency)
+        return result
+
+    return _guarded(work)
+
+
+def draft_plan(
+    reader: LedgerReader, store: DraftStore, sub: str, web_url: str, group: str, text: str, today: date
+) -> dict:
+    def work():
+        selected = _group(reader, group)
+        try:
+            plan = planning.draft(reader, selected, text, today) if len(text) <= 500 else None
+        except ValueError:
+            return _bad("plan")
+        if not plan:
+            return _bad("plan")
+        draft_id = store.save(sub, selected.id, plan)
+        if isinstance(plan, planning.ListItemDraft):
+            count = f" ×{plan.quantity}" if plan.quantity else ""
+            said = f"List item · {plan.text}{count} · on {plan.title}. Review only."
+        else:
+            action = {"bill": "Bill", "goal": "Reported savings contribution", "collection": "Collection deposit"}
+            due = f" due {plan.dueOn}" if plan.dueOn else ""
+            money = money_text(plan.amountMinor, plan.currency)
+            said = f"{action[plan.kind]} · {plan.title} · {money}{due}. Review only."
+        return {"summary": said, "link": f"{web_url.rstrip('/')}/d/{draft_id}"}
+
+    return _guarded(work)
 
 
 def list_groups(reader: LedgerReader, args: dict) -> dict:

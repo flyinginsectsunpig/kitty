@@ -1,8 +1,19 @@
 import type { Metadata, Viewport } from "next";
-import Link from "next/link";
-import { auth } from "@/auth/config";
-import { signOutEverywhere } from "@/auth/sign-out";
+import localFont from "next/font/local";
 import "./globals.css";
+
+// Served by the site itself. Only what's in a `frame` uses it; Wrapped keeps the computer's own font.
+const jakarta = localFont({
+  variable: "--font-jakarta",
+  src: [
+    { path: "../fonts/PlusJakartaSans-Regular.ttf", weight: "400" },
+    { path: "../fonts/PlusJakartaSans-SemiBold.ttf", weight: "600" },
+    { path: "../fonts/PlusJakartaSans-Bold.ttf", weight: "700" },
+  ],
+});
+
+// Every page, whatever it asks for first: they show someone's own things, and the build has neither a person nor a ledger.
+export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = {
   title: "Kitty — split shared costs",
@@ -11,25 +22,10 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = { width: "device-width", initialScale: 1, themeColor: "#ea580c" };
 
-export default async function RootLayout({ children }: { children: React.ReactNode }) {
-  const session = await auth();
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body className="min-h-dvh">
-        <header className="sticky top-0 z-10 border-b border-stone-200 bg-stone-50/90 backdrop-blur dark:border-stone-800 dark:bg-stone-950/90">
-          <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
-            <Link href={session ? "/groups" : "/"} className="text-lg font-bold tracking-tight text-brand-600">
-              kitty
-            </Link>
-            {session && (
-              <form action={signOutEverywhere}>
-                <button className="text-sm text-stone-500 hover:text-stone-900 dark:hover:text-stone-100">Sign out</button>
-              </form>
-            )}
-          </div>
-        </header>
-        <main className="mx-auto max-w-xl px-4 py-6">{children}</main>
-      </body>
+    <html lang="en" className={jakarta.variable}>
+      <body className="min-h-dvh">{children}</body>
     </html>
   );
 }

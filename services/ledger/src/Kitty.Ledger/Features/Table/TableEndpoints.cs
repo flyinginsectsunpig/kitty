@@ -2,6 +2,7 @@ using Kitty.Ledger.Data;
 using Kitty.Ledger.Data.Entities;
 using Kitty.Ledger.Domain;
 using Kitty.Ledger.Domain.Splits;
+using Kitty.Ledger.Features.Balances;
 using Kitty.Ledger.Features.Expenses;
 using Kitty.Ledger.Features.Fx;
 using Kitty.Ledger.Features.Groups;
@@ -55,7 +56,7 @@ public static class TableEndpoints
         if (body.Id == Guid.Empty) return ApiError.Validation("id must be a client-generated UUID.");
         if (title.Length is < 1 or > 80) return ApiError.Validation("title must be 1–80 characters.");
         if (!Currencies.IsSupported(body.Currency ?? "")) return ApiError.BadRequest(ErrorCodes.CurrencyUnsupported);
-        if (!await db.Members.AnyAsync(m => m.Id == body.PayerMemberId && m.GroupId == groupId, ct))
+        if (!await db.Members.AnyAsync(m => m.Id == body.PayerMemberId && m.GroupId == groupId && m.FormerUserId == null, ct))
             return ApiError.BadRequest(ErrorCodes.MemberNotInGroup, "The payer must be in this group.");
         if (await db.ReceiptSessions.AnyAsync(s => s.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
 
@@ -241,7 +242,7 @@ public static class TableEndpoints
         var host = await HostOfAsync(db, groupId, sessionId, ct);
         if (host is null) return ApiError.NotFound();
         if (host != caller.User.Id) return HostOnly();
-        if (body.MemberId is { } memberId && !await db.Members.AnyAsync(m => m.Id == memberId && m.GroupId == groupId, ct))
+        if (body.MemberId is { } memberId && !await db.Members.AnyAsync(m => m.Id == memberId && m.GroupId == groupId && m.FormerUserId == null, ct))
             return ApiError.BadRequest(ErrorCodes.MemberNotInGroup);
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -279,6 +280,9 @@ public static class TableEndpoints
         var rate = await rates.DecideAsync(existing.Currency.Trim(), groupCurrency, BillDate(existing), null, null, ct);
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        // The group lock removal takes comes first (then the session row), so nobody on the bill can leave before it saves.
+        // The host may have left while this waited, and needn't be on the bill at all, so they are checked again too.
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         var now = clock.NowMicros();
         var claimed = await db.ReceiptSessions
             .Where(s => s.Id == sessionId && (s.Status == SessionStatus.Open || s.Status == SessionStatus.Locked))
@@ -301,6 +305,10 @@ public static class TableEndpoints
         var items = session.Items.Select(i => new ItemInput(i.Id, i.LineTotalMinor, i.Claims.Select(MemberOf).Distinct().ToList())).ToList();
         var participants = items.SelectMany(i => i.ClaimerIds).Distinct().ToList();
         if (participants.Count == 0) return ApiError.Validation("Nobody has claimed anything yet.");
+        // Someone who left could never settle what the bill puts on them, paying or claiming.
+        var former = await FormerMemberGuard.FormerAsync(db, groupId, ct);
+        if (participants.Append(session.PayerMemberId).Where(former.ContainsKey).Distinct().ToList() is { Count: > 0 } leavers)
+            return FormerMemberGuard.Refused(FormerMemberGuard.TableSplit(leavers, former));
 
         var charges = session.Charges.Sum(c => c.AmountMinor);
         if (ItemizedSplitCalculator.Calculate(items, charges, participants) is not SplitResult.Ok split)

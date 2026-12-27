@@ -1,7 +1,5 @@
-import { SCAN_PRIVACY_NOTE, type TableSession } from "@kitty/core";
+import { SCAN_PRIVACY_NOTE, type TableSession, mealName, tipMemory } from "@kitty/core";
 import { fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { mealName } from "../src/table/name";
-import { tipMemory } from "../src/table/tip";
 import { connections } from "./support/fake-signalr";
 import { G, ME, SAM } from "./support/group";
 import { hostRoutes, isOff, openSlip, press, type } from "./support/host";

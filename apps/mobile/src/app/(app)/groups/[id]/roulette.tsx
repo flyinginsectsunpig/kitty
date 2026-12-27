@@ -38,7 +38,7 @@ export default function RouletteScreen() {
   const ledger = useLedger();
   const { group, me, reload } = useGroup();
   const { online } = useOffline();
-  const band = useBand(group.id).band;
+  const band = useBand(group).band;
   const goBack = useGoBack(`/groups/${group.id}`);
   const members = group.members.map((m) => ({ id: m.id, displayName: m.id === me.id ? "You" : m.displayName }));
   const nameOf = (id: string) => members.find((m) => m.id === id)?.displayName ?? "Someone";

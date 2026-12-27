@@ -1,8 +1,7 @@
-import { parsePercentToBasisPoints } from "@kitty/core";
+import { parsePercentToBasisPoints, type TipChoice } from "@kitty/core";
 import { exponent, parseMoney } from "@kitty/money";
 import { type RefObject, useRef, useState } from "react";
 import { Pressable, Text, type TextInputInstance, View } from "react-native";
-import type { TipChoice } from "../../table/tip";
 import { font, makeStyles, SNUG, space } from "../../theme";
 import { Button } from "../Button";
 import { Chips } from "../Chips";

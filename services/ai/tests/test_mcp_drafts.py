@@ -50,6 +50,30 @@ def test_get_returns_the_resolved_card(rig):
     assert body["groups"] == [{"id": G, "name": "Flat 4B"}]
 
 
+def test_planning_review_link_opens_only_for_owner(rig):
+    from kitty_ai.planning import PlanDraft
+
+    client, store, _, as_ = rig
+    plan = PlanDraft(kind="bill", title="Rent", amountMinor=400000, currency="ZAR")
+    draft_id = store.save("owner", G, plan)
+    url = f"/drafts/{draft_id}"
+    assert client.get(url, headers=as_("owner")).json()["planning"]["title"] == "Rent"
+    assert client.get(url, headers=as_("other")).status_code == 404
+
+
+def test_stored_drafts_read_back_as_the_kind_saved():
+    from kitty_ai.mcp.drafts import STORED
+    from kitty_ai.planning import ListItemDraft, PlanDraft
+
+    item = ListItemDraft(kind="list_item", planId="p-shop", title="Shopping", text="milk", quantity=2)
+    plan = PlanDraft(kind="collection", title="Braai", amountMinor=20000, currency="ZAR", itemId="p-braai")
+    legacy = {"intent": "planning", "kind": "goal", "title": "Holiday", "currency": "ZAR", "amountMinor": 2550,
+              "dueOn": None, "itemId": "g"}  # fmt: skip
+    for saved in (EXPENSE, item, plan):
+        assert STORED.validate_python(saved.model_dump(mode="json")) == saved
+    assert isinstance(STORED.validate_python(legacy), PlanDraft)
+
+
 def test_other_person_gets_404(rig):
     client, store, _, as_ = rig
     draft_id = store.save("user-1", G, EXPENSE)

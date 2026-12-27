@@ -1,8 +1,7 @@
 "use client";
 
-import { allocateCovers, coverLines, coverNote, draftMoney, type OpenItem } from "@kitty/core";
+import { allocateCovers, coverLines, coverNote, dayMonth, draftMoney, type OpenItem } from "@kitty/core";
 import { useState } from "react";
-import { dayMonth } from "@/lib/day-month";
 
 /**
  * Settle up's "What it covers": the open items from the payer to the receiver, none ticked. The ticked items are sent
@@ -21,7 +20,7 @@ export function CoversPicker({ items, amountMinor, currency }: { items: OpenItem
 
   return (
     <details className="text-sm">
-      <summary className="cursor-pointer text-stone-600 dark:text-stone-400">What it covers</summary>
+      <summary className="cursor-pointer font-semibold text-(--link)">What it covers</summary>
       {covers.map((c) => (
         <input key={c.expenseId} type="hidden" name="cover" value={`${c.expenseId}:${c.amountMinor}`} />
       ))}
@@ -31,7 +30,7 @@ export function CoversPicker({ items, amountMinor, currency }: { items: OpenItem
             <label className="flex items-center gap-2">
               <input
                 type="checkbox"
-                className="size-4 accent-brand-600"
+                className="size-4 accent-[#ea580c]"
                 checked={ticked.includes(i.expenseId)}
                 onChange={() => toggle(i.expenseId)}
               />
@@ -43,7 +42,7 @@ export function CoversPicker({ items, amountMinor, currency }: { items: OpenItem
         ))}
       </ul>
       {notes.map((n) => (
-        <p key={n.id} className="mt-2 tabular-nums text-stone-600 dark:text-stone-400">
+        <p key={n.id} className="mt-2 tabular-nums text-(--muted)">
           {n.text}
         </p>
       ))}

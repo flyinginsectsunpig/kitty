@@ -13,11 +13,12 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 
+from kitty_ai import planning
 from kitty_ai.ask.agent import Answer, ChatModel, Message, run_agent, system_prompt
 from kitty_ai.ask.tools import run_tool
 from kitty_ai.auth import TokenVerifier, Unauthorized
 from kitty_ai.entry.routes import south_african_today
-from kitty_ai.ledger import LedgerReader
+from kitty_ai.ledger import LedgerReader, NotFound
 from kitty_ai.limits import RateLimiter
 from kitty_ai.receipts.extract import ModelUnavailable, RateLimited, UnusableOutput
 from kitty_ai.settings import Settings
@@ -97,7 +98,22 @@ def make_ask_router(
 
         reader = LedgerReader(settings.ledger_url, caller.token, http_client)
         me = reader.me()
-        group = next((g for g in reader.groups() if g.id == group_id), None)
+        groups = reader.groups()
+        group = next((g for g in groups if g.id == group_id), None)
+        text = conversation[-1].text
+        if planning.is_question(text) or planning.is_command(text):
+            selected = group or (groups[0] if len(groups) == 1 and group_id is None else None)
+            if not selected:
+                return JSONResponse({"answer": "Open the relevant group to review shared plans."})
+            if planning.is_command(text):
+                return JSONResponse({"kind": "entry"})
+            try:
+                return JSONResponse({"answer": planning.answer(reader, selected, text, today())})
+            except NotFound:
+                return _error(404, "not_found")
+            except ValueError:
+                return _error(422, "unclear")
+        conversation = [m for m in conversation if m.role != "kitty" or " · Shared plans" not in m.text]
         try:
             prompt = system_prompt(today(), me.display_name, group)
             with model_call("ask"):  # one question, however many model turns it takes

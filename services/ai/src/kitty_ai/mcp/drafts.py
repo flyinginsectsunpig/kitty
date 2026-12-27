@@ -10,11 +10,16 @@ from typing import Protocol
 
 import psycopg
 from psycopg.types.json import Jsonb
+from pydantic import TypeAdapter
 
 from kitty_ai.entry.schema import ParsedSentence
+from kitty_ai.planning import ListItemDraft, PlanDraft
 from kitty_ai.settings import postgres_conninfo
 
 DRAFT_TTL = timedelta(hours=24)
+Parsed = ParsedSentence | PlanDraft | ListItemDraft
+# Each kind is told apart by its intent and kind literals, so a stored draft always reads back as what was saved.
+STORED = TypeAdapter(Parsed)
 
 
 def _utcnow() -> datetime:
@@ -26,12 +31,12 @@ class Draft:
     id: str
     sub: str
     group_id: str
-    parsed: ParsedSentence
+    parsed: Parsed
     created_at: datetime
 
 
 class DraftStore(Protocol):
-    def save(self, sub: str, group_id: str, parsed: ParsedSentence) -> str: ...
+    def save(self, sub: str, group_id: str, parsed: Parsed) -> str: ...
     def get(self, draft_id: str, sub: str) -> Draft | None: ...
     def delete(self, draft_id: str, sub: str) -> None: ...
 
@@ -48,7 +53,7 @@ class InMemoryDraftStore:
         self._drafts: dict[str, Draft] = {}
         self._lock = threading.Lock()
 
-    def save(self, sub: str, group_id: str, parsed: ParsedSentence) -> str:
+    def save(self, sub: str, group_id: str, parsed: Parsed) -> str:
         draft = Draft(_new_id(), sub, group_id, parsed, self._now())
         with self._lock:
             self._drafts = {k: d for k, d in self._drafts.items() if self._now() - d.created_at <= DRAFT_TTL}
@@ -90,7 +95,7 @@ class PostgresDraftStore:
                 self._ready = True
         return conn
 
-    def save(self, sub: str, group_id: str, parsed: ParsedSentence) -> str:
+    def save(self, sub: str, group_id: str, parsed: Parsed) -> str:
         draft_id, now = _new_id(), self._now()
         with self._connect() as conn:
             conn.execute("DELETE FROM ai.mcp_drafts WHERE created_at < %s", (now - DRAFT_TTL,))
@@ -109,7 +114,7 @@ class PostgresDraftStore:
             ).fetchone()
         if row is None:
             return None
-        return Draft(draft_id, sub, row[0], ParsedSentence.model_validate(row[1]), row[2])
+        return Draft(draft_id, sub, row[0], STORED.validate_python(row[1]), row[2])
 
     def delete(self, draft_id: str, sub: str) -> None:
         with self._connect() as conn:

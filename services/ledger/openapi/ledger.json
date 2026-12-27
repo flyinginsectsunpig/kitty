@@ -6,6 +6,29 @@
   },
   "servers": null,
   "paths": {
+    "/me/plans": {
+      "get": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "ListMyPlans",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MyPlanDto"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/table-sessions/{sessionId}/join": {
       "post": {
         "tags": [
@@ -209,241 +232,6 @@
         }
       }
     },
-    "/me/personal": {
-      "get": {
-        "tags": [
-          "Personal"
-        ],
-        "operationId": "GetPersonal",
-        "parameters": [
-          {
-            "name": "today",
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PersonalDto"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/me/bills": {
-      "post": {
-        "tags": [
-          "Personal"
-        ],
-        "operationId": "CreateBill",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateBillDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "Created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BillLineDto"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/me/bills/{billId}": {
-      "put": {
-        "tags": [
-          "Personal"
-        ],
-        "operationId": "UpdateBill",
-        "parameters": [
-          {
-            "name": "billId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateBillDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BillLineDto"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Personal"
-        ],
-        "operationId": "DeleteBill",
-        "parameters": [
-          {
-            "name": "billId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        }
-      }
-    },
-    "/me/bills/{billId}/payments/{dueOn}": {
-      "put": {
-        "tags": [
-          "Personal"
-        ],
-        "operationId": "PayBill",
-        "parameters": [
-          {
-            "name": "billId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "dueOn",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PayBillDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Personal"
-        ],
-        "operationId": "UnpayBill",
-        "parameters": [
-          {
-            "name": "billId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "dueOn",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        }
-      }
-    },
-    "/me/pay": {
-      "put": {
-        "tags": [
-          "Personal"
-        ],
-        "operationId": "SetPay",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PayDto"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "OK",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PayDto"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "Personal"
-        ],
-        "operationId": "ClearPay",
-        "responses": {
-          "204": {
-            "description": "No Content"
-          }
-        }
-      }
-    },
     "/groups": {
       "post": {
         "tags": [
@@ -488,6 +276,36 @@
                   "items": {
                     "$ref": "#/components/schemas/GroupSummaryDto"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/with-plan": {
+      "post": {
+        "tags": [
+          "Groups"
+        ],
+        "operationId": "CreateGroupWithPlan",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateGroupWithPlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GroupWithPlanDto"
                 }
               }
             }
@@ -680,6 +498,814 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BalancesDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/planning": {
+      "get": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "ReadGroupPlan",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Planning"
+        ],
+        "operationId": "ChangeGroupPlan",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanCommand"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans": {
+      "get": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "ListPlans",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceListDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "CreatePlan",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}": {
+      "get": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "GetPlan",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "month",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "UpdatePlan",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdatePlanRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/contributions": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "AddPlanContribution",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanContributionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/pledges": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "AddPlanPledge",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanPledgeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/payments": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "AddPlanPayment",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanPaymentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/spends": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "AddPlanSpend",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanSpendRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/refunds": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "AddPlanRefund",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanRefundRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/withdrawals": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "AddPlanWithdrawal",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanWithdrawalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/reversals": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "AddPlanReversal",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlanReversalRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/items": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "AddListItem",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddListItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/items/{itemId}": {
+      "patch": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "SetListItem",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "itemId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetListItemRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/items/order": {
+      "put": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "ReorderListItems",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReorderListItemsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/plans/{planId}/checkout": {
+      "post": {
+        "tags": [
+          "Plans"
+        ],
+        "operationId": "CheckoutList",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "planId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CheckoutListRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlanResourceDetailDto"
                 }
               }
             }
@@ -1453,6 +2079,268 @@
             }
           }
         ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/documents/{kind}/{parentId}": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "operationId": "GetDocuments",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "operationId": "AttachDocument",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentUpload"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/documents/{kind}/{parentId}/{documentId}": {
+      "get": {
+        "tags": [
+          "Documents"
+        ],
+        "operationId": "DownloadDocument",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "documentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentContent"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Documents"
+        ],
+        "operationId": "WithdrawDocument",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "documentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int32"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "No Content"
+          }
+        }
+      }
+    },
+    "/groups/{groupId}/documents/{kind}/{parentId}/response": {
+      "post": {
+        "tags": [
+          "Documents"
+        ],
+        "operationId": "RespondToPayment",
+        "parameters": [
+          {
+            "name": "groupId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResponseWrite"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "204": {
             "description": "No Content"
@@ -2744,6 +3632,44 @@
           }
         }
       },
+      "AddListItemRequest": {
+        "required": [
+          "id",
+          "version",
+          "text"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "text": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "quantity": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "estimatedPriceMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          }
+        }
+      },
       "AddMemberDto": {
         "required": [
           "displayName"
@@ -2777,84 +3703,6 @@
                 "$ref": "#/components/schemas/ConvertedBalanceDto"
               }
             ]
-          }
-        }
-      },
-      "BillLineDto": {
-        "required": [
-          "id",
-          "name",
-          "expectedMinor",
-          "currency",
-          "varies",
-          "repeat",
-          "dayOfMonth",
-          "onDate",
-          "dueOn",
-          "paid",
-          "actualMinor",
-          "paidDueOn",
-          "removed"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "expectedMinor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "varies": {
-            "type": "boolean"
-          },
-          "repeat": {
-            "type": "string"
-          },
-          "dayOfMonth": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "format": "int32"
-          },
-          "onDate": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date"
-          },
-          "dueOn": {
-            "type": "string",
-            "format": "date"
-          },
-          "paid": {
-            "type": "boolean"
-          },
-          "actualMinor": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "format": "int64"
-          },
-          "paidDueOn": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date"
-          },
-          "removed": {
-            "type": "boolean"
           }
         }
       },
@@ -2893,6 +3741,96 @@
             "format": "int64"
           }
         }
+      },
+      "CheckoutListRequest": {
+        "required": [
+          "id",
+          "version",
+          "mode",
+          "amountMinor",
+          "date",
+          "tickedIds"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "mode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/CheckoutMode"
+              }
+            ]
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "tickedIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "budgetId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "potId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "weights": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "CheckoutMode": {
+        "enum": [
+          "split",
+          "household",
+          "pot",
+          null
+        ]
       },
       "ClaimantDto": {
         "required": [
@@ -2997,60 +3935,6 @@
           }
         }
       },
-      "CreateBillDto": {
-        "required": [
-          "id",
-          "name",
-          "expectedMinor",
-          "currency",
-          "varies",
-          "repeat",
-          "dayOfMonth",
-          "onDate",
-          "today"
-        ],
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "name": {
-            "type": "string"
-          },
-          "expectedMinor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "varies": {
-            "type": "boolean"
-          },
-          "repeat": {
-            "type": "string"
-          },
-          "dayOfMonth": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "format": "int32"
-          },
-          "onDate": {
-            "type": [
-              "null",
-              "string"
-            ],
-            "format": "date"
-          },
-          "today": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
       "CreateGroupDto": {
         "required": [
           "id",
@@ -3068,6 +3952,33 @@
           },
           "baseCurrency": {
             "type": "string"
+          },
+          "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kind": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "CreateGroupWithPlanRequest": {
+        "required": [
+          "group",
+          "plan"
+        ],
+        "type": "object",
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/CreateGroupDto"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/CreatePlanRequest"
           }
         }
       },
@@ -3083,6 +3994,102 @@
               "string"
             ],
             "format": "uuid"
+          }
+        }
+      },
+      "CreatePlanRequest": {
+        "required": [
+          "id",
+          "version",
+          "kind",
+          "title"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/PlanResourceKind"
+              }
+            ]
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "category": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "targetMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "dueOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "monthly": {
+            "type": "boolean",
+            "default": false
+          },
+          "estimated": {
+            "type": "boolean",
+            "default": false
+          },
+          "holderId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "askPerMemberMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "budgetPeriod": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "budgetEndsOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "month": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -3148,6 +4155,105 @@
           },
           "platform": {
             "type": "string"
+          }
+        }
+      },
+      "DocumentContent": {
+        "required": [
+          "mediaType",
+          "content"
+        ],
+        "type": "object",
+        "properties": {
+          "mediaType": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string",
+            "format": "byte"
+          }
+        }
+      },
+      "DocumentDto": {
+        "required": [
+          "id",
+          "mediaType",
+          "size",
+          "expiresAt",
+          "canWithdraw",
+          "groupVisible",
+          "sharedWithRecipient",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "mediaType": {
+            "type": "string"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "canWithdraw": {
+            "type": "boolean"
+          },
+          "groupVisible": {
+            "type": "boolean"
+          },
+          "sharedWithRecipient": {
+            "type": "boolean"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "DocumentUpload": {
+        "required": [
+          "id",
+          "version",
+          "content",
+          "groupVisible"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "content": {
+            "type": "string",
+            "format": "byte"
+          },
+          "groupVisible": {
+            "type": "boolean"
+          },
+          "replaceId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "expectedRecipientId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -3250,6 +4356,13 @@
               "integer"
             ],
             "format": "int64"
+          },
+          "planId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -3388,6 +4501,61 @@
               "null",
               "string"
             ]
+          },
+          "planId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "clearPlan": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "FolderDto": {
+        "required": [
+          "version",
+          "canUpload",
+          "canRespond",
+          "recipientId",
+          "status",
+          "responseVersion",
+          "documents"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "canUpload": {
+            "type": "boolean"
+          },
+          "canRespond": {
+            "type": "boolean"
+          },
+          "recipientId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "status": {
+            "type": "string"
+          },
+          "responseVersion": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DocumentDto"
+            }
           }
         }
       },
@@ -3433,7 +4601,10 @@
           "id",
           "name",
           "baseCurrency",
-          "members"
+          "members",
+          "colour",
+          "kind",
+          "coordinatorMemberId"
         ],
         "type": "object",
         "properties": {
@@ -3452,6 +4623,22 @@
             "items": {
               "$ref": "#/components/schemas/MemberDto"
             }
+          },
+          "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "coordinatorMemberId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
           }
         }
       },
@@ -3462,7 +4649,10 @@
           "baseCurrency",
           "memberCount",
           "myNet",
-          "createdAt"
+          "createdAt",
+          "colour",
+          "kind",
+          "coordinatorMemberId"
         ],
         "type": "object",
         "properties": {
@@ -3489,6 +4679,37 @@
           "createdAt": {
             "type": "string",
             "format": "date-time"
+          },
+          "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kind": {
+            "type": "string"
+          },
+          "coordinatorMemberId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "GroupWithPlanDto": {
+        "required": [
+          "group",
+          "plan"
+        ],
+        "type": "object",
+        "properties": {
+          "group": {
+            "$ref": "#/components/schemas/GroupDto"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanResourceDetailDto"
           }
         }
       },
@@ -3606,6 +4827,52 @@
           }
         }
       },
+      "ListItemDto": {
+        "required": [
+          "id",
+          "text",
+          "quantity",
+          "estimatedPriceMinor",
+          "addedById",
+          "position",
+          "ticked"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "text": {
+            "type": "string"
+          },
+          "quantity": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "estimatedPriceMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "addedById": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "position": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ticked": {
+            "type": "boolean"
+          }
+        }
+      },
       "MapGuestDto": {
         "required": [
           "memberId"
@@ -3713,6 +4980,38 @@
           },
           "text": {
             "type": "string"
+          }
+        }
+      },
+      "MyPlanDto": {
+        "required": [
+          "groupId",
+          "groupName",
+          "groupKind",
+          "currency",
+          "plan",
+          "needsYou"
+        ],
+        "type": "object",
+        "properties": {
+          "groupId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "groupName": {
+            "type": "string"
+          },
+          "groupKind": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanResourceDto"
+          },
+          "needsYou": {
+            "type": "boolean"
           }
         }
       },
@@ -4173,39 +5472,6 @@
           }
         }
       },
-      "PayBillDto": {
-        "required": [
-          "actualMinor"
-        ],
-        "type": "object",
-        "properties": {
-          "actualMinor": {
-            "type": "integer",
-            "format": "int64"
-          }
-        }
-      },
-      "PayDto": {
-        "required": [
-          "payMinor",
-          "currency",
-          "payday"
-        ],
-        "type": "object",
-        "properties": {
-          "payMinor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "payday": {
-            "type": "integer",
-            "format": "int32"
-          }
-        }
-      },
       "PayerDto": {
         "required": [
           "memberId",
@@ -4243,58 +5509,887 @@
           }
         }
       },
-      "PeriodDto": {
+      "PlanCommand": {
         "required": [
-          "start",
-          "end"
+          "id",
+          "version",
+          "month",
+          "action"
         ],
         "type": "object",
         "properties": {
-          "start": {
+          "id": {
             "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "month": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "itemId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "category": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64",
+            "default": 0
+          },
+          "dueOn": {
+            "type": [
+              "null",
+              "string"
+            ],
             "format": "date"
           },
-          "end": {
-            "type": "string",
+          "monthly": {
+            "type": "boolean",
+            "default": false
+          },
+          "estimated": {
+            "type": "boolean",
+            "default": false
+          },
+          "memberId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "sourceId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ],
             "format": "date"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "weights": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          "pooled": {
+            "type": "boolean",
+            "default": false
+          },
+          "budgetPeriod": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "budgetEndsOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "askPerMemberMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           }
         }
       },
-      "PersonalDto": {
+      "PlanContributionRequest": {
         "required": [
-          "pay",
-          "period",
-          "bills",
-          "later"
+          "id",
+          "version",
+          "amountMinor"
         ],
         "type": "object",
         "properties": {
-          "pay": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "PlanDto": {
+        "required": [
+          "version",
+          "currency",
+          "month",
+          "household",
+          "coordinatorId",
+          "meId",
+          "reminders",
+          "items",
+          "activity",
+          "removedIds",
+          "missingRates"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "month": {
+            "type": "string"
+          },
+          "household": {
+            "type": "boolean"
+          },
+          "coordinatorId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "meId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "reminders": {
+            "type": "boolean"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanItemDto"
+            }
+          },
+          "activity": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanEventDto"
+            }
+          },
+          "removedIds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "missingRates": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "PlanEventDto": {
+        "required": [
+          "id",
+          "itemId",
+          "action",
+          "actorId",
+          "amountMinor",
+          "date",
+          "sourceId",
+          "reversed",
+          "note",
+          "memberId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "itemId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string"
+          },
+          "actorId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": "string",
+            "format": "date"
+          },
+          "sourceId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "reversed": {
+            "type": "boolean"
+          },
+          "note": {
+            "type": "string"
+          },
+          "memberId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "listItemId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          }
+        }
+      },
+      "PlanItemDto": {
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "category",
+          "amountMinor",
+          "usedMinor",
+          "remainingMinor",
+          "dueOn",
+          "monthly",
+          "estimated",
+          "claimedBy",
+          "holderId",
+          "closed"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "usedMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "remainingMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "dueOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "monthly": {
+            "type": "boolean"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "claimedBy": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "holderId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "budgetPeriod": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "budgetEndsOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "askPerMemberMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          }
+        }
+      },
+      "PlanPaymentRequest": {
+        "required": [
+          "id",
+          "version",
+          "amountMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "expenseId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "pooled": {
+            "type": "boolean",
+            "default": false
+          },
+          "weights": {
+            "type": [
+              "null",
+              "object"
+            ],
+            "additionalProperties": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        }
+      },
+      "PlanPledgeRequest": {
+        "required": [
+          "id",
+          "version",
+          "amountMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "PlanRefundRequest": {
+        "required": [
+          "id",
+          "version",
+          "memberId",
+          "amountMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "memberId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "PlanResourceDetailDto": {
+        "required": [
+          "version",
+          "currency",
+          "month",
+          "meId",
+          "plan",
+          "activity",
+          "missingRates"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "month": {
+            "type": "string"
+          },
+          "meId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/PlanResourceDto"
+          },
+          "activity": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanEventDto"
+            }
+          },
+          "missingRates": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "items": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ListItemDto"
+            }
+          }
+        }
+      },
+      "PlanResourceDto": {
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "category",
+          "targetMinor",
+          "usedMinor",
+          "remainingMinor",
+          "dueOn",
+          "monthly",
+          "estimated",
+          "claimedBy",
+          "holderId",
+          "closed",
+          "custody",
+          "pledgedMinor",
+          "askPerMemberMinor",
+          "askLeftMinor",
+          "budgetPeriod",
+          "budgetEndsOn"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/PlanResourceKind"
+          },
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string"
+          },
+          "targetMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "usedMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "remainingMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "dueOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "monthly": {
+            "type": "boolean"
+          },
+          "estimated": {
+            "type": "boolean"
+          },
+          "claimedBy": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "holderId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "closed": {
+            "type": "boolean"
+          },
+          "custody": {
             "oneOf": [
               {
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/PayDto"
+                "$ref": "#/components/schemas/PotCustody"
               }
             ]
           },
-          "period": {
-            "$ref": "#/components/schemas/PeriodDto"
+          "pledgedMinor": {
+            "type": "integer",
+            "format": "int64"
           },
-          "bills": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BillLineDto"
-            }
+          "askPerMemberMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
           },
-          "later": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/BillLineDto"
-            }
+          "askLeftMinor": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int64"
+          },
+          "budgetPeriod": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "budgetEndsOn": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "itemCount": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
+          },
+          "itemsLeft": {
+            "type": [
+              "null",
+              "integer"
+            ],
+            "format": "int32"
           }
         }
+      },
+      "PlanResourceKind": {
+        "enum": [
+          "bill",
+          "budget",
+          "pot",
+          "list"
+        ]
+      },
+      "PlanResourceListDto": {
+        "required": [
+          "version",
+          "currency",
+          "month",
+          "household",
+          "coordinatorId",
+          "meId",
+          "plans",
+          "missingRates"
+        ],
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "month": {
+            "type": "string"
+          },
+          "household": {
+            "type": "boolean"
+          },
+          "coordinatorId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "meId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "plans": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PlanResourceDto"
+            }
+          },
+          "missingRates": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
+      "PlanReversalRequest": {
+        "required": [
+          "id",
+          "version",
+          "entryId"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "entryId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "PlanSpendRequest": {
+        "required": [
+          "id",
+          "version",
+          "amountMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "expenseId": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "uuid"
+          },
+          "pooled": {
+            "type": "boolean",
+            "default": false
+          }
+        }
+      },
+      "PlanWithdrawalRequest": {
+        "required": [
+          "id",
+          "version",
+          "amountMinor"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "date": {
+            "type": [
+              "null",
+              "string"
+            ],
+            "format": "date"
+          },
+          "note": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
+      "PotCustody": {
+        "enum": [
+          "members",
+          "holder",
+          null
+        ]
       },
       "PreviewShareDto": {
         "required": [
@@ -4485,6 +6580,34 @@
           }
         }
       },
+      "ReorderListItemsRequest": {
+        "required": [
+          "id",
+          "version",
+          "itemIds"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "itemIds": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        }
+      },
       "ReplaceChargesDto": {
         "required": [
           "charges"
@@ -4510,6 +6633,51 @@
             "items": {
               "$ref": "#/components/schemas/ItemWriteDto"
             }
+          }
+        }
+      },
+      "ResponseWrite": {
+        "required": [
+          "id",
+          "version",
+          "received"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "received": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SetListItemRequest": {
+        "required": [
+          "id",
+          "version",
+          "ticked"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "ticked": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         }
       },
@@ -5230,63 +7398,26 @@
           }
         }
       },
-      "UpdateBillDto": {
-        "required": [
-          "name",
-          "expectedMinor",
-          "currency",
-          "varies",
-          "repeat",
-          "dayOfMonth",
-          "onDate",
-          "today"
-        ],
+      "UpdateGroupDto": {
         "type": "object",
         "properties": {
           "name": {
-            "type": "string"
-          },
-          "expectedMinor": {
-            "type": "integer",
-            "format": "int64"
-          },
-          "currency": {
-            "type": "string"
-          },
-          "varies": {
-            "type": "boolean"
-          },
-          "repeat": {
-            "type": "string"
-          },
-          "dayOfMonth": {
-            "type": [
-              "null",
-              "integer"
-            ],
-            "format": "int32"
-          },
-          "onDate": {
             "type": [
               "null",
               "string"
-            ],
-            "format": "date"
+            ]
           },
-          "today": {
-            "type": "string",
-            "format": "date"
-          }
-        }
-      },
-      "UpdateGroupDto": {
-        "required": [
-          "name"
-        ],
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string"
+          "colour": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "kind": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -5318,6 +7449,35 @@
             "type": [
               "null",
               "string"
+            ]
+          }
+        }
+      },
+      "UpdatePlanRequest": {
+        "required": [
+          "id",
+          "version"
+        ],
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "title": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "closed": {
+            "type": [
+              "null",
+              "boolean"
             ]
           }
         }
@@ -5550,6 +7710,9 @@
   },
   "tags": [
     {
+      "name": "Plans"
+    },
+    {
       "name": "Guests"
     },
     {
@@ -5559,9 +7722,6 @@
       "name": "Notifications"
     },
     {
-      "name": "Personal"
-    },
-    {
       "name": "Groups"
     },
     {
@@ -5569,6 +7729,9 @@
     },
     {
       "name": "Balances"
+    },
+    {
+      "name": "Planning"
     },
     {
       "name": "Settlements"
@@ -5593,6 +7756,9 @@
     },
     {
       "name": "Expenses"
+    },
+    {
+      "name": "Documents"
     },
     {
       "name": "Recurring"

@@ -42,10 +42,7 @@ export function ClaimTable({ initial, groupId, hubUrl }: { initial: TableSession
 
   return (
     <section className="space-y-4 pb-24">
-      <div>
-        <p className="text-sm uppercase tracking-wide text-stone-500">Splitting the bill</p>
-        <h1 className="text-2xl font-bold">{session.title}</h1>
-      </div>
+      <p className="text-sm uppercase tracking-wide text-stone-500">Splitting the bill</p>
 
       {phase === "settled" && (
         <div role="status" className="rounded-xl bg-green-50 p-3 text-sm text-owed dark:bg-green-950">
@@ -98,7 +95,7 @@ export function ClaimTable({ initial, groupId, hubUrl }: { initial: TableSession
       )}
 
       {(phase === "open" || finalAmount !== null) && (
-        <div className="fixed inset-x-0 bottom-0 border-t border-stone-200 bg-white/95 backdrop-blur dark:border-stone-800 dark:bg-stone-950/95">
+        <div className="fixed inset-x-0 bottom-0 wide:left-1/2 border-t border-stone-200 bg-white/95 backdrop-blur dark:border-stone-800 dark:bg-stone-950/95">
           <div className="mx-auto flex max-w-xl items-center justify-between px-4 py-3">
             <span className="text-sm text-stone-600 dark:text-stone-400">{phase === "open" ? "Your share so far" : "Your share"}</span>
             <span className="text-xl font-bold tabular-nums">{money(finalAmount ?? soFar.minor)}</span>

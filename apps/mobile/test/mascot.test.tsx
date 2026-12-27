@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react-native";
 import Svg from "react-native-svg";
-import { art } from "../src/mascot/art.generated";
-import { artHeight, ArtPaths, boxHeight, CatArt, drawnViewBox, FISH, FISH_LINE } from "../src/mascot/CatArt";
+import { art, boxHeight, drawnViewBox } from "@kitty/core/art";
+import { artHeight, ArtPaths, CatArt, FISH, FISH_LINE } from "../src/mascot/CatArt";
 
 const coinLayers = ["peekHead", "peekPaws", "asleep"] as const;
 const layers = [...coinLayers, "tail", "palm", "stampPaw", "boxBack", "boxHead", "boxFront", "asleepBack", "asleepEar", "asleepFront",

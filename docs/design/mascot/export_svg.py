@@ -1,4 +1,4 @@
-"""Exports the cat's poses to apps/mobile/src/mascot/art.generated.ts as SVG path data.
+"""Exports the cat's poses to packages/core/src/art/art.generated.ts as SVG path data.
 
 It also writes the sign-in page's cat to infra/keycloak-theme/kitty/login/cat.ftl, as one SVG with a group per moving part.
 
@@ -17,7 +17,7 @@ import bpy
 from mathutils import Vector
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, "..", "..", "..", "apps", "mobile", "src", "mascot", "art.generated.ts")
+OUT = os.path.join(HERE, "..", "..", "..", "packages", "core", "src", "art", "art.generated.ts")
 CAT = os.path.join(HERE, "..", "..", "..", "infra", "keycloak-theme", "kitty", "login", "cat.ftl")
 spec = importlib.util.spec_from_file_location("kitty_poses", os.path.join(HERE, "kitty_poses.py"))
 poses = importlib.util.module_from_spec(spec)

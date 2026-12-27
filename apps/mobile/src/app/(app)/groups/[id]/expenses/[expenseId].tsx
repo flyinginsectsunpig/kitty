@@ -1,3 +1,4 @@
+import { Documents } from "../../../../../groups/Documents";
 import type { ExpenseDto, ExpenseWriteDto } from "@kitty/api-client";
 import { editExpenseForm, errorMessage, isUuid } from "@kitty/core";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -5,6 +6,7 @@ import { useCallback, type ReactNode } from "react";
 import { Alert, Text } from "react-native";
 import { Button } from "../../../../../components/Button";
 import { ErrorBanner } from "../../../../../components/ErrorBanner";
+import { useBudgetSource } from "../../../../../components/ExpenseBudget";
 import { ExpenseForm } from "../../../../../components/ExpenseForm";
 import { FormPage } from "../../../../../components/FormPage";
 import { Card, LoadState } from "../../../../../components/Screen";
@@ -35,7 +37,7 @@ export default function EditExpenseScreen() {
 function Plain({ children }: { children: ReactNode }) {
   const { group } = useGroup();
   return (
-    <FormPage groupId={group.id} title={TITLE} onClose={useCloseForm()}>
+    <FormPage group={group} title={TITLE} onClose={useCloseForm()}>
       {children}
     </FormPage>
   );
@@ -62,7 +64,9 @@ function Editor({ expense }: { expense: ExpenseDto }) {
   const close = useCloseForm();
   const back = () => router.dismissTo(`/groups/${group.id}`);
   const fetchRate = useFetchRate(group.id);
-  const path = { params: { path: { groupId: group.id, expenseId: expense.id } } };
+  // Its budget as saved: kept unless it's changed or removed on purpose.
+  const budget = useBudgetSource(group.id, expense.planId ?? null);
+  const path ={ params: { path: { groupId: group.id, expenseId: expense.id } } };
 
   const save = useCallback(
     (body: ExpenseWriteDto, key: string) => ledger.PUT("/groups/{groupId}/expenses/{expenseId}", { ...path, body, headers: { "Idempotency-Key": key } }),
@@ -85,6 +89,7 @@ function Editor({ expense }: { expense: ExpenseDto }) {
 
   const deleteButton = (
     <>
+      <Documents groupId={group.id} kind="expense" parentId={expense.id} />
       <ErrorBanner message={remove.error} />
       <Button title="Delete expense" variant="danger" busy={remove.busy} onPress={confirmDelete} />
     </>
@@ -105,7 +110,7 @@ function Editor({ expense }: { expense: ExpenseDto }) {
 
   return (
     <ExpenseForm
-      groupId={group.id}
+      group={group}
       title={TITLE}
       onClose={close}
       members={formPeople(group, me.id)}
@@ -117,6 +122,7 @@ function Editor({ expense }: { expense: ExpenseDto }) {
       save={save}
       onSaved={back}
       after={deleteButton}
+      budget={budget}
     />
   );
 }

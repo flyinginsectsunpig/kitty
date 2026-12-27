@@ -12,6 +12,7 @@ import {
   draftMoney,
   draftShares,
   draftToForm,
+  isPlainDraft,
   toggleCover,
   toSettlementWriteDto,
   withCounterpart,
@@ -149,6 +150,27 @@ describe("canSave", () => {
     };
     expect(canSave(r)).toBe(true);
     expect(canSave({ ...r, reminder: { ...r.reminder!, memberId: null } })).toBe(false);
+  });
+});
+
+describe("isPlainDraft", () => {
+  test("a card with the parts every card needs", () => {
+    expect(isPlainDraft(expense())).toBe(true);
+    expect(isPlainDraft({ ...expense(), groupId: null })).toBe(true);
+    expect(isPlainDraft({ intent: "planning", groupId: "g-flat", issues: [], members: [], groups: [], plan: { kind: "list" } })).toBe(true);
+  });
+
+  test("anything else is never shown", () => {
+    expect(isPlainDraft(null)).toBe(false);
+    expect(isPlainDraft([expense()])).toBe(false);
+    expect(isPlainDraft({ hello: "rusks" })).toBe(false);
+    expect(isPlainDraft({ ...expense(), intent: "transfer" })).toBe(false);
+    expect(isPlainDraft({ ...expense(), groups: undefined })).toBe(false);
+    expect(isPlainDraft({ ...expense(), groupId: 7 })).toBe(false);
+  });
+
+  test("a planning card never saves as an expense", () => {
+    expect(canSave({ ...expense(), intent: "planning" })).toBe(false);
   });
 });
 

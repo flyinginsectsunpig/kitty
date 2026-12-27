@@ -1,3 +1,5 @@
+using Kitty.Ledger.Features.Planning;
+using Kitty.Ledger.Features.Documents;
 using Npgsql;
 using OpenTelemetry.Trace;
 using Kitty.Ledger.Data;
@@ -10,7 +12,6 @@ using Kitty.Ledger.Features.Expenses;
 using Kitty.Ledger.Features.Fx;
 using Kitty.Ledger.Features.Notifications;
 using Kitty.Ledger.Features.Owing;
-using Kitty.Ledger.Features.Personal;
 using Kitty.Ledger.Features.Recurring;
 using Kitty.Ledger.Features.Reminders;
 using Kitty.Ledger.Features.Roulette;
@@ -74,6 +75,16 @@ builder.Services.AddScoped<Kitty.Ledger.Features.Scans.ScanResultHandler>();
 builder.Services.AddSingleton(new Azure.Storage.Blobs.BlobServiceClient(builder.Configuration.GetConnectionString("blobs")
     ?? throw new InvalidOperationException("Connection string 'blobs' (receipt photo storage) is not configured.")));
 builder.Services.AddSingleton<ReceiptBlobs>();
+builder.Services.AddScoped<PlanWriter>();
+builder.Services.AddSingleton<PlanNotifier>();
+builder.Services.AddScoped<PlanningCalendar>();
+builder.Services.AddHostedService<PlanningWorker>();
+builder.Services.AddSingleton<DocumentStorage>();
+builder.Services.AddSingleton<IDocumentInspection, DocumentInspection>();
+// Chosen once at start-up, so a bad Documents:UseLocalClamAv value fails here rather than on an upload.
+builder.Services.AddSingleton<IDocumentScanner>(new LocalDocumentScanner(
+    LocalDocumentScanner.UsesClamAv(builder.Configuration, builder.Environment, OperatingSystem.IsWindows())));
+builder.Services.AddHostedService<DocumentCleanup>();
 builder.Services.AddHostedService<ReceiptBlobsSetup>();
 builder.Services.AddHostedService<Kitty.Ledger.Features.Scans.ScanCleanup>();
 if (KafkaOptions.From(builder.Configuration) is { } kafka)
@@ -129,18 +140,35 @@ app.UseAuthentication();
 app.UseMiddleware<ServiceTokenGuard>();
 app.UseAuthorization();
 app.UseRateLimiter();
+app.Use(async (context, next) =>
+{
+    if (context.GetEndpoint()?.Metadata.GetMetadata<Microsoft.AspNetCore.Routing.IEndpointNameMetadata>()?.EndpointName == "AttachDocument")
+    {
+        if (context.Request.ContentLength > DocumentFormats.MaxRequest)
+        {
+            context.Response.StatusCode = StatusCodes.Status413PayloadTooLarge;
+            return;
+        }
+        var feature = context.Features.Get<Microsoft.AspNetCore.Http.Features.IHttpMaxRequestBodySizeFeature>();
+        if (feature is { IsReadOnly: false }) feature.MaxRequestBodySize = DocumentFormats.MaxRequest;
+    }
+    await next();
+});
 app.UseMiddleware<IdempotencyMiddleware>();
 
 app.MapDefaultEndpoints();
 app.MapOpenApi().AllowAnonymous();
 app.MapMe().MapOwing();
 app.MapNotificationSettings();
-app.MapPersonal();
+app.MapMyPlans();
 var group = app.MapGroups();
 group.MapMembers();
 group.MapExpenses();
 group.MapBalances();
 group.MapSettlements();
+group.MapDocuments();
+group.MapPlanning();
+group.MapPlans();
 group.MapOpenItems();
 group.MapReminders();
 group.MapFx();
@@ -156,6 +184,8 @@ ListenTokens.Map(group, guestTable);
 app.MapGrpcService<RecurringGrpcService>().RequireHost($"*:{grpcPort}").RequireAuthorization("pulse");
 app.MapGrpcService<NotifyGrpcService>().RequireHost($"*:{grpcPort}").RequireAuthorization("pulse");
 app.MapHub<TableHub>(TableHub.Path).AllowAnonymous().RequireCors("hub"); // JoinSession does the authorization
+// Members' bearer tokens only, closed when they expire; JoinGroup checks the group.
+app.MapHub<PlanHub>(PlanHub.Path, o => o.CloseOnAuthenticationExpiration = true).RequireAuthorization().RequireCors("hub");
 app.MapInvites(group);
 
 app.Run();

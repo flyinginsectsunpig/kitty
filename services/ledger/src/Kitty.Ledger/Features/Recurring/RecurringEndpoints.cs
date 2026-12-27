@@ -2,6 +2,7 @@ using Kitty.Ledger.Data;
 using Kitty.Ledger.Data.Entities;
 using Kitty.Ledger.Domain.Recurring;
 using Kitty.Ledger.Domain.Splits;
+using Kitty.Ledger.Features.Balances;
 using Kitty.Ledger.Features.Expenses;
 using Kitty.Ledger.Features.Groups;
 using Kitty.Ledger.Infrastructure;
@@ -9,10 +10,14 @@ using Kitty.Ledger.Infrastructure.Audit;
 using Kitty.Ledger.Infrastructure.Errors;
 using Kitty.Ledger.Infrastructure.Messaging;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Kitty.Ledger.Features.Recurring;
 
-/// <summary>Repeating expenses. Every change goes to the ledger.recurring topic, which pulse follows to add periods.</summary>
+/// <summary>
+/// Repeating expenses. Every change goes to the ledger.recurring topic, which pulse follows to add periods. Changes take the
+/// group lock that adding a period and removing a member take, so a period is never added from a schedule changed under it.
+/// </summary>
 public static class RecurringEndpoints
 {
     public const string EntityType = "recurring";
@@ -56,11 +61,13 @@ public static class RecurringEndpoints
         AuditWriter audit, Outbox outbox, TimeProvider clock, CancellationToken ct)
     {
         var today = Today(clock);
+        var caller = GroupMemberFilter.CallerMember(http);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         if (await ValidateAsync(groupId, body, db, ct) is { } invalid) return invalid;
         if (body.StartsOn < EarliestStart(today)) return ApiError.Validation("startsOn can't be in the past.");
         if (await db.RecurringSchedules.AnyAsync(s => s.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
 
-        var caller = GroupMemberFilter.CallerMember(http);
         var now = clock.NowMicros();
         var schedule = new RecurringSchedule
         {
@@ -72,6 +79,7 @@ public static class RecurringEndpoints
         audit.Record(caller.User.Id, groupId, EntityType, schedule.Id, AuditActions.Created, null, dto);
         outbox.RecurringScheduleChanged(schedule);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return Results.Created($"/groups/{groupId}/recurring/{schedule.Id}", dto);
     }
 
@@ -79,6 +87,9 @@ public static class RecurringEndpoints
         LedgerDbContext db, AuditWriter audit, Outbox outbox, TimeProvider clock, CancellationToken ct)
     {
         var today = Today(clock);
+        var caller = GroupMemberFilter.CallerMember(http);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         var s = await Live(db, groupId).SingleOrDefaultAsync(x => x.Id == scheduleId, ct);
         if (s is null) return ApiError.NotFound();
         if (body.Version is null) return ApiError.Validation("version is required when updating a schedule.");
@@ -113,26 +124,24 @@ public static class RecurringEndpoints
         s.UpdatedAt = clock.NowMicros();
 
         var dto = s.ToDto(today);
-        audit.Record(GroupMemberFilter.CallerMember(http).User.Id, groupId, EntityType, s.Id, AuditActions.Updated, before, dto);
+        audit.Record(caller.User.Id, groupId, EntityType, s.Id, AuditActions.Updated, before, dto);
         outbox.RecurringScheduleChanged(s);
-        try
-        {
-            await db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            return VersionConflict();
-        }
-        return Results.Ok(dto);
+        return await SaveAsync(db, tx, ct) ?? Results.Ok(dto);
     }
 
     private static async Task<IResult> SetPausedAsync(Guid groupId, Guid scheduleId, bool paused, HttpContext http, LedgerDbContext db,
         AuditWriter audit, Outbox outbox, TimeProvider clock, CancellationToken ct)
     {
         var today = Today(clock);
+        var caller = GroupMemberFilter.CallerMember(http);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         var s = await Live(db, groupId).SingleOrDefaultAsync(x => x.Id == scheduleId, ct);
         if (s is null) return ApiError.NotFound();
         if (s.Paused == paused) return Results.Ok(s.ToDto(today));
+        // Resumed, it would look live but never add a period (RecurringGrpcService).
+        if (!paused && !await FormerMemberGuard.CreatorActiveAsync(db, s, ct))
+            return FormerMemberGuard.Refused(FormerMemberGuard.ScheduleResume);
 
         var before = s.ToDto(today);
         s.Paused = paused;
@@ -140,23 +149,26 @@ public static class RecurringEndpoints
         s.Version++;
         s.UpdatedAt = clock.NowMicros();
         var dto = s.ToDto(today);
-        audit.Record(GroupMemberFilter.CallerMember(http).User.Id, groupId, EntityType, s.Id, AuditActions.Updated, before, dto);
+        audit.Record(caller.User.Id, groupId, EntityType, s.Id, AuditActions.Updated, before, dto);
         outbox.RecurringScheduleChanged(s);
-        return await SaveAsync(db, ct) ?? Results.Ok(dto);
+        return await SaveAsync(db, tx, ct) ?? Results.Ok(dto);
     }
 
     private static async Task<IResult> DeleteAsync(Guid groupId, Guid scheduleId, HttpContext http, LedgerDbContext db,
         AuditWriter audit, Outbox outbox, TimeProvider clock, CancellationToken ct)
     {
+        var caller = GroupMemberFilter.CallerMember(http);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         var s = await Live(db, groupId).SingleOrDefaultAsync(x => x.Id == scheduleId, ct);
         if (s is null) return ApiError.NotFound();
         var before = s.ToDto(Today(clock));
         s.DeletedAt = clock.NowMicros();
         s.Version++;
         s.UpdatedAt = s.DeletedAt.Value;
-        audit.Record(GroupMemberFilter.CallerMember(http).User.Id, groupId, EntityType, s.Id, AuditActions.Deleted, before, null);
+        audit.Record(caller.User.Id, groupId, EntityType, s.Id, AuditActions.Deleted, before, null);
         outbox.RecurringScheduleChanged(s);
-        return await SaveAsync(db, ct) ?? Results.NoContent();
+        return await SaveAsync(db, tx, ct) ?? Results.NoContent();
     }
 
     /// <summary>The template must be a valid expense (checked as one dated on the start date); no itemized splits.</summary>
@@ -165,7 +177,7 @@ public static class RecurringEndpoints
         if (body.Split?.Method == SplitMethod.Itemized)
             return ApiError.Validation("A repeating expense can't be split item by item.");
         if (body.EndsOn is { } end && end < body.StartsOn) return ApiError.Validation("endsOn can't be before startsOn.");
-        var memberIds = await db.Members.Where(m => m.GroupId == groupId).Select(m => m.Id).ToListAsync(ct);
+        var memberIds = await db.Members.Where(m => m.FormerUserId == null && m.GroupId == groupId).Select(m => m.Id).ToListAsync(ct);
         return ExpenseValidator.Validate(TemplateOf(body).AsExpense(body.Id, body.StartsOn), memberIds.ToHashSet()) is ExpenseValidation.Invalid i
             ? ApiError.BadRequest(i.Code, i.Detail)
             : null;
@@ -174,12 +186,13 @@ public static class RecurringEndpoints
     private static ExpenseTemplate TemplateOf(RecurringWriteDto b) =>
         new(b.Description?.Trim() ?? "", b.Category, b.Currency, b.AmountMinor, b.Payers ?? [], b.Split);
 
-    /// <summary>Saves; someone else changing the schedule at the same moment is a version conflict (409), not a 500.</summary>
-    private static async Task<IResult?> SaveAsync(LedgerDbContext db, CancellationToken ct)
+    /// <summary>Saves and commits; someone else changing the schedule at the same moment is a version conflict (409), not a 500.</summary>
+    private static async Task<IResult?> SaveAsync(LedgerDbContext db, IDbContextTransaction tx, CancellationToken ct)
     {
         try
         {
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
             return null;
         }
         catch (DbUpdateConcurrencyException)

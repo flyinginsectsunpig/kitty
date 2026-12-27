@@ -1,9 +1,8 @@
-import type { TableSession } from "@kitty/core";
+import { inBox, type TableSession } from "@kitty/core";
 import { exponent, parseMoney } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { type RefObject, useEffect, useRef, useState } from "react";
 import { type TextInputInstance, View } from "react-native";
-import { inBox } from "../../lib/amount";
 import type { HostBill, ItemWrite } from "../../table/useHostBill";
 import { makeStyles, space } from "../../theme";
 import { Button } from "../Button";

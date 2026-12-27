@@ -14,10 +14,38 @@ COPY aspire/Kitty.ServiceDefaults/ aspire/Kitty.ServiceDefaults/
 COPY services/ledger/src/Kitty.Ledger/ services/ledger/src/Kitty.Ledger/
 RUN dotnet publish services/ledger/src/Kitty.Ledger/Kitty.Ledger.csproj -c Release -a $TARGETARCH --no-restore -o /app
 
-# Chiseled: no shell, no package manager, runs as a non-root user by default.
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled
+# The ASP.NET Core runtime the ledger ran on before (chiseled: no ICU, so globalization stays invariant below).
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled AS dotnet
+
+# One image for the ledger and its document renderer (Features/Documents/sanitize.py): Python with Pillow, and
+# Poppler's pdfinfo and pdftoppm. The scanner is not in here: clamd runs beside the ledger (services/ledger/README.md).
+FROM python:3.13.18-slim-trixie AS runtime
+# Debian's security fixes published since the base image was built; only poppler-utils on top. Pillow is the exact
+# wheel services/ai/uv.lock pins (the renderer's development venv), hash-checked, never built from source. No pip at
+# runtime: nothing is installed after this.
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends poppler-utils fonts-liberation fontconfig && fc-cache -f \
+ && rm -rf /var/lib/apt/lists/* \
+ && printf '%s\n' 'pillow==13.0.0 --hash=sha256:19b66ca0a4d25cc0200b381ce824c7ea090db61427315e73cfb05dbf1b35c369 --hash=sha256:5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582' > /tmp/renderer.txt \
+ && pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/renderer.txt \
+ && rm /tmp/renderer.txt && python -m pip uninstall -y pip
+# The same non-root user as the .NET images (uid 1654), numeric so Kubernetes can check runAsNonRoot.
+RUN useradd --uid 1654 --user-group --create-home --shell /usr/sbin/nologin app && chown 1654 /var/cache/fontconfig
+COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
 WORKDIR /app
 COPY --from=build /app .
-ENV ASPNETCORE_HTTP_PORTS=8080
+ENV ASPNETCORE_HTTP_PORTS=8080 DOTNET_RUNNING_IN_CONTAINER=true DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=true \
+    Documents__Python=/usr/local/bin/python3
+USER 1654
+# Smoke, as the ledger runs it (its user, an environment with only PATH, -I -B): a JPEG and a PDF come back rebuilt,
+# and anything else is refused (exit 2). A build without a working renderer fails here, not on someone's upload.
+RUN python3 -I -B -c "import io, os, subprocess; from PIL import Image; \
+img = Image.new('RGB', (64, 48), 'teal'); jpeg, pdf = io.BytesIO(), io.BytesIO(); \
+img.save(jpeg, 'JPEG'); img.save(pdf, 'PDF'); \
+run = lambda data: subprocess.run([os.environ['Documents__Python'], '-I', '-B', 'Features/Documents/sanitize.py'], \
+    input=data, capture_output=True, timeout=30, env={'PATH': os.environ['PATH']}); \
+out = run(jpeg.getvalue()); assert out.returncode == 0 and out.stdout[:3] == bytes([255, 216, 255]), ('jpeg', out.returncode); \
+out = run(pdf.getvalue()); assert out.returncode == 0 and out.stdout[:5] == b'%PDF-', ('pdf', out.returncode); \
+assert run(b'not a document').returncode == 2, 'refusal'"
 EXPOSE 8080
-ENTRYPOINT ["dotnet", "Kitty.Ledger.dll"]
+ENTRYPOINT ["/usr/share/dotnet/dotnet", "Kitty.Ledger.dll"]
