@@ -98,7 +98,7 @@ public static class SettlementEndpoints
         var caller = GroupMemberFilter.CallerMember(http);
         // Rechecked under the group lock removal takes (the rate lookup stays outside it), so neither can leave before it saves.
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await FormerMemberGuard.LockAsync(db, groupId, ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         if (!await BothActiveAsync()) return NotBothInGroup();
         var settlement = new Settlement
         {
@@ -124,15 +124,15 @@ public static class SettlementEndpoints
         AuditWriter audit, TimeProvider clock, CancellationToken ct)
     {
         // Under the group lock removal takes, so whether either side has left is decided as it saves.
+        var caller = GroupMemberFilter.CallerMember(http);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await FormerMemberGuard.LockAsync(db, groupId, ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         var settlement = await db.Settlements.SingleOrDefaultAsync(s => s.Id == settlementId && s.GroupId == groupId && s.DeletedAt == null, ct);
         if (settlement is null) return ApiError.NotFound();
         var former = await FormerMemberGuard.FormerAsync(db, groupId, ct);
         if (new[] { settlement.FromMemberId, settlement.ToMemberId }.Where(former.ContainsKey).ToList() is { Count: > 0 } leavers)
             return FormerMemberGuard.Refused(FormerMemberGuard.PaymentDelete(leavers, former));
 
-        var caller = GroupMemberFilter.CallerMember(http);
         settlement.DeletedAt = clock.NowMicros();
         audit.Record(caller.User.Id, groupId, EntityType, settlement.Id, AuditActions.Deleted, ToDto(settlement), null);
         await db.SaveChangesAsync(ct);

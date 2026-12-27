@@ -86,6 +86,39 @@ listens nowhere else, that the EICAR test file is found and a clean file passes,
 a PDF and refuses other bytes, and that the ledger isn't root. Deploying is covered in deploy/compose/RUNBOOK.md,
 "Attached documents".
 
+## Former members' balances
+
+Removing a household member settles them first: it's refused while they owe or are owed anything in any currency. A
+former member can never settle again, so nothing already recorded about them may move what they owe or are owed
+(`src/Kitty.Ledger/Features/Balances/FormerMemberGuard.cs`). These are refused with `409 former_member`, naming them and
+saying what to do instead:
+
+- deleting an expense that names them as a payer or in its split, whatever their amount
+- editing such an expense's amount, currency, rate, payers or split, which includes dropping them, dropping someone
+  else or typing a different rate. Description, category, budget tag and date stay editable while every payer and
+  share keeps its amount and the rate stays as stored. With no rate typed and the same currency and date, the stored
+  rate is kept and never looked up again.
+- deleting a payment to or from them
+- reversing a plan payment whose expense names them, or a pot refund to them
+- confirming a table bill they pay for or claimed something on
+
+New expenses, payments, table bills, shop checkouts, plan payments and recurring periods already take current members
+only. Every one of these writes, and removal, takes the group's row lock and rechecks membership after it, so a change
+and a removal never interleave: whichever commits first decides, and a change that lands first leaves them owing, which
+blocks the removal. Each refusal comes before anything changes, so it writes no audit entry, outbox message or plan
+entry. A refusal isn't a conflict an idempotent retry can get past: replaying it is refused again.
+
+Limits:
+
+- Rows recorded before the guard stay as they are. Nothing is rewritten or migrated, and there's no schema change. A
+  former member who was removed with a balance before removal checked every currency keeps that balance. Correct it
+  with a new expense or payment between current members.
+- The guard looks at who an expense names, not at whether a change would move their net: deleting an expense they
+  paid only for themselves is refused too.
+- Pot money isn't a ledger balance. A former member's deposits and the refunds they were paid stay. A new refund to
+  them is still allowed, since it only returns their money. Unlinking a plan's link or a pot's spend leaves the expense
+  as it is and is allowed.
+
 ## Tests
 
 - `dotnet test services/ledger/tests/Kitty.Ledger.UnitTests --filter FullyQualifiedName~ScannerTests` covers which
@@ -96,3 +129,6 @@ a PDF and refuses other bytes, and that the ledger isn't root. Deploying is cove
   Docker for their Postgres, Azurite and Redpanda containers. Set `KITTY_REAL_INSPECTION=1` to use the real scanner and
   renderer instead of the stand-in inspection.
 - The image's own build smoke test, and `deploy/compose/check-documents.sh` against a running stack (above).
+- `Kitty.Ledger.IntegrationTests` `FormerMemberBalanceTests` covers former members' balances (above): the R200 case,
+  mixed currencies with payments both ways, changes racing a removal, bill payment and pot refund reversals, shop
+  checkouts and table bills, each with a working control for current members.

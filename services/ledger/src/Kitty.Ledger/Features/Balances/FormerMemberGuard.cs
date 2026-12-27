@@ -2,6 +2,7 @@ using Kitty.Ledger.Data;
 using Kitty.Ledger.Data.Entities;
 using Kitty.Ledger.Domain.Splits;
 using Kitty.Ledger.Features.Fx;
+using Kitty.Ledger.Features.Groups;
 using Kitty.Ledger.Features.Planning;
 using Kitty.Ledger.Infrastructure.Errors;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +25,14 @@ public static class FormerMemberGuard
 
     /// <summary>The group lock planning writes and removal take.</summary>
     public static Task LockAsync(LedgerDbContext db, Guid groupId, CancellationToken ct) => PlanningEndpoints.LockAsync(db, groupId, ct);
+
+    /// <summary>Takes the group lock, then whether the caller is still a member: the filter looked before a removal could land.</summary>
+    public static async Task<bool> LockedMemberAsync(LedgerDbContext db, Guid groupId, CallerContext caller, CancellationToken ct)
+    {
+        await LockAsync(db, groupId, ct);
+        return await db.Members.AsNoTracking().AnyAsync(m => m.GroupId == groupId && m.Id == caller.Member.Id &&
+            m.UserId == caller.User.Id && m.FormerUserId == null, ct);
+    }
 
     /// <summary>The group's former members, with the names refusals give.</summary>
     public static Task<Dictionary<Guid, string>> FormerAsync(LedgerDbContext db, Guid groupId, CancellationToken ct) =>
