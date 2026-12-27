@@ -6,6 +6,7 @@ using Kitty.Contracts.Ledger.V1;
 using Kitty.Ledger.Data;
 using Kitty.Ledger.Data.Entities;
 using Kitty.Ledger.Domain.Recurring;
+using Kitty.Ledger.Features.Balances;
 using Kitty.Ledger.Features.Expenses;
 using Kitty.Ledger.Features.Fx;
 using Kitty.Ledger.Features.Notifications;
@@ -52,12 +53,16 @@ public sealed class RecurringGrpcService(LedgerDbContext db, ExpenseRates rates,
         if (period > today) throw new RpcException(new Status(StatusCode.Unavailable, "not due yet"));
 
         var body = schedule.Template.AsExpense(Guid.NewGuid(), period);
+        var groupCurrency = await ExpenseEndpoints.GroupCurrencyAsync(db, schedule.GroupId, ct);
+        var decision = await rates.DecideAsync(body.Currency, groupCurrency, period, null, null, ct);
+
+        // Members are checked under the group lock removal takes (the rate lookup stays outside it), so nobody the period
+        // names can leave before it saves.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await FormerMemberGuard.LockAsync(db, schedule.GroupId, ct);
         var memberIds = await db.Members.Where(m => m.FormerUserId == null && m.GroupId == schedule.GroupId).Select(m => m.Id).ToListAsync(ct);
         if (ExpenseValidator.Validate(body, memberIds.ToHashSet()) is not ExpenseValidation.Valid valid)
             throw Precondition("The schedule's expense is no longer valid.");
-
-        var groupCurrency = await ExpenseEndpoints.GroupCurrencyAsync(db, schedule.GroupId, ct);
-        var decision = await rates.DecideAsync(body.Currency, groupCurrency, period, null, null, ct);
 
         var expense = ExpenseEndpoints.NewExpense(schedule.GroupId, body, valid.Shares, schedule.CreatedByUserId, clock.NowMicros());
         ExpenseEndpoints.ApplyRate(expense, decision, groupCurrency, withoutRateIfTooLarge: true);
@@ -75,10 +80,12 @@ public sealed class RecurringGrpcService(LedgerDbContext db, ExpenseRates rates,
         try
         {
             await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
         catch (DbUpdateException e) when (e.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
-            // Another call added this period first.
+            // Another call added this period first. The failed transaction has to end before anything else is read.
+            await tx.RollbackAsync(ct);
             db.ChangeTracker.Clear();
             var added = await AlreadyAddedAsync(scheduleId, period, ct);
             if (added is null) throw;

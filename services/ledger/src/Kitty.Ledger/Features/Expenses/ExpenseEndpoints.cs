@@ -5,6 +5,7 @@ using Kitty.Ledger.Data;
 using Kitty.Ledger.Data.Entities;
 using Kitty.Ledger.Domain.Fx;
 using Kitty.Ledger.Domain.Splits;
+using Kitty.Ledger.Features.Balances;
 using Kitty.Ledger.Features.Fx;
 using Kitty.Ledger.Features.Groups;
 using Kitty.Ledger.Features.Notifications;
@@ -43,9 +44,10 @@ public static class ExpenseEndpoints
         // gone) must hear that, even if the body would no longer pass, or it would invite entering it twice.
         if (await db.Expenses.AnyAsync(x => x.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
         if (body.PlanId is not null && body.ClearPlan) return BothPlanFields();
-        // A tag is checked under the group lock planning writes take, so its budget can't close or its member leave meanwhile.
-        await using var tx = body.PlanId is null ? null : await db.Database.BeginTransactionAsync(ct);
-        if (tx is not null && !await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
+        // Checked under the group lock planning writes and removal take, so a tag's budget can't close, and nobody the
+        // expense names can leave, before it saves.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
         var validation = await ValidateAsync(groupId, body, db, ct);
         if (validation is not ExpenseValidation.Valid valid) return Invalid(validation);
 
@@ -62,7 +64,7 @@ public static class ExpenseEndpoints
         outbox.ExpenseChanged(groupId, expense.Id, ExpenseChanged.Types.Change.Created);
         await notifier.ExpenseAddedAsync(expense, caller.User.Id, ct);
         await db.SaveChangesAsync(ct);
-        if (tx is not null) await tx.CommitAsync(ct);
+        await tx.CommitAsync(ct);
         LedgerTelemetry.CountExpenseCreated(expense.SplitMethod);
         return Results.Created($"/groups/{groupId}/expenses/{expense.Id}", dto);
     }
@@ -78,6 +80,10 @@ public static class ExpenseEndpoints
         LedgerDbContext db, AuditWriter audit, Outbox outbox, ExpenseRates rates, TimeProvider clock, CancellationToken ct)
     {
         var caller = GroupMemberFilter.CallerMember(http);
+        // Every edit runs under the group lock planning writes and removal take, with membership rechecked, so a tag's
+        // budget can't close and nobody the expense names can leave before it saves. The version still guards the row.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
         var expense = await db.Expenses.SingleOrDefaultAsync(x => x.Id == expenseId && x.GroupId == groupId && x.DeletedAt == null, ct);
         if (expense is null) return ApiError.NotFound();
         if (await PlanHoldsAsync(db, expenseId, ct)) return LinkedPurchase();
@@ -86,21 +92,26 @@ public static class ExpenseEndpoints
         if (body.Version is null) return ApiError.Validation("version is required when updating an expense.");
         if (body.Version != expense.Version) return VersionConflict();
         if (body.PlanId is not null && body.ClearPlan) return BothPlanFields();
-        // Leaving planId out keeps the tag (older clients don't know it). Any edit of a tagged expense, or one that tags or
-        // clears, runs under the group lock with membership rechecked; the resulting tag is checked whether new or kept, so a
-        // closed or foreign one is refused, while clearing needs only the membership. The version still guards the row.
+        // Leaving planId out keeps the tag (older clients don't know it). The resulting tag is checked whether new or kept, so
+        // a closed or foreign one is refused, while clearing needs only the membership.
         var planId = body.ClearPlan ? null : body.PlanId ?? expense.PlanId;
-        var touchesTag = planId is not null || expense.PlanId is not null || body.ClearPlan;
-        await using var tx = touchesTag ? await db.Database.BeginTransactionAsync(ct) : null;
-        if (tx is not null && !await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
 
-        var validation = await ValidateAsync(groupId, body with { Id = expenseId }, db, ct);
+        // Former members it already names may stay in it, but only with its money exactly as stored.
+        var former = await FormerMemberGuard.FormerAsync(db, groupId, ct);
+        var leavers = FormerMemberGuard.In(expense, former);
+        var validation = await ValidateAsync(groupId, body with { Id = expenseId }, db, ct, leavers);
         if (validation is not ExpenseValidation.Valid valid) return Invalid(validation);
         if (planId is { } tag && await TagErrorAsync(groupId, tag, body.OccurredOn, db, ct) is { } tagError) return tagError;
 
         var groupCurrency = await GroupCurrencyAsync(db, groupId, ct);
-        // Decided against the expense as stored: an unchanged currency and date keep their rate.
-        var decision = await rates.DecideAsync(body.Currency, groupCurrency, body.OccurredOn, body.FxRate, expense, ct);
+        // Decided against the expense as stored: an unchanged currency and date keep their rate, and one naming a former
+        // member keeps having none rather than gain one it never had.
+        var decision = leavers.Count > 0 && body.FxRate is null && body.Currency == expense.Currency.Trim() && body.OccurredOn == expense.OccurredOn
+            ? FormerMemberGuard.Kept(expense, groupCurrency)
+            : await rates.DecideAsync(body.Currency, groupCurrency, body.OccurredOn, body.FxRate, expense, ct);
+        if (leavers.Count > 0 && decision is not RateDecision.Invalid && !FormerMemberGuard.SameMoney(expense, body.Currency,
+                body.AmountMinor, body.Payers.Select(p => (p.MemberId, p.AmountMinor)), valid.Shares, decision))
+            return FormerMemberGuard.Refused(FormerMemberGuard.ExpenseEdit(leavers, former));
 
         var before = expense.ToDto();
         // The concurrency token check compares against the version the client saw.
@@ -125,7 +136,7 @@ public static class ExpenseEndpoints
         try
         {
             await db.SaveChangesAsync(ct);
-            if (tx is not null) await tx.CommitAsync(ct);
+            await tx.CommitAsync(ct);
         }
         catch (DbUpdateConcurrencyException)
         {
@@ -138,8 +149,15 @@ public static class ExpenseEndpoints
         AuditWriter audit, Outbox outbox, TimeProvider clock, CancellationToken ct)
     {
         var caller = GroupMemberFilter.CallerMember(http);
+        // Under the group lock removal takes, so the members it names are as they are when it saves.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
         var expense = await db.Expenses.SingleOrDefaultAsync(x => x.Id == expenseId && x.GroupId == groupId && x.DeletedAt == null, ct);
         if (expense is null) return ApiError.NotFound();
+        // Before the plan's own refusal, whose way out (reversing the entry) would be refused for the same reason.
+        var former = await FormerMemberGuard.FormerAsync(db, groupId, ct);
+        if (FormerMemberGuard.In(expense, former) is { Count: > 0 } leavers)
+            return FormerMemberGuard.Refused(FormerMemberGuard.ExpenseDelete(leavers, former));
         if (await PlanHoldsAsync(db, expenseId, ct)) return LinkedPurchase();
 
         var before = expense.ToDto();
@@ -147,7 +165,11 @@ public static class ExpenseEndpoints
         expense.DeletedAt = clock.NowMicros();
         audit.Record(caller.User.Id, groupId, EntityType, expense.Id, AuditActions.Deleted, before, null);
         outbox.ExpenseChanged(groupId, expense.Id, ExpenseChanged.Types.Change.Deleted);
-        try { await db.SaveChangesAsync(ct); }
+        try
+        {
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
         catch (DbUpdateConcurrencyException) { return VersionConflict(); }
         return Results.NoContent();
     }
@@ -177,10 +199,12 @@ public static class ExpenseEndpoints
         return Results.Ok(new ExpensePageDto(page.Select(e => e.ToDto()).ToList(), next));
     }
 
-    private static async Task<ExpenseValidation> ValidateAsync(Guid groupId, ExpenseWriteDto body, LedgerDbContext db, CancellationToken ct)
+    /// <param name="alsoAllowed">Former members the stored expense already names, who may stay in an edit of it.</param>
+    private static async Task<ExpenseValidation> ValidateAsync(Guid groupId, ExpenseWriteDto body, LedgerDbContext db, CancellationToken ct,
+        IEnumerable<Guid>? alsoAllowed = null)
     {
         var memberIds = await db.Members.Where(m => m.GroupId == groupId && m.FormerUserId == null).Select(m => m.Id).ToListAsync(ct);
-        return ExpenseValidator.Validate(body, memberIds.ToHashSet());
+        return ExpenseValidator.Validate(body, memberIds.Concat(alsoAllowed ?? []).ToHashSet());
     }
 
     /// <summary>

@@ -88,7 +88,7 @@ public static class PlanningEndpoints
             await PlanNotifier.AfterCommitAsync(db, groupId, board.Version);
             return result;
         }
-        catch (PlanProblem ex) { return ApiError.Validation(ex.Message); }
+        catch (PlanProblem ex) { return ex.Code is { } code ? ApiError.Conflict(code, ex.Message) : ApiError.Validation(ex.Message); }
         catch (DbUpdateConcurrencyException) { return ApiError.Conflict("plan_changed"); }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
         {
@@ -219,4 +219,8 @@ public static class PlanningEndpoints
     }
 }
 
-internal sealed class PlanProblem(string message) : Exception(message);
+/// <summary>A refused plan operation: a validation failure, or a conflict when it carries a code.</summary>
+internal sealed class PlanProblem(string message, string? code = null) : Exception(message)
+{
+    public string? Code { get; } = code;
+}

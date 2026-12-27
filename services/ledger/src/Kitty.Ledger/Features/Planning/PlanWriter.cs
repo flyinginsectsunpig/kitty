@@ -390,6 +390,16 @@ public sealed partial class PlanWriter(LedgerDbContext db, AuditWriter audit, Ou
     {
         var original = entries.SingleOrDefault(e => e.Id == cmd.SourceId && e.AmountMinor > 0 && e.ActorId == caller.Member.Id)
             ?? throw new PlanProblem("Only the recorder can reverse an active payment.");
+        // Nothing done for or with a former member is undone: a refund to them, or a payment whose expense names them.
+        // The recorder is the caller, so still a member; removal runs under this same group lock.
+        var former = FormerMemberGuard.Former(group.Members);
+        if (original is { Action: "refund", MemberId: { } beneficiary } && former.ContainsKey(beneficiary))
+            throw new PlanProblem(FormerMemberGuard.RefundReverse([beneficiary], former), FormerMemberGuard.Code);
+        var paid = original is { Action: "pay", ExpenseId: { } paidId }
+            ? await db.Expenses.SingleAsync(e => e.Id == paidId && e.GroupId == group.Id, ct)
+            : null;
+        if (paid is not null && FormerMemberGuard.In(paid, former) is { Count: > 0 } leavers)
+            throw new PlanProblem(FormerMemberGuard.PlanPaymentReverse(leavers, former), FormerMemberGuard.Code);
         original.Reversed = true;
         reversal.ReversesId = original.Id;
         if (item.Kind == "goal")
@@ -401,8 +411,7 @@ public sealed partial class PlanWriter(LedgerDbContext db, AuditWriter audit, Ou
             Require(net <= Cap(item) && Credited(entries, original.ActorId) >= 0 &&
                 net >= entries.Where(e => e.Action == "spend" && !e.Reversed).Sum(e => e.AmountMinor), "Reverse dependent transactions first.");
         }
-        if (original.Action != "pay" || original.ExpenseId == null) return;
-        var expense = await db.Expenses.SingleAsync(e => e.Id == original.ExpenseId && e.GroupId == group.Id, ct);
+        if (paid is not { } expense) return;
         Require(!await db.Settlements.AnyAsync(s => s.GroupId == group.Id && s.DeletedAt == null &&
             s.Covers.Any(c => c.ExpenseId == expense.Id), ct), "This payment has reimbursements. Resolve them first.");
         var before = expense.ToDto();
