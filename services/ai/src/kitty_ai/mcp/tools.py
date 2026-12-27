@@ -100,8 +100,8 @@ def _guarded(work) -> dict:
 
 
 def group_plans(reader: LedgerReader, group: str, month: str | None) -> dict:
-    """items: the legacy /planning rows, unchanged. plans: every typed shape (bill, budget, pot, list), additive. Neither
-    has ids, people, activity or list item text."""
+    """items: the legacy /planning rows, unchanged. plans: every typed shape (bill, budget, pot, list), additive.
+    Neither has ids, people, activity or list item text."""
 
     def work():
         selected = _group(reader, group)

@@ -36,9 +36,6 @@ GOAL = re.compile(
     + r"\s+(?:(?:towards?|to|for)\s+(.+)|in(?:to)?\s+(.+\bpot))",
     re.I,
 )
-LIST = re.compile(
-    r"(?:please\s+)?(?:add|put)\s+(.+?)\s+(?:to|on|onto)\s+(?:the|our|my)\s+(?:(.+?)\s+)?list(?:,?\s+please)?", re.I
-)
 # "Add milk to the shopping list" names no list of that title in most groups: with one open list, it's that one.
 GENERIC_LISTS = {"shopping", "grocery", "groceries"}
 PLAN_ID = re.compile(r"[A-Za-z0-9-]{1,64}")
@@ -157,12 +154,34 @@ def shapes(reader: LedgerReader, group: GroupSummary, month: str | None = None) 
     return out
 
 
+def _list_command(text: str) -> tuple[str, str | None] | None:
+    """The item and the list's name (None for just "the list") in "[please] add milk to the shopping list[, please]",
+    or None for any other sentence. Read word by word: a regex with two free-text gaps is quadratic on long messages."""
+    words = text.split()
+    said = [word.casefold() for word in words]
+    start = 1 if said[:1] == ["please"] else 0
+    if said[start : start + 1] not in (["add"], ["put"]):
+        return None
+    if said[-2:] in (["list", "please"], ["list,", "please"]):
+        end = len(said) - 2
+    elif said[-1] == "list":
+        end = len(said) - 1
+    else:
+        return None
+    # The item is at least one word, and ends at the first "to the".
+    for i in range(start + 2, end - 1):
+        if said[i] in ("to", "on", "onto") and said[i + 1] in ("the", "our", "my"):
+            return " ".join(words[start + 1 : i]), " ".join(words[i + 2 : end]) or None
+    return None
+
+
 def is_command(text: str) -> bool:
     text = " ".join(text.rstrip(".!").split())
     return bool(
         GOAL.fullmatch(text)
-        or LIST.fullmatch(text)
-        or BILL.fullmatch(text) and re.search(r"\b(?:bill|due)\b", text, re.I)
+        or _list_command(text)
+        or BILL.fullmatch(text)
+        and re.search(r"\b(?:bill|due)\b", text, re.I)
     )
 
 
@@ -292,13 +311,13 @@ def draft(reader: LedgerReader, group: GroupSummary, text: str, today: date) -> 
     """Conservative grammar so ordinary completed expenses still use the existing parser."""
     text = " ".join(text.rstrip(".!").split())
     goal = GOAL.fullmatch(text)
-    listed = None if goal else LIST.fullmatch(text)
+    listed = None if goal else _list_command(text)
     bill = BILL.fullmatch(text) if not goal and not listed and re.search(r"\b(?:bill|due)\b", text, re.I) else None
     if not goal and not listed and not bill:
         return None
     member_id(reader, group)
     if listed:
-        return _list_item(reader, group, listed[1], listed[2])
+        return _list_item(reader, group, *listed)
     if group.base_currency != "ZAR":
         raise ValueError("currency")
     raw = goal[1] if goal else bill[2]

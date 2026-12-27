@@ -1,4 +1,5 @@
 from datetime import date
+from time import perf_counter
 
 import httpx
 import pytest
@@ -103,8 +104,66 @@ def test_no_match_or_ambiguous_goal(items):
 
 
 def test_monthly_bill_answer_excludes_other_periods_and_labels_undated():
-    items = [BILL, BILL | {"id": "later", "title": "Later", "dueOn": "2026-12-01"},
-             BILL | {"id": "unknown", "title": "Repairs", "dueOn": None}]
+    items = [
+        BILL,
+        BILL | {"id": "later", "title": "Later", "dueOn": "2026-12-01"},
+        BILL | {"id": "unknown", "title": "Repairs", "dueOn": None},
+    ]
     r = LedgerReader("http://ledger.test", "token", connection(items))
     result = planning.answer(r, r.groups()[0], "What bills are due this month?", TODAY)
     assert "Rent" in result and "Later" not in result and "undated" in result
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("add milk to the list", ("milk", None)),
+        ("Please PUT Oat Milk onto Our Weekly Shop LIST", ("Oat Milk", "Weekly Shop")),
+        ("add milk on my shopping list please", ("milk", "shopping")),
+        ("add milk to the list, please", ("milk", None)),
+        # The first "to the" ends the item, and only the last "list" ends the name.
+        ("add a card to the teacher to the school list", ("a card", "teacher to the school")),
+        ("add milk to the list please list", ("milk", "list please")),
+        ("add milk to the list list", ("milk", "list")),
+        ("add to the to the list", ("to the", None)),
+    ],
+)
+def test_list_command_reads_the_item_and_the_list(text, expected):
+    assert planning._list_command(text) == expected
+    assert planning.is_command(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "please",
+        "add",
+        "add list",
+        "add to the list",
+        "add milk to list",
+        "add milk to a list",
+        "add milk the list",
+        "add milk to the wishlist",
+        "add milk to the list,",
+        "add milk to the list , please",
+        "add milk to the list now",
+        "add milk to the please",
+        "please please add milk to the list",
+        "can you add milk to the list",
+        "remove milk from the list",
+    ],
+)
+def test_other_sentences_are_not_list_commands(text):
+    assert planning._list_command(text) is None
+    assert not planning.is_command(text)
+
+
+def test_long_near_miss_is_read_in_linear_time():
+    """CodeQL py/polynomial-redos: every "to the" used to restart a scan of the rest of the message."""
+    r = LedgerReader("http://ledger.test", "token", connection([]))
+    text = "add " + "milk to the " * 20_000 + "end"
+    started = perf_counter()
+    assert not planning.is_command(text)
+    assert planning.draft(r, r.groups()[0], text, TODAY) is None
+    assert perf_counter() - started < 5
