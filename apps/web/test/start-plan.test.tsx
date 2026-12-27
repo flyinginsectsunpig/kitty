@@ -472,7 +472,7 @@ describe("the summary and the deal", () => {
     expect(buttons(panel({ sending: true })).map((b) => [b.text, b.attrs.includes('aria-disabled="true"')])).toEqual([["Starting…", true], ["Back to edit", true]]);
     const pending = panel({ pending: true, message: MESSAGES.uncertain });
     expect(buttons(pending).map((b) => b.text)).toEqual(["Send it again", "Not now"]);
-    expect(pending).toMatch(new RegExp(`<p role="alert"[^>]*>${MESSAGES.uncertain.replaceAll("'", "&#x27;").replace(/[()]/g, "\\$&")}</p>`));
+    expect([...pending.matchAll(/<p role="alert"[^>]*>([^<]*)<\/p>/g)].map((m) => words(m[1]!))).toEqual([MESSAGES.uncertain]);
   });
 
   test("dealt only once confirmed: the card onto the group's Table or Fridge, a picture, and the way to open it", () => {

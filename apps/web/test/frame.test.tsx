@@ -22,7 +22,9 @@ vi.mock("@/lib/user", () => ({ currentUser: vi.fn() }));
 
 const thandi = { name: "Thandi", email: "thandi@kitty.test" };
 const html = (node: ReactElement) => renderToStaticMarkup(node);
-const links = (markup: string) => [...markup.matchAll(/<a\b([^>]*)>(.*?)<\/a>/g)].map((m) => ({ href: /href="([^"]*)"/.exec(m[1]!)?.[1], label: /aria-label="([^"]*)"/.exec(m[1]!)?.[1] ?? m[2]!.replace(/<[^>]*>/g, "") }));
+/** The text between the tags. React escapes < and > in text and attributes, so in its markup they only ever mark a tag. */
+const text = (markup: string) => [...markup.matchAll(/(?:^|>)([^<>]+)/g)].map((m) => m[1]!).join("");
+const links = (markup: string) => [...markup.matchAll(/<a\b([^>]*)>(.*?)<\/a>/g)].map((m) => ({ href: /href="([^"]*)"/.exec(m[1]!)?.[1], label: /aria-label="([^"]*)"/.exec(m[1]!)?.[1] ?? text(m[2]!) }));
 
 beforeEach(() => vi.mocked(currentUser).mockResolvedValue(thandi));
 

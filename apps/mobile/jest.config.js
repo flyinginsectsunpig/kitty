@@ -1,6 +1,14 @@
+const { transformIgnorePatterns } = require("jest-expo/jest-preset");
+
+// css-select 5 (react-native-svg) requires domutils, which pnpm-workspace.yaml pins to 4. That's ES modules only, and
+// so is everything it imports, so Babel has to transform them all.
+const esmOnly = ["domutils", "dom-serializer", "domhandler", "domelementtype", "entities"];
+
 /** @type {import('jest').Config} */
 module.exports = {
   preset: "jest-expo",
+  // Whatever the preset leaves alone is still left alone, except for those.
+  transformIgnorePatterns: transformIgnorePatterns.map((pattern) => `^(?!.*/node_modules/(?:${esmOnly.join("|")})/).*(?:${pattern})`),
   // A linked pnpm install can point at a different checkout. Always exercise this tree's sources.
   moduleNameMapper: {
     "^@kitty/(core|money|api-client)$": "<rootDir>/../../packages/$1/src/index.ts",
