@@ -34,6 +34,11 @@ public static class FormerMemberGuard
             m.UserId == caller.User.Id && m.FormerUserId == null, ct);
     }
 
+    /// <summary>Whether whoever set a schedule up is still a member: its expenses are added in their name. Asked under the group lock.</summary>
+    public static Task<bool> CreatorActiveAsync(LedgerDbContext db, RecurringSchedule schedule, CancellationToken ct) =>
+        db.Members.AsNoTracking().AnyAsync(m => m.GroupId == schedule.GroupId && m.UserId == schedule.CreatedByUserId &&
+            m.FormerUserId == null, ct);
+
     /// <summary>The group's former members, with the names refusals give.</summary>
     public static Task<Dictionary<Guid, string>> FormerAsync(LedgerDbContext db, Guid groupId, CancellationToken ct) =>
         db.Members.AsNoTracking().Where(m => m.GroupId == groupId && m.FormerUserId != null)
@@ -95,6 +100,9 @@ public static class FormerMemberGuard
         $"{Names(who, former)} left the group, so this bill can't be split onto them. Match any guest matched to them with a " +
         "current member and replace items they claimed so others can claim them; if they were paying, cancel the bill and " +
         "start it again.";
+
+    public const string ScheduleResume = "Whoever set this schedule up left the group, so it can't add expenses again. Delete it and " +
+        "set up a new one between current members.";
 
     /// <summary>"Sam", "Sam and Thandi", "Lee, Sam and Thandi": by name, so the same refusal always reads the same.</summary>
     private static string Names(IEnumerable<Guid> who, IReadOnlyDictionary<Guid, string> former)

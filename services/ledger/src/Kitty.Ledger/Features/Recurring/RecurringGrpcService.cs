@@ -39,27 +39,29 @@ public sealed class RecurringGrpcService(LedgerDbContext db, ExpenseRates rates,
             || !DateOnly.TryParseExact(request.Period, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var period))
             throw new RpcException(new Status(StatusCode.InvalidArgument, "schedule_id must be a UUID and period YYYY-MM-DD."));
 
-        var schedule = await db.RecurringSchedules.SingleOrDefaultAsync(s => s.Id == scheduleId, ct)
+        // A first look, for early answers and the currency to look a rate up for. Untracked, so what's saved is read afresh.
+        var seen = await db.RecurringSchedules.AsNoTracking().SingleOrDefaultAsync(s => s.Id == scheduleId, ct)
             ?? throw new RpcException(new Status(StatusCode.NotFound, "No such schedule."));
         if (await AlreadyAddedAsync(scheduleId, period, ct) is { } existing) return existing;
+        RequireDue(seen, period);
 
-        var today = DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
-        if (schedule.DeletedAt is not null) throw Precondition("The schedule was deleted.");
-        if (schedule.Paused) throw Precondition("The schedule is paused.");
-        if (period < schedule.NotBefore) throw Precondition("That period is before the schedule's first one.");
-        if (schedule.EndsOn is { } end && period > end) throw Precondition("The schedule has ended.");
-        if (!Recurrence.IsOccurrence(schedule.Rule, period)) throw Precondition("That date isn't one of the schedule's periods.");
-        // Only a real, future period is worth retrying (pulse's clock a little ahead of ours at midnight).
-        if (period > today) throw new RpcException(new Status(StatusCode.Unavailable, "not due yet"));
+        var groupCurrency = await ExpenseEndpoints.GroupCurrencyAsync(db, seen.GroupId, ct);
+        var decision = await rates.DecideAsync(seen.Template.Currency, groupCurrency, period, null, null, ct);
+
+        // Everything is checked again under the group lock that removal and every schedule change take (the rate lookup stays
+        // outside it): the schedule may have been paused, deleted or edited, or its people removed, while this waited.
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await FormerMemberGuard.LockAsync(db, seen.GroupId, ct);
+        // Added while this waited: that is still the answer, whatever happened to the schedule since.
+        if (await AlreadyAddedAsync(scheduleId, period, ct) is { } earlier) return earlier;
+        var schedule = await db.RecurringSchedules.SingleAsync(s => s.Id == scheduleId, ct);
+        RequireDue(schedule, period);
+        if (!await FormerMemberGuard.CreatorActiveAsync(db, schedule, ct)) throw Precondition("Whoever set the schedule up left the group.");
+        // The rate is for the currency it had: pulse's next tick looks up the new one.
+        if (schedule.Template.Currency != seen.Template.Currency)
+            throw new RpcException(new Status(StatusCode.Unavailable, "the schedule's currency just changed"));
 
         var body = schedule.Template.AsExpense(Guid.NewGuid(), period);
-        var groupCurrency = await ExpenseEndpoints.GroupCurrencyAsync(db, schedule.GroupId, ct);
-        var decision = await rates.DecideAsync(body.Currency, groupCurrency, period, null, null, ct);
-
-        // Members are checked under the group lock removal takes (the rate lookup stays outside it), so nobody the period
-        // names can leave before it saves.
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await FormerMemberGuard.LockAsync(db, schedule.GroupId, ct);
         var memberIds = await db.Members.Where(m => m.FormerUserId == null && m.GroupId == schedule.GroupId).Select(m => m.Id).ToListAsync(ct);
         if (ExpenseValidator.Validate(body, memberIds.ToHashSet()) is not ExpenseValidation.Valid valid)
             throw Precondition("The schedule's expense is no longer valid.");
@@ -93,6 +95,18 @@ public sealed class RecurringGrpcService(LedgerDbContext db, ExpenseRates rates,
         }
         LedgerTelemetry.CountExpenseCreated(expense.SplitMethod);
         return new AddOccurrenceResponse { ExpenseId = expense.Id.ToString(), AlreadyAdded = false };
+    }
+
+    /// <summary>Whether the schedule, as it is now, still adds this period: live, a real occurrence in range, and not due later.</summary>
+    private void RequireDue(RecurringSchedule schedule, DateOnly period)
+    {
+        if (schedule.DeletedAt is not null) throw Precondition("The schedule was deleted.");
+        if (schedule.Paused) throw Precondition("The schedule is paused.");
+        if (period < schedule.NotBefore) throw Precondition("That period is before the schedule's first one.");
+        if (schedule.EndsOn is { } end && period > end) throw Precondition("The schedule has ended.");
+        if (!Recurrence.IsOccurrence(schedule.Rule, period)) throw Precondition("That date isn't one of the schedule's periods.");
+        // Only a real, future period is worth retrying (pulse's clock a little ahead of ours at midnight).
+        if (period > DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime)) throw new RpcException(new Status(StatusCode.Unavailable, "not due yet"));
     }
 
     private async Task<AddOccurrenceResponse?> AlreadyAddedAsync(Guid scheduleId, DateOnly period, CancellationToken ct) =>

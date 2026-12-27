@@ -360,11 +360,14 @@ public class PlanResourceTests(LedgerApiFactory factory)
         Assert.Equal((5000L, 1500L), (d.Plan.PledgedMinor, d.Plan.UsedMinor));
 
         await Legacy(holder, g, "household");
+        // The pot still holds what they put in, so they stay until it is refunded or, as here, spent.
+        Assert.Equal(HttpStatusCode.BadRequest, (await LegacyPost(holder, g, "remove", x => x with { MemberId = removed })).StatusCode);
+        await Expect(holder.PostJsonAsync(url + "/spends", new PlanSpendRequest(Guid.NewGuid(), (await List(holder, g)).Version, 1500, Pooled: true)));
         await Legacy(holder, g, "remove", x => x with { MemberId = removed });
 
         // Their promise no longer counts anywhere the pot is read; what they put in still does, and the history keeps both.
         var after = await Expect(holder.GetAsync(url, Ct));
-        Assert.Equal((2000L, 1500L, (long?)8500), (after.Plan.PledgedMinor, after.Plan.UsedMinor, after.Plan.RemainingMinor));
+        Assert.Equal((2000L, 0L, (long?)8500), (after.Plan.PledgedMinor, after.Plan.UsedMinor, after.Plan.RemainingMinor));
         Assert.Contains(after.Activity, e => e.Action == "pledge" && e.ActorId == removed && !e.Reversed);
         Assert.Contains(after.Activity, e => e.Action == "deposit" && e.ActorId == removed && e.AmountMinor == 1500);
         Assert.Equal(2000L, (await List(holder, g)).Plans.Single(p => p.Id == d.Plan.Id).PledgedMinor);

@@ -106,6 +106,11 @@ public sealed partial class PlanWriter(LedgerDbContext db, AuditWriter audit, Ou
             var entries = board.Events.Where(e => e.ItemId == i.Id && !e.Reversed).ToList();
             Require(i.Kind != "collection" || i.HolderId != target.Id || i.Cancelled ||
                     PlanningEndpoints.Amounts(i, entries).Used == 0, "Resolve the member’s held collection funds first.");
+            // What they put into someone else's pot is still theirs while the pot holds money to give back. Once it holds
+            // none (all spent or refunded, or closed) no refund is possible, so it never keeps them in the group.
+            Require(i.Kind != "collection" || i.Cancelled || PlanningEndpoints.Amounts(i, entries).Used == 0 ||
+                    Credited(entries, target.Id) <= 0,
+                $"The pot “{i.Title}” still holds money the member put in. Its holder must refund them or spend what it holds first.");
             Require(i.Kind != "goal" || HeldBy(entries, target.Id) == 0, "Resolve the member’s savings first.");
             if (i.ClaimedBy == target.Id) i.ClaimedBy = null;
             if (i.HolderId == target.Id && i.Kind == "collection") i.Cancelled = true;

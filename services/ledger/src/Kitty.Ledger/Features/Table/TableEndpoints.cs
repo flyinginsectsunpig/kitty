@@ -281,7 +281,8 @@ public static class TableEndpoints
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         // The group lock removal takes comes first (then the session row), so nobody on the bill can leave before it saves.
-        await FormerMemberGuard.LockAsync(db, groupId, ct);
+        // The host may have left while this waited, and needn't be on the bill at all, so they are checked again too.
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         var now = clock.NowMicros();
         var claimed = await db.ReceiptSessions
             .Where(s => s.Id == sessionId && (s.Status == SessionStatus.Open || s.Status == SessionStatus.Locked))

@@ -361,6 +361,95 @@ public class FormerMemberBalanceTests(LedgerApiFactory factory)
     }
 
     [Fact]
+    public async Task Credit_in_a_pot_that_still_holds_money_blocks_removal_until_it_is_refunded()
+    {
+        var h = await HouseholdAsync();
+        var c = h.Coordinator;
+        var pot = Cmd(await Read(c, h.G), "collection", null, 40000);
+        await Run(c, h.G, pot);
+        await Run(c, h.G, Cmd(await Read(c, h.G), "deposit", pot.Id, 10000));
+        await Run(h.Leaver, h.G, Cmd(await Read(c, h.G), "deposit", pot.Id, 10000));
+
+        async Task Blocked()
+        {
+            var before = await LedgerAsync(h.G);
+            var r = await RemoveSamAsync(h);
+            Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+            Assert.Contains("still holds money the member put in", await r.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(before, await LedgerAsync(h.G));
+            Assert.Empty((await Read(c, h.G)).RemovedIds);
+        }
+
+        await Blocked();
+        // Partly spent, it holds R50 of the R200 put in: less than Sam's credit, but still money to give back.
+        await Run(c, h.G, Cmd(await Read(c, h.G), "spend", pot.Id, 15000) with { Pooled = true });
+        await Blocked();
+        await Run(c, h.G, Cmd(await Read(c, h.G), "refund", pot.Id, 4000) with { MemberId = h.Sam });
+        await Blocked();
+        // All it can refund is refunded. What was spent from Sam's share can't be, and doesn't keep them.
+        await Run(c, h.G, Cmd(await Read(c, h.G), "refund", pot.Id, 1000) with { MemberId = h.Sam });
+        await Ok(RemoveSamAsync(h));
+
+        var after = await Read(c, h.G);
+        Assert.Contains(h.Sam, after.RemovedIds);
+        Assert.Contains(after.Activity, e => e.Action == "deposit" && e.ActorId == h.Sam && e.AmountMinor == 10000 && !e.Reversed);
+        Assert.Equal([1000L, 4000L], after.Activity.Where(e => e.Action == "refund" && e.MemberId == h.Sam && !e.Reversed).Select(e => e.AmountMinor).Order());
+        var item = after.Items.Single(i => i.Id == pot.Id);
+        Assert.Equal((0L, false), (item.UsedMinor, item.Closed));
+    }
+
+    [Theory]
+    [InlineData("spent")]
+    [InlineData("refunded")]
+    [InlineData("reversed")]
+    [InlineData("pledged")]
+    public async Task A_member_with_nothing_left_to_refund_in_a_pot_can_be_removed(string how)
+    {
+        var h = await HouseholdAsync();
+        var c = h.Coordinator;
+        var pot = Cmd(await Read(c, h.G), "collection", null, 40000);
+        var p = await Run(c, h.G, pot);
+        // Someone else's money stays in the pot, unless all of it is spent.
+        p = await Run(c, h.G, Cmd(p, "deposit", pot.Id, 5000));
+        p = await Run(h.Leaver, h.G, Cmd(p, how == "pledged" ? "pledge" : "deposit", pot.Id, 10000));
+        var theirs = p.Activity.First();
+        if (how == "spent") p = await Run(c, h.G, Cmd(p, "spend", pot.Id, 15000) with { Pooled = true });
+        if (how == "refunded") p = await Run(c, h.G, Cmd(p, "refund", pot.Id, 10000) with { MemberId = h.Sam });
+        if (how == "reversed") p = await Run(h.Leaver, h.G, Cmd(p, "reverse", pot.Id) with { SourceId = theirs.Id });
+        var used = p.Items.Single(i => i.Id == pot.Id).UsedMinor;
+        Assert.Equal(how == "spent" ? 0 : 5000, used);
+
+        await Ok(RemoveSamAsync(h));
+
+        var after = await Read(c, h.G);
+        Assert.Contains(h.Sam, after.RemovedIds);
+        Assert.Contains(after.Activity, e => e.Id == theirs.Id && e.AmountMinor == 10000 && e.Reversed == (how == "reversed"));
+        Assert.Equal(used, after.Items.Single(i => i.Id == pot.Id).UsedMinor);
+    }
+
+    [Fact]
+    public async Task A_spend_reversed_after_the_removal_still_lets_the_holder_refund_the_former_member_for_good()
+    {
+        var h = await HouseholdAsync();
+        var c = h.Coordinator;
+        var pot = Cmd(await Read(c, h.G), "collection", null, 40000);
+        var p = await Run(c, h.G, pot);
+        p = await Run(h.Leaver, h.G, Cmd(p, "deposit", pot.Id, 10000));
+        p = await Run(c, h.G, Cmd(p, "spend", pot.Id, 10000) with { Pooled = true });
+        var spend = p.Activity.First();
+        await Ok(RemoveSamAsync(h));
+
+        p = await Run(c, h.G, Cmd(await Read(c, h.G), "reverse", pot.Id) with { SourceId = spend.Id });
+        Assert.Equal(10000, p.Items.Single(i => i.Id == pot.Id).UsedMinor);
+        p = await Run(c, h.G, Cmd(p, "refund", pot.Id, 10000) with { MemberId = h.Sam });
+        var refund = p.Activity.First();
+        Assert.Equal(0, p.Items.Single(i => i.Id == pot.Id).UsedMinor);
+        await RefusedAsync(await c.PostJsonAsync(Planning(h.G), Cmd(p, "reverse", pot.Id) with { SourceId = refund.Id }),
+            "reversing this refund would leave the pot owing them");
+        await AllSquareAsync(h);
+    }
+
+    [Fact]
     public async Task A_shop_split_with_a_former_member_keeps_its_expense_while_a_members_own_shop_deletes()
     {
         var h = await HouseholdAsync();

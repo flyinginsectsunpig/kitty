@@ -108,6 +108,29 @@ and a removal never interleave: whichever commits first decides, and a change th
 blocks the removal. Each refusal comes before anything changes, so it writes no audit entry, outbox message or plan
 entry. A refusal isn't a conflict an idempotent retry can get past: replaying it is refused again.
 
+Pot money is settled before removal too. Removal is refused (`400 validation_failed`, naming the pot) while a collection
+pot is open, still holds money, and the member either holds it or has credit in it: what they deposited less what they
+were refunded. For credit in someone else's pot:
+
+- The pot's holder refunds them, up to what the pot holds, or spends what it holds. Once the pot holds nothing or their
+  credit is zero, they can be removed.
+- A pot that's fully spent, refunded or closed never blocks removal, and neither does a pledge. What was spent from their
+  share isn't owed back.
+- Deposits, refunds, spends and pledges stay in the history as recorded.
+- If the holder reverses a spend after the removal, the pot holds that money again and the holder can still refund the
+  former member. That refund can't then be reversed.
+
+A request that waited for the lock is judged on what it finds there, not on what it saw before:
+
+- Confirming a table bill checks that the host is still a member, even when they're neither paying nor claiming.
+  Otherwise it's `404` and the bill stays as it was.
+- pulse adding a recurring period reads the schedule again. If it has been paused, deleted, or edited so the period no
+  longer applies, or whoever set it up has left, the call is `FailedPrecondition`, which pulse drops. An edited amount or
+  split is added as edited. If the currency changed, the call is `Unavailable`, so pulse's next tick looks up the right
+  rate (never while holding the lock). A period already added is returned whatever has happened to the schedule since.
+- Creating, editing, pausing, resuming and deleting a schedule take the same lock. A schedule whose creator left can't be
+  resumed (`409 former_member`), because its periods could never be added. Delete it and set up a new one.
+
 Limits:
 
 - Rows recorded before the guard stay as they are. Nothing is rewritten or migrated, and there's no schema change. A
@@ -118,6 +141,9 @@ Limits:
 - Pot money isn't a ledger balance. A former member's deposits and the refunds they were paid stay. A new refund to
   them is still allowed, since it only returns their money. Unlinking a plan's link or a pot's spend leaves the expense
   as it is and is allowed.
+- Only a pot's holder can refund or spend from it, so a coordinator who isn't the holder needs them to act before the
+  removal.
+- Only a table bill's host can confirm or cancel it, so a bill left open by a host who was removed stays open.
 
 ## Tests
 
@@ -130,5 +156,8 @@ Limits:
   renderer instead of the stand-in inspection.
 - The image's own build smoke test, and `deploy/compose/check-documents.sh` against a running stack (above).
 - `Kitty.Ledger.IntegrationTests` `FormerMemberBalanceTests` covers former members' balances (above): the R200 case,
-  mixed currencies with payments both ways, changes racing a removal, bill payment and pot refund reversals, shop
-  checkouts and table bills, each with a working control for current members.
+  mixed currencies with payments both ways, changes racing a removal, bill payment and pot refund reversals, pot credit
+  before a removal, shop checkouts and table bills, each with a working control for current members.
+- `Kitty.Ledger.IntegrationTests` `RemovalRaceTests` covers requests that wait for the group lock: table confirms and
+  recurring periods on either side of a removal, and periods behind a schedule change. The test holds the group's row and
+  sends each request once the one before it is waiting in Postgres, so the order never depends on timing.
