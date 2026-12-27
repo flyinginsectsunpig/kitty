@@ -124,9 +124,25 @@ jobs:
             --severity CRITICAL,HIGH --ignore-unfixed --exit-code 1 \
             "ghcr.io/${owner}/${{ matrix.name }}:sha-${GITHUB_SHA::7}"
 
+  release-checks:
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the main checks before promotion
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 deploy/k3s/check-release.py
+
   latest:
     # Only scanned images become :latest (what a fresh install pulls). Same manifest, no rebuild.
-    needs: scan
+    needs: [scan, release-checks]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -172,6 +188,7 @@ jobs:
           for attempt in 1 2 3; do
             git fetch -q origin main && git reset -q --hard origin/main
             deploy/k3s/commit-image-tag.sh "$GITHUB_SHA"
+            bash deploy/k3s/promote-v2.sh "$GITHUB_SHA"
             if git push origin HEAD:main; then exit 0; fi
             echo "main moved while writing the tag; trying again"
           done

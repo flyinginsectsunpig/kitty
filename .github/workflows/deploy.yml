@@ -31,6 +31,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test the charts that will ship with the images
+        run: |
+          if [ -d deploy/pending-v2 ]; then cp -R deploy/pending-v2/. deploy/charts/; fi
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.8"
@@ -70,6 +73,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Test the charts that will ship with the images
+        run: |
+          if [ -d deploy/pending-v2 ]; then cp -R deploy/pending-v2/. deploy/charts/; fi
       - name: Install helm and k3d (checksums verified)
         run: |
           mkdir -p "$RUNNER_TEMP/bin" && cd "$RUNNER_TEMP"
