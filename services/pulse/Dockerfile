@@ -1,7 +1,7 @@
 # Build context: repository root.  docker build -f services/pulse/Dockerfile .
 # Built for amd64 and arm64 (the production VM is ARM). A static binary on distroless: no shell, so the container
 # health check is the binary itself (`/pulse -health`).
-FROM --platform=$BUILDPLATFORM golang:1.27.4 AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5 AS build
 ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY services/pulse/go.mod services/pulse/go.sum ./
