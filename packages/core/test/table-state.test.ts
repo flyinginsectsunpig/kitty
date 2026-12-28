@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  hasEnded,
   initialTableState,
   myShare,
   needsRefresh,
@@ -64,6 +65,40 @@ describe("tableReducer: keeping up with the table", () => {
     expect(needsRefresh(failedTwice)).toBe(true);
     expect(run(failedTwice, { type: "loaded", session: bill(6) }).attempt).toBe(0);
   });
+
+  test("a read overtaken by an announcement is asked again, with a new attempt to start it", () => {
+    // The read left before the change and came back after its announcement: nothing else would start another.
+    const overtaken = run(start(), { type: "reconnected" }, changed(6), { type: "loaded", session: bill(5) });
+    expect(needsRefresh(overtaken)).toBe(true);
+    expect(overtaken.attempt).toBe(1);
+    const caughtUp = run(overtaken, { type: "loaded", session: bill(6) });
+    expect(needsRefresh(caughtUp)).toBe(false);
+    expect(caughtUp.attempt).toBe(0);
+  });
+
+  test("an older answer to a forced re-fetch doesn't count as one", () => {
+    const state = run(start(), { type: "reconnected" }, { type: "loaded", session: bill(4) });
+    expect(state.session.version).toBe(5);
+    expect(needsRefresh(state)).toBe(true);
+    expect(state.attempt).toBe(1);
+  });
+
+  test("a re-fetch that finds nothing new settles", () => {
+    const state = run(start(), { type: "reconnected" }, { type: "loaded", session: bill(5) });
+    expect(needsRefresh(state)).toBe(false);
+    expect(state.attempt).toBe(0);
+  });
+
+  test("asking for a re-fetch while one is already wanted changes nothing", () => {
+    const state = run(start(), { type: "reconnected" });
+    expect(tableReducer(state, { type: "reconnected" })).toBe(state);
+  });
+});
+
+describe("hasEnded", () => {
+  test.each([["open", false], ["locked", false], ["confirmed", true], ["cancelled", true]])("a bill that is %s: %s", (status, ended) =>
+    expect(hasEnded(initialTableState(bill(5, { status })))).toBe(ended));
+  test("a bill this viewer can no longer see", () => expect(hasEnded(run(start(), { type: "gone" }))).toBe(true));
 });
 
 describe("tableReducer: when a guest's access ends", () => {

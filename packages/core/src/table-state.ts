@@ -15,7 +15,7 @@ export type TableState = {
   lastStatus: string | null;
   /** Re-fetch regardless of versions: after a reconnect we may have missed events. */
   forced: boolean;
-  /** Consecutive failed re-fetches, for backing off. */
+  /** Consecutive re-fetches that failed or came back no newer than what we hold, for backing off. */
   attempt: number;
   /** Set once this viewer can no longer read the bill. Terminal. */
   closed: Closed | null;
@@ -34,6 +34,13 @@ export function initialTableState(session: TableSession): TableState {
   return { session, wanted: session.version, lastStatus: session.status, forced: false, attempt: 0, closed: null };
 }
 
+const TERMINAL = new Set(["confirmed", "cancelled"]);
+
+/** True once nothing about the bill can change any more for this viewer: there is nothing left to listen for. */
+export function hasEnded(state: TableState): boolean {
+  return state.closed !== null || TERMINAL.has(state.session.status);
+}
+
 /** True while the screen is behind the server (or might be) and should re-fetch. */
 export function needsRefresh(state: TableState): boolean {
   return state.closed === null && (state.forced || state.wanted > state.session.version);
@@ -41,8 +48,9 @@ export function needsRefresh(state: TableState): boolean {
 
 /**
  * Pure state logic behind useTableSession. Versions only move forward: older pushes and late responses are
- * ignored, every announced version is eventually fetched (even when several changes land at once), and a
- * reconnect always re-fetches because events may have been missed.
+ * ignored, every announced version is eventually fetched (even when several changes land at once, or one is
+ * announced while an older answer is on its way), and a reconnect always re-fetches because events may have
+ * been missed.
  */
 export function tableReducer(state: TableState, event: TableEvent): TableState {
   if (state.closed) return state;
@@ -52,10 +60,13 @@ export function tableReducer(state: TableState, event: TableEvent): TableState {
       return event.version > state.wanted ? { ...state, wanted: event.version, lastStatus: event.status } : state;
 
     case "reconnected":
-      return { ...state, forced: true };
+      return state.forced ? state : { ...state, forced: true };
 
     case "loaded": {
-      if (event.session.version < state.session.version) return state;
+      const held = state.session.version;
+      const noProgress = event.session.version < held || (event.session.version === held && held < state.wanted);
+      // Still behind: a new attempt is what makes the hook ask again, as nothing else about the state has changed.
+      if (noProgress) return needsRefresh(state) ? { ...state, attempt: state.attempt + 1 } : state;
       const caughtUp = event.session.version >= state.wanted;
       return {
         ...state,
