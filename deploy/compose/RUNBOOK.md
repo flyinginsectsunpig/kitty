@@ -141,6 +141,32 @@ To get fresh signatures there, run `kubectl -n kitty scale deployment kitty-ledg
 `kubectl -n kitty delete pvc kitty-ledger-clamav`. Sync `kitty-ledger` in Argo CD (or `helm upgrade`) so the PVC is
 created again, then run `kubectl -n kitty scale deployment kitty-ledger --replicas=1`.
 
+**Refreshing the scanner image:** Compose and the chart pin `clamav/clamav:stable-debian` to the digest of its
+multi-arch index, because the server is arm64 and plain `stable` is amd64 only. freshclam updates the signatures but
+never ClamAV itself, and an end-of-life ClamAV stops getting signatures. Check for a new digest monthly, and whenever
+ClamAV publishes a security release:
+
+1. Read the tag's current digest and platforms:
+
+   ```bash
+   docker buildx imagetools inspect clamav/clamav:stable-debian
+   ```
+
+   Use the `Digest:` at the top (the index), not one listed under `Manifests:`, which covers a single platform. Both
+   `linux/amd64` and `linux/arm64` must be listed. If either is missing, keep the current digest.
+2. Check that each platform's image has what the scanner's start command and health check use (running the other
+   architecture needs QEMU):
+
+   ```bash
+   image=clamav/clamav:stable-debian@sha256:<new digest>
+   for p in linux/amd64 linux/arm64; do
+     docker run --rm --pull always --platform "$p" --entrypoint /bin/sh "$image" \
+       -c 'test -x /init && test -f /etc/clamav/clamd.conf && command -v nc && clamd --version' || echo "FAIL $p"
+   done
+   ```
+3. Put the same reference in `deploy/compose/docker-compose.yml` and `deploy/charts/kitty-ledger/values.yaml`
+   (`deploy/tests/test_kitty_charts.py` fails if they differ), and after the rollout run `check-documents.sh` as above.
+
 ## 4. Configure and start
 
 ```bash
