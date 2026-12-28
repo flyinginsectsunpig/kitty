@@ -33,10 +33,9 @@ def confine():
         (resource.RLIMIT_AS, MEMORY),  # last: it counts this process's own memory until Poppler replaces it
     ]
     for kind, value in limits:
-        hard = resource.getrlimit(kind)[1]
-        if hard != resource.RLIM_INFINITY:
-            value = min(value, hard)
-        resource.setrlimit(kind, (value, value))
+        soft, hard = (value if inherited == resource.RLIM_INFINITY else min(value, inherited)
+                      for inherited in resource.getrlimit(kind))
+        resource.setrlimit(kind, (soft, hard))
 
 
 def feed(pipe, source):

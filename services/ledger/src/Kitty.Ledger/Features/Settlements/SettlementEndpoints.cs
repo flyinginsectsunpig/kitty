@@ -14,6 +14,7 @@ using Kitty.Ledger.Infrastructure;
 using Kitty.Ledger.Infrastructure.Audit;
 using Kitty.Ledger.Infrastructure.Errors;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace Kitty.Ledger.Features.Settlements;
 
@@ -93,7 +94,10 @@ public static class SettlementEndpoints
 
         var covers = body.Covers ?? [];
         if (covers.Count > 0 && await CoverProblemAsync(db, groupId, body, covers, ct) is { } coverProblem)
-            return ApiError.BadRequest(ErrorCodes.CoverInvalid, coverProblem);
+            // This same payment, saved since the check above, is what may have used the covers up.
+            return await db.Settlements.AnyAsync(s => s.Id == body.Id, ct)
+                ? ApiError.Conflict(ErrorCodes.AlreadyExists)
+                : ApiError.BadRequest(ErrorCodes.CoverInvalid, coverProblem);
 
         var caller = GroupMemberFilter.CallerMember(http);
         // Rechecked under the group lock removal takes (the rate lookup stays outside it), so neither can leave before it saves.
@@ -113,7 +117,16 @@ public static class SettlementEndpoints
 
         var dto = ToDto(settlement);
         audit.Record(caller.User.Id, groupId, EntityType, settlement.Id, AuditActions.Created, null, dto);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "PK_Settlements" })
+        {
+            // The same id was saved after the check above, by a request with another key.
+            return ApiError.Conflict(ErrorCodes.AlreadyExists);
+        }
         await tx.CommitAsync(ct);
         return Results.Created($"/groups/{groupId}/settlements/{settlement.Id}", dto);
     }

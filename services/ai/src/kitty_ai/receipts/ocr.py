@@ -4,7 +4,7 @@ models through ONNX Runtime, which has ARM builds (the production VM is ARM) and
 import io
 from typing import Protocol
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 Box = list[list[float]]
 
@@ -22,8 +22,8 @@ class ImageTooLarge(Exception):
 
 
 def prepare_image(image: bytes) -> bytes:
-    """Checks the format and size from the header (no pixels decoded), then scales big photos down. Small JPEGs and PNGs
-    pass as-is. Anything but a photo raises Pillow's UnidentifiedImageError."""
+    """Checks the format and size from the header (no pixels decoded), then scales big photos down and turns them
+    upright. Small JPEGs and PNGs pass as-is. Anything but a photo raises Pillow's UnidentifiedImageError."""
     try:
         probe = Image.open(io.BytesIO(image), formats=PHOTO_FORMATS)
     except Image.DecompressionBombError as e:  # Pillow's own, stricter-than-ours ceiling
@@ -41,6 +41,11 @@ def prepare_image(image: bytes) -> bytes:
             probe.save(out, format="PNG", compress_level=1, exif=probe.info.get("exif"))
             return out.getvalue()
         probe.thumbnail((MAX_SIDE, MAX_SIDE))
+        # The JPEG below carries no EXIF, so the turn it asks for is made here, on the scaled pixels only.
+        try:
+            ImageOps.exif_transpose(probe, in_place=True)
+        except Exception:  # Pillow raises many kinds for damaged EXIF; the photo itself is fine, so read it as stored
+            pass
         probe.convert("RGB").save(out, format="JPEG", quality=90)
         return out.getvalue()
 

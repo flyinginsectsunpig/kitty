@@ -107,10 +107,51 @@ def test_linux_limits_apply_to_the_tool_only(worker):
     kinds = [resource.RLIMIT_CORE, resource.RLIMIT_FSIZE, resource.RLIMIT_CPU, resource.RLIMIT_AS]
     before = [resource.getrlimit(k) for k in kinds]
     wanted = [0, worker.LIMIT, worker.TIMEOUT + 1, worker.MEMORY]
-    wanted = [w if hard == resource.RLIM_INFINITY else min(w, hard) for w, (_, hard) in zip(wanted, before, strict=True)]
+    wanted = [[w if had == resource.RLIM_INFINITY else min(w, had) for had in pair] for w, pair in zip(wanted, before, strict=True)]
     code = f"import json, resource; sys.stdout.write(json.dumps([resource.getrlimit(k) for k in {[int(k) for k in kinds]}]))"
-    assert json.loads(run(worker, code)) == [[w, w] for w in wanted]
+    assert json.loads(run(worker, code)) == wanted
     assert [resource.getrlimit(k) for k in kinds] == before
+
+
+# The worker in a process of its own that lowers its limits first: pytest couldn't raise a hard one again afterwards.
+# Prints the limits the tool ran under, then whether the worker's own stayed as they were.
+LOWERED = """
+import importlib.util, json, resource, sys, types
+pil = types.ModuleType("PIL")
+pil.Image = types.SimpleNamespace(DecompressionBombWarning=type("DecompressionBombWarning", (Warning,), {}))
+pil.ImageOps = None
+sys.modules["PIL"] = pil
+spec = importlib.util.spec_from_file_location("sanitize", sys.argv[1])
+worker = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(worker)
+kind = getattr(resource, sys.argv[2])
+soft, hard = json.loads(sys.argv[3])
+resource.setrlimit(kind, (soft, resource.getrlimit(kind)[1] if hard is None else hard))
+before = resource.getrlimit(kind)
+show = f"import json, resource; print(json.dumps(resource.getrlimit({int(kind)})))"
+tool = json.loads(worker.poppler(sys.executable, ["-c", show], b"", 1024))
+print(json.dumps([tool, resource.getrlimit(kind) == before]))
+"""
+MIB = 1024 * 1024
+
+
+@linux
+@pytest.mark.parametrize(
+    ("kind", "inherited", "wanted"),
+    [
+        ("RLIMIT_FSIZE", [MIB, None], [MIB, 10 * MIB]),  # None: the hard limit stays as the test run has it
+        ("RLIMIT_FSIZE", [MIB, 20 * MIB], [MIB, 10 * MIB]),
+        ("RLIMIT_FSIZE", [MIB, 2 * MIB], [MIB, 2 * MIB]),
+        ("RLIMIT_FSIZE", [15 * MIB, 20 * MIB], [10 * MIB, 10 * MIB]),
+        ("RLIMIT_CPU", [4, 60], [4, 6]),
+        ("RLIMIT_CPU", [4, 5], [4, 5]),
+    ],
+)
+def test_linux_limits_already_lower_are_kept(kind, inherited, wanted):
+    out = subprocess.run([sys.executable, "-B", "-c", LOWERED, str(SCRIPT), kind, json.dumps(inherited)],
+                         capture_output=True, timeout=60)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) == [wanted, True]
 
 
 @linux

@@ -1,5 +1,6 @@
 using Kitty.Ledger.Data;
 using Kitty.Ledger.Data.Entities;
+using Kitty.Ledger.Features.Balances;
 using Kitty.Ledger.Features.Groups;
 using Kitty.Ledger.Infrastructure.Audit;
 using Kitty.Ledger.Infrastructure.Errors;
@@ -45,7 +46,11 @@ public static class MemberEndpoints
     private static async Task<IResult> UpdateAsync(Guid groupId, Guid memberId, UpdateMemberDto body, HttpContext http,
         LedgerDbContext db, AuditWriter audit, CancellationToken ct)
     {
+        // Under the group lock removal and accepting an invite take, so whose row it is can't change before it saves.
         var caller = GroupMemberFilter.CallerMember(http);
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
+        await db.Entry(caller.Member).ReloadAsync(ct); // the filter read it before the lock
         var member = await db.Members.SingleOrDefaultAsync(m => m.Id == memberId && m.GroupId == groupId, ct);
         if (member is null || member.FormerUserId != null || (member.UserId is not null && member.UserId != caller.User.Id)) return ApiError.NotFound();
 
@@ -68,6 +73,7 @@ public static class MemberEndpoints
 
         audit.Record(caller.User.Id, groupId, EntityType, member.Id, AuditActions.Updated, before, member.ToDto());
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
         return Results.Ok(member.ToDto());
     }
 }

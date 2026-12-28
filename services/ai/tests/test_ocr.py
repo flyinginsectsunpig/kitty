@@ -148,3 +148,52 @@ def test_big_png_and_webp_are_scaled_down_too(kind):
 
     with Image.open(io.BytesIO(prepare_image(encode(kind, (5000, 3000))))) as prepared:
         assert (prepared.format, max(prepared.size)) == ("JPEG", MAX_SIDE)
+
+
+ORIENTATION = 0x0112  # the EXIF tag
+
+
+@pytest.mark.parametrize(
+    ("kind", "orientation", "size", "corner"),
+    [
+        ("JPEG", 1, (4000, 2400), "top left"),
+        ("JPEG", 3, (4000, 2400), "bottom right"),
+        ("JPEG", 6, (2400, 4000), "top right"),
+        ("JPEG", 8, (2400, 4000), "bottom left"),
+        ("PNG", 6, (2400, 4000), "top right"),
+        ("WEBP", 6, (2400, 4000), "top right"),
+    ],
+)
+def test_big_photos_are_turned_upright(kind, orientation, size, corner):
+    from kitty_ai.receipts.ocr import prepare_image
+
+    # Stored with its top left quarter black: where that quarter ends up shows which way the photo was turned.
+    photo = Image.new("RGB", (5000, 3000), "white")
+    photo.paste("black", (0, 0, 2500, 1500))
+    exif = Image.Exif()
+    exif[ORIENTATION] = orientation
+    out = io.BytesIO()
+    photo.save(out, format=kind, exif=exif)
+
+    with Image.open(io.BytesIO(prepare_image(out.getvalue()))) as prepared:
+        assert (prepared.format, prepared.size) == ("JPEG", size)
+        assert ORIENTATION not in prepared.getexif()  # or the OCR engine would turn it again
+        grey = prepared.convert("L")
+    width, height = size
+    quarters = {
+        f"{row} {column}": grey.getpixel((x, y))
+        for row, y in (("top", height // 4), ("bottom", height * 3 // 4))
+        for column, x in (("left", width // 4), ("right", width * 3 // 4))
+    }
+    assert [name for name, shade in quarters.items() if shade < 128] == [corner]
+
+
+@pytest.mark.parametrize("kind", ["PNG", "WEBP"])  # for a JPEG, Pillow drops EXIF it can't read as it opens the file
+def test_a_big_photo_with_damaged_exif_is_read_as_stored(kind):
+    from kitty_ai.receipts.ocr import prepare_image
+
+    data = encode(kind, (5000, 3000), exif=b"Exif\x00\x00not a TIFF header")
+    with Image.open(io.BytesIO(data)) as sent, pytest.raises(SyntaxError):
+        sent.getexif()  # Pillow itself can't read it
+    with Image.open(io.BytesIO(prepare_image(data))) as prepared:
+        assert prepared.size == (4000, 2400)
