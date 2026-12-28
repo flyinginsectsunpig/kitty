@@ -7,7 +7,7 @@ import subprocess
 import pytest
 import yaml
 
-from helpers import REPO
+from helpers import REPO, compose
 
 COMPOSE = REPO / "deploy" / "compose"
 UP, DOWN = COMPOSE / "e2e-up.sh", COMPOSE / "e2e-down.sh"
@@ -15,8 +15,16 @@ OVERRIDE = COMPOSE / "e2e.override.yml"
 HOST = "http://kitty.localhost"
 
 
+class ComposeLoader(yaml.SafeLoader):
+    """SafeLoader that also reads Compose's `!override` lists. Registered on this subclass only: yaml.safe_load still
+    refuses the tag, and this loader still refuses every other one."""
+
+
+ComposeLoader.add_constructor("!override", lambda loader, node: loader.construct_sequence(node, deep=True))
+
+
 def override() -> dict:
-    return yaml.safe_load(OVERRIDE.read_text(encoding="utf-8"))["services"]
+    return yaml.load(OVERRIDE.read_text(encoding="utf-8"), Loader=ComposeLoader)["services"]
 
 
 def test_e2e_stack_uses_its_own_project():
@@ -62,6 +70,23 @@ def test_e2e_images_are_local():
     services = compose_config()["services"]
     for name in ("ledger", "web", "pulse", "ai"):
         assert services[name]["image"] == f"local/kitty-{name}:e2e", name
+
+
+def test_e2e_override_replaces_caddys_ports():
+    assert override()["caddy"]["ports"] == ["127.0.0.1:80:80"]
+    assert "    ports: !override\n" in OVERRIDE.read_text(encoding="utf-8")  # untagged, the list is appended instead
+    assert "!override" not in yaml.SafeLoader.yaml_constructors  # ComposeLoader's alone
+    assert compose()["services"]["caddy"]["ports"] == ["80:80", "443:443"]  # production still serves both
+
+
+@pytest.mark.skipif(shutil.which("docker") is None, reason="needs docker compose")
+def test_e2e_stack_publishes_only_loopback_http_and_keycloak_admin():
+    # The merged result, as Compose starts it: port 443 is already taken on GitHub's runners.
+    published = {
+        name: [(p.get("host_ip"), str(p["published"]), p["target"]) for p in service["ports"]]
+        for name, service in compose_config()["services"].items() if service.get("ports")
+    }  # fmt: skip
+    assert published == {"caddy": [("127.0.0.1", "80", 80)], "keycloak": [("127.0.0.1", "8180", 8080)]}
 
 
 def test_e2e_env_is_ignored_and_generated():

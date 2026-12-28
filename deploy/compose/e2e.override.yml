@@ -43,3 +43,7 @@ services:
       # The Caddyfile's site address: "http://" makes Caddy serve plain HTTP (no certificate). The network alias keeps
       # the bare host name (KITTY_HOST from e2e.env), so containers still resolve kitty.localhost to Caddy.
       KITTY_HOST: http://kitty.localhost
+    # Plain HTTP on this machine only. Compose appends lists when it merges files, so without !override (Compose 2.24.4+)
+    # docker-compose.yml's 443:443 stays, and the stack can't start where 443 is taken.
+    ports: !override
+      - "127.0.0.1:80:80"
