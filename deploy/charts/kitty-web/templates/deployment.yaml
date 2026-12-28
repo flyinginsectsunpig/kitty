@@ -13,6 +13,11 @@ spec:
       labels:
         app.kubernetes.io/name: kitty-web
     spec:
+      automountServiceAccountToken: false # nothing in the pod calls the Kubernetes API
+      # For every container: the runtime's default system call filter, which Compose's containers already run with.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         - name: wait
           image: {{ .Values.waitImage }}
@@ -83,3 +88,11 @@ spec:
               memory: {{ .Values.memory }}
             limits:
               memory: {{ .Values.memory }}
+          # The image's node user (uid 1000 in node:alpine). Its USER is a name, which Kubernetes can't check against
+          # runAsNonRoot, so the uid is repeated here.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
