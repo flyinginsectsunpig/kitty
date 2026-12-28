@@ -11,7 +11,9 @@ otel:
   environment: production
 # The document scanner beside the ledger, in its pod (the same image and settings as Compose's clamav).
 clamav:
-  image: clamav/clamav:stable # the current supported ClamAV: an end-of-life one stops getting signatures
+  # stable-debian, by its multi-arch index digest: plain "stable" is amd64 only and production is arm64. Refresh it
+  # with Compose's (deploy/compose/RUNBOOK.md, section 3c): an end-of-life ClamAV stops getting signatures.
+  image: clamav/clamav:stable-debian@sha256:9234a767ae79dcafedd3027e434316a1aba9c57465127b2c65692402efde740a
   memory: 2Gi # limit: the signatures loaded, with room for a one-at-a-time reload
   memoryRequest: 1280Mi
   storage: 1Gi # kitty-ledger-clamav: the signatures and freshclam's working space
