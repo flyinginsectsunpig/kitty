@@ -205,6 +205,23 @@ def test_web_runtime_gets_alpine_security_updates_never_from_cache():
     assert re.search(r"^RUN apk upgrade --no-cache\b", runtime, re.M)
 
 
+def test_pulse_runtime_is_a_pinned_nonroot_static_image():
+    # debian12's tzdata and ca-certificates lack DLA fixes. The digest itself isn't repeated here, so refreshing it
+    # (services/pulse/README.md, "Runtime image") only touches the Dockerfile.
+    dockerfile = (REPO / "services" / "pulse" / "Dockerfile").read_text(encoding="utf-8")
+    lines = [line.strip() for line in dockerfile.splitlines() if line.strip() and not line.strip().startswith("#")]
+    build_from, runtime_from = [i for i, line in enumerate(lines) if line.startswith("FROM ")]
+    build, runtime = lines[build_from:runtime_from], lines[runtime_from:]
+    assert re.fullmatch(r"FROM --platform=\$BUILDPLATFORM golang:\d+\.\d+\.\d+ AS build", build[0]), build[0]
+    (compile_step,) = [line for line in build if "go build" in line]
+    for setting in ("CGO_ENABLED=0", "GOOS=$TARGETOS", "GOARCH=$TARGETARCH"):  # static, and for both platforms
+        assert setting in compile_step, setting
+    # No --platform here: the digest is a multi-arch index, and each build takes its own platform from it.
+    assert re.fullmatch(r"FROM gcr\.io/distroless/static-debian13:nonroot@sha256:[0-9a-f]{64}", runtime[0]), runtime[0]
+    # Nothing else in the stage: no RUN or shell-form entrypoint (there is no shell), no USER undoing nonroot.
+    assert runtime[1:] == ["COPY --from=build /out/pulse /pulse", "EXPOSE 5090", 'ENTRYPOINT ["/pulse"]']
+
+
 def test_dependabot_never_proposes_a_base_image_major():
     # No PR builds an image, so a major (.NET 11 runtime for a net10.0 app) would merge green and break production.
     updates = yaml.safe_load((REPO / ".github" / "dependabot.yml").read_text(encoding="utf-8"))["updates"]

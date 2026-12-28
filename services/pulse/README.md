@@ -41,3 +41,22 @@ go tool -modfile=tools.go.mod buf lint ../../contracts   # lint the contracts (k
 go tool -modfile=tools.go.mod buf generate               # regenerate gen/ (committed)
 go vet ./... && go test ./...                            # store tests need Docker (Testcontainers)
 ```
+
+## Runtime image
+
+The Dockerfile pins distroless `static-debian13:nonroot` by digest, so Debian's fixes (`tzdata`, `ca-certificates`)
+only arrive when the digest moves. To refresh it:
+
+```sh
+docker buildx imagetools inspect gcr.io/distroless/static-debian13:nonroot
+```
+
+Copy the top-level `Digest` (the index, not one platform's manifest) after checking that `linux/amd64` and
+`linux/arm64` are both listed. Then, from the repository root, build and scan each platform before merging:
+
+```sh
+for arch in amd64 arm64; do
+  docker buildx build --platform linux/$arch --load -t pulse:$arch -f services/pulse/Dockerfile .
+  trivy image --scanners vuln --platform linux/$arch pulse:$arch
+done
+```
