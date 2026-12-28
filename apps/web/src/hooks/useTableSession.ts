@@ -2,27 +2,30 @@
 
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import { useCallback, useEffect, useReducer } from "react";
-import { keepLive, type LiveHub, initialTableState, needsRefresh, retryDelayMs, tableReducer, type TableSession } from "@kitty/core";
+import { hasEnded, keepLive, type LiveHub, initialTableState, needsRefresh, retryDelayMs, tableReducer, type TableSession } from "@kitty/core";
 import { fetchListenToken, fetchTableState } from "@/lib/table-client";
 
 /**
  * Keeps a table screen live. It listens on the ledger's hub with a read-only token for this one bill and
- * re-fetches whenever the server announces a change, after any reconnect, and when the phone wakes up or
- * comes back online (events may have been missed). Connecting and re-fetching both retry with back-off and
- * never give up while the bill is open. `closed` is set once this viewer can no longer see the bill.
+ * re-fetches whenever the server announces a change, after any reconnect, when the phone wakes up or comes
+ * back online, and every few seconds while the page is visible (events may have been missed). Connecting and
+ * re-fetching both retry with back-off and never give up while the bill is open; once it is confirmed or
+ * cancelled it stops listening. `closed` is set once this viewer can no longer see the bill.
  */
 export function useTableSession(initial: TableSession, hubUrl: string, groupId: string | null) {
   const [state, dispatch] = useReducer(tableReducer, initial, initialTableState);
   const sessionId = initial.id;
-  const closed = state.closed !== null;
+  const ended = hasEnded(state);
 
   useEffect(() => {
-    if (closed) return;
+    if (ended) return;
+    const isWatching = () => document.visibilityState === "visible";
     const stopLive = keepLive({
       fetchToken: () => fetchListenToken(sessionId, groupId),
       createHub: (token) => signalRHub(hubUrl, token, sessionId),
       onChanged: (e) => dispatch({ type: "changed", version: e.version, status: e.status }),
       onResync: () => dispatch({ type: "reconnected" }),
+      isWatching,
       schedule: (fn, ms) => {
         const timer = setTimeout(fn, ms);
         return () => clearTimeout(timer);
@@ -30,7 +33,7 @@ export function useTableSession(initial: TableSession, hubUrl: string, groupId: 
     });
 
     const refreshWhenBack = () => {
-      if (document.visibilityState === "visible") dispatch({ type: "reconnected" });
+      if (isWatching()) dispatch({ type: "reconnected" });
     };
     document.addEventListener("visibilitychange", refreshWhenBack);
     window.addEventListener("online", refreshWhenBack);
@@ -40,7 +43,7 @@ export function useTableSession(initial: TableSession, hubUrl: string, groupId: 
       document.removeEventListener("visibilitychange", refreshWhenBack);
       window.removeEventListener("online", refreshWhenBack);
     };
-  }, [hubUrl, sessionId, groupId, closed]);
+  }, [hubUrl, sessionId, groupId, ended]);
 
   const refreshNeeded = needsRefresh(state);
   const { attempt } = state;

@@ -1,4 +1,4 @@
-import { initialTableState, keepLive, needsRefresh, retryDelayMs, tableReducer, type LiveHub, type TableSession } from "@kitty/core";
+import { hasEnded, initialTableState, keepLive, needsRefresh, retryDelayMs, tableReducer, type LiveHub, type TableSession } from "@kitty/core";
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import * as Network from "expo-network";
 import { useCallback, useEffect, useReducer } from "react";
@@ -6,20 +6,19 @@ import { AppState } from "react-native";
 import { config } from "../config";
 import { useLedger } from "../ledger";
 
-const TERMINAL = new Set(["confirmed", "cancelled"]);
-
 /**
  * Keeps a table screen live, as web's hook does: it listens on the ledger's hub with a read-only token for this one
  * bill and re-fetches whenever the server announces a change, after a reconnect, when the app comes back to the
- * foreground and when the network returns (events may have been missed). Connecting and re-fetching retry with
- * back-off and never give up while the bill is open. Once the bill is confirmed or cancelled nothing more can change,
- * so it stops listening (battery). With `live` false (a bill not created yet) it never connects or fetches.
+ * foreground, when the network returns, and every few seconds while the app is in front (events may have been missed).
+ * Connecting and re-fetching retry with back-off and never give up while the bill is open. Once the bill is confirmed
+ * or cancelled nothing more can change, so it stops listening (battery). With `live` false (a bill not created yet) it
+ * never connects or fetches.
  */
 export function useTableSession(initial: TableSession, groupId: string, live = true) {
   const ledger = useLedger();
   const [state, dispatch] = useReducer(tableReducer, initial, initialTableState);
   const sessionId = initial.id;
-  const ended = state.closed !== null || TERMINAL.has(state.session.status);
+  const ended = hasEnded(state);
 
   const fetchState = useCallback(async (): Promise<TableSession | null> => {
     const r = await ledger.GET("/groups/{groupId}/table-sessions/{sessionId}", { params: { path: { groupId, sessionId } } });
@@ -43,6 +42,7 @@ export function useTableSession(initial: TableSession, groupId: string, live = t
       createHub: (token) => signalRHub(config.hubUrl, token, sessionId),
       onChanged: (e) => dispatch({ type: "changed", version: e.version, status: e.status }),
       onResync: resync,
+      isWatching: () => AppState.currentState === "active",
       schedule: (fn, ms) => {
         const timer = setTimeout(fn, ms);
         return () => clearTimeout(timer);

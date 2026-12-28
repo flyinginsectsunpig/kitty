@@ -1,5 +1,5 @@
 import { describe, expect, test, vi } from "vitest";
-import { keepLive, type LiveHub } from "../src/live-connection";
+import { keepLive, RECOVERY_MS, type LiveHub } from "../src/live-connection";
 
 /** A hub the test drives by hand: it records calls and lets the test fire the connection's events. */
 class FakeHub implements LiveHub {
@@ -41,22 +41,25 @@ class FakeHub implements LiveHub {
   }
 }
 
-function setup(tokens: (string | null)[] = ["t1", "t2", "t3"], failStarts = 0) {
+function setup(tokens: (string | null)[] = ["t1", "t2", "t3"], failStarts = 0, join: Promise<void> = Promise.resolve()) {
   const hubs: FakeHub[] = [];
   const timers: { fn: () => void; ms: number }[] = [];
   const changed = vi.fn();
   const resync = vi.fn();
+  const view = { watching: true };
   let next = 0;
   const stop = keepLive({
     fetchToken: vi.fn(async () => tokens[next++] ?? null),
     createHub: (token) => {
       const hub = new FakeHub(token);
       hub.failStart = hubs.length < failStarts;
+      hub.joinResult = join;
       hubs.push(hub);
       return hub;
     },
     onChanged: changed,
     onResync: resync,
+    isWatching: () => view.watching,
     schedule: (fn, ms) => {
       const timer = { fn, ms };
       timers.push(timer);
@@ -68,7 +71,7 @@ function setup(tokens: (string | null)[] = ["t1", "t2", "t3"], failStarts = 0) {
     for (const t of timers.splice(0)) t.fn();
     await settle();
   };
-  return { hubs, timers, changed, resync, stop, settle, runTimers };
+  return { hubs, timers, changed, resync, view, stop, settle, runTimers };
 }
 
 describe("keepLive", () => {
@@ -151,5 +154,65 @@ describe("keepLive", () => {
     await settle();
     expect(hubs[0]!.stopped).toBe(true);
     expect(timers).toHaveLength(0);
+  });
+
+  test("after a reconnect it re-fetches only once it has joined again, so nothing falls between the two", async () => {
+    const { hubs, resync, settle } = setup();
+    await settle();
+    let joined!: () => void;
+    hubs[0]!.joinResult = new Promise((r) => (joined = r));
+    hubs[0]!.fireReconnected();
+    await settle();
+    expect(resync).toHaveBeenCalledOnce();
+    joined();
+    await settle();
+    expect(resync).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("keepLive: an announcement that never arrives", () => {
+  test("re-fetches at a low rate while the connection stays open", async () => {
+    const { hubs, timers, resync, settle, runTimers } = setup();
+    await settle();
+    expect(timers.map((t) => t.ms)).toEqual([RECOVERY_MS]);
+    await runTimers();
+    await runTimers();
+    expect(resync).toHaveBeenCalledTimes(3); // on connecting, then once a turn
+    expect(timers).toHaveLength(1);
+    expect(hubs).toHaveLength(1);
+    expect(hubs[0]!.stopped).toBe(false);
+  });
+
+  test("asks for nothing while nobody is looking, and carries on when they are", async () => {
+    const { resync, view, settle, runTimers } = setup();
+    await settle();
+    view.watching = false;
+    await runTimers();
+    expect(resync).toHaveBeenCalledOnce();
+    view.watching = true;
+    await runTimers();
+    expect(resync).toHaveBeenCalledTimes(2);
+  });
+
+  test("a replaced connection leaves no second timer behind", async () => {
+    const { hubs, timers, settle, runTimers } = setup();
+    await settle();
+    hubs[0]!.fireClosed();
+    await runTimers();
+    expect(hubs).toHaveLength(2);
+    expect(timers.map((t) => t.ms)).toEqual([RECOVERY_MS]);
+  });
+
+  test.each(["stopped", "closed"])("a connection %s while joining never starts the timer", async (how) => {
+    let joined!: () => void;
+    const { hubs, timers, resync, stop, settle } = setup(["t1"], 0, new Promise((r) => (joined = r)));
+    await settle();
+    expect(hubs[0]!.joinSession).toHaveBeenCalledOnce();
+    if (how === "stopped") stop();
+    else hubs[0]!.fireClosed();
+    joined();
+    await settle();
+    expect(resync).not.toHaveBeenCalled();
+    expect(timers.map((t) => t.ms)).toEqual(how === "stopped" ? [] : [1000]); // closed: only the next try
   });
 });
