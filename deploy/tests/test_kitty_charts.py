@@ -118,6 +118,41 @@ def test_memory_limits_match_compose(chart):
     assert main(chart)["resources"]["limits"]["memory"] == LIMITS[chart]
 
 
+HARDENED = {"runAsNonRoot": True, "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+
+
+@pytest.mark.parametrize(("chart", "context"), [("kitty-ledger", HARDENED),
+                                                 ("kitty-ai", {**HARDENED, "runAsUser": 10001})])  # fmt: skip
+def test_main_container_is_hardened(chart, context):
+    # The whole context, so an added capability or `privileged: true` fails too.
+    assert main(chart)["securityContext"] == context
+
+
+def test_hardened_containers_match_their_image_users():
+    # runAsNonRoot needs a numeric uid: the ledger's image sets one, ai's sets a name, so its chart repeats the uid.
+    ledger = (REPO / "services" / "ledger" / "Dockerfile").read_text(encoding="utf-8")
+    assert re.findall(r"^USER (\S+)$", ledger, re.M)[-1] == "1654"
+    ai = (REPO / "services" / "ai" / "Dockerfile").read_text(encoding="utf-8")
+    user = re.findall(r"^USER (\S+)$", ai, re.M)[-1]
+    uid = re.search(rf"^RUN useradd .*--uid (\d+) .*\b{user}$", ai, re.M)[1]
+    assert main("kitty-ai")["securityContext"]["runAsUser"] == int(uid)
+
+
+@pytest.mark.parametrize(
+    ("chart", "contexts"),
+    [
+        ("kitty-ledger", {"wait": None, "clamav": {"allowPrivilegeEscalation": False}}),
+        ("kitty-ai", {"wait": None, "db-setup": None}),
+    ],
+)
+def test_hardening_leaves_the_other_containers_alone(chart, contexts):
+    # Set on the main container, never the pod: clamav must start as root (it hands over to the image's clamav user).
+    spec = pod_spec(deployment(chart))
+    assert not spec.get("securityContext")
+    others = [c for c in spec["initContainers"] + spec["containers"] if c["name"] != SERVICE[chart]]
+    assert {c["name"]: c.get("securityContext") for c in others} == contexts
+
+
 @pytest.mark.parametrize(("chart", "ports"), [("kitty-ledger", {8080, 8082}), ("kitty-web", {3000}),
                                                ("kitty-ai", {8000}), ("kitty-pulse", {5090})])  # fmt: skip
 def test_services_keep_compose_names(chart, ports):

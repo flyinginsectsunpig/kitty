@@ -130,6 +130,14 @@ spec:
               memory: {{ .Values.memory }}
             limits:
               memory: {{ .Values.memory }}
+          # The image's kitty user (services/ai/Dockerfile). Its USER is a name, which Kubernetes can't check against
+          # runAsNonRoot, so the uid is repeated here.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: [ALL]
       volumes:
         - name: setup
           configMap:
