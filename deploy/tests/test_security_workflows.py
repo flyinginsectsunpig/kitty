@@ -195,6 +195,20 @@ def test_ai_runtime_security_updates_are_never_served_from_cache():
     assert "DEBIAN_FRONTEND=noninteractive" in dockerfile
 
 
+def test_ledger_runtime_security_updates_are_never_served_from_cache():
+    # Like ai's: this runtime stage runs apt-get upgrade and installs Poppler; a cached layer would freeze both.
+    build = workflow("images.yml")["jobs"]["build"]
+    ledger = next(m for m in build["strategy"]["matrix"]["include"] if m["name"] == "kitty-ledger")
+    assert ledger.get("no-cache-filters") == "runtime"
+    push = next(s for s in steps(build) if "docker/build-push-action" in s.get("uses", ""))
+    assert push["with"]["no-cache-filters"] == "${{ matrix.no-cache-filters }}"
+    # The filter matches a stage by name: it must be the stage that ships (the last one) and the one that upgrades.
+    dockerfile = (REPO / "services" / "ledger" / "Dockerfile").read_text(encoding="utf-8")
+    runtime = dockerfile[[m.start() for m in re.finditer(r"^FROM ", dockerfile, re.M)][-1]:]
+    assert re.match(r"FROM python:\S+ AS runtime\n", runtime)
+    assert re.search(r"^RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y\b", runtime, re.M)
+
+
 def test_web_runtime_gets_alpine_security_updates_never_from_cache():
     # node:24-alpine lags Alpine's fixes (openssl, zlib): the runtime stage upgrades them, uncached like ai's.
     build = workflow("images.yml")["jobs"]["build"]

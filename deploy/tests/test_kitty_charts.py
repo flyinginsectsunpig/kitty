@@ -118,6 +118,65 @@ def test_memory_limits_match_compose(chart):
     assert main(chart)["resources"]["limits"]["memory"] == LIMITS[chart]
 
 
+HARDENED = {"runAsNonRoot": True, "allowPrivilegeEscalation": False, "capabilities": {"drop": ["ALL"]}}
+
+
+@pytest.mark.parametrize(
+    ("chart", "context"),
+    [
+        ("kitty-ledger", HARDENED),
+        ("kitty-ai", {**HARDENED, "runAsUser": 10001}),
+        ("kitty-web", {**HARDENED, "runAsUser": 1000}),
+        # The only read-only root: pulse writes no files. The others may (caches, temporary files).
+        ("kitty-pulse", {**HARDENED, "runAsUser": 65532, "readOnlyRootFilesystem": True}),
+    ],
+)
+def test_main_container_is_hardened(chart, context):
+    # The whole context, so an added capability or `privileged: true` fails too.
+    assert main(chart)["securityContext"] == context
+
+
+def test_hardened_containers_match_their_image_users():
+    # runAsNonRoot needs a numeric uid: the ledger's image sets one, ai's sets a name, so its chart repeats the uid.
+    ledger = (REPO / "services" / "ledger" / "Dockerfile").read_text(encoding="utf-8")
+    assert re.findall(r"^USER (\S+)$", ledger, re.M)[-1] == "1654"
+    ai = (REPO / "services" / "ai" / "Dockerfile").read_text(encoding="utf-8")
+    user = re.findall(r"^USER (\S+)$", ai, re.M)[-1]
+    uid = re.search(rf"^RUN useradd .*--uid (\d+) .*\b{user}$", ai, re.M)[1]
+    assert main("kitty-ai")["securityContext"]["runAsUser"] == int(uid)
+    # web's node user (uid 1000) comes with its base image; pulse's is the nonroot image's (test_security_workflows.py).
+    web = (REPO / "apps" / "web" / "Dockerfile").read_text(encoding="utf-8")
+    assert re.findall(r"^USER (\S+)$", web, re.M)[-1] == "node"
+    assert re.findall(r"^FROM (\S+) AS runtime$", web, re.M) == ["node:24-alpine"]
+
+
+@pytest.mark.parametrize("extra", [(), ("--set", "otel.endpoint="), ("--set", "fcm.enabled=true")])
+@pytest.mark.parametrize("chart", KITTY_CHARTS)
+def test_pods_get_no_api_token(chart, extra):
+    # No service or sidecar calls the Kubernetes API; telemetry goes to the Collector, which has its own account.
+    spec = pod_spec(deployment(chart, *extra))
+    assert spec["automountServiceAccountToken"] is False
+    assert "serviceAccountName" not in spec
+
+
+@pytest.mark.parametrize(
+    ("chart", "contexts"),
+    [
+        ("kitty-ledger", {"wait": None, "clamav": {"allowPrivilegeEscalation": False}}),
+        ("kitty-ai", {"wait": None, "db-setup": None}),
+        ("kitty-web", {"wait": None}),
+        ("kitty-pulse", {"wait": None, "db-setup": None}),
+    ],
+)
+def test_hardening_leaves_the_other_containers_alone(chart, contexts):
+    # The pod sets only the seccomp profile, which every container inherits. A user belongs on the main container:
+    # clamav must start as root (it hands over to the image's clamav user).
+    spec = pod_spec(deployment(chart))
+    assert spec["securityContext"] == {"seccompProfile": {"type": "RuntimeDefault"}}
+    others = [c for c in spec["initContainers"] + spec["containers"] if c["name"] != SERVICE[chart]]
+    assert {c["name"]: c.get("securityContext") for c in others} == contexts
+
+
 @pytest.mark.parametrize(("chart", "ports"), [("kitty-ledger", {8080, 8082}), ("kitty-web", {3000}),
                                                ("kitty-ai", {8000}), ("kitty-pulse", {5090})])  # fmt: skip
 def test_services_keep_compose_names(chart, ports):

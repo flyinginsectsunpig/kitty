@@ -6,13 +6,13 @@ on:
   push:
     branches: [main]
     # The last four are checked by deploy/tests/test_security_workflows.py (phase 5c).
-    paths: ["deploy/**", "infra/keycloak/**", "infra/keycloak-theme/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
+    paths: ["services/ledger/src/Kitty.Ledger/Features/Documents/sanitize.py", "deploy/**", "infra/keycloak/**", "infra/keycloak-theme/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
             ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore",
             ".github/workflows/e2e.yml", ".github/workflows/load.yml", "load/**",
             ".github/workflows/android.yml"]
   pull_request:
     # The last four are checked by deploy/tests/test_security_workflows.py (phase 5c).
-    paths: ["deploy/**", "infra/keycloak/**", "infra/keycloak-theme/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
+    paths: ["services/ledger/src/Kitty.Ledger/Features/Documents/sanitize.py", "deploy/**", "infra/keycloak/**", "infra/keycloak-theme/**", ".github/workflows/deploy.yml", ".github/workflows/images.yml",
             ".github/workflows/codeql.yml", ".github/dependabot.yml", ".trivyignore",
             ".github/workflows/e2e.yml", ".github/workflows/load.yml", "load/**",
             ".github/workflows/android.yml"]
@@ -48,8 +48,11 @@ jobs:
           curl -fsSL "$base/CHECKSUMS" | grep ' kubeconform-linux-amd64.tar.gz$' | sha256sum -c -
           tar xzf kubeconform-linux-amd64.tar.gz -C bin kubeconform
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Chart tests
-        run: uv run --with pytest --with pyyaml pytest deploy/tests -q
+      - name: Chart and document renderer tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends poppler-utils
+          uv run --with pytest --with pyyaml --with pillow==13.0.0 pytest deploy/tests -q
       - name: Lint and validate the rendered manifests
         run: deploy/tests/validate.sh
       - name: Terraform format and validate (never plan or apply in CI)

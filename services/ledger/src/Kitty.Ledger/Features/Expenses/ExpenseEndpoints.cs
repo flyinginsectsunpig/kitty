@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore;
 using Kitty.Contracts.Events.V1;
 using Kitty.Ledger.Infrastructure.Messaging;
 using Kitty.Ledger.Infrastructure.Telemetry;
+using Npgsql;
 
 namespace Kitty.Ledger.Features.Expenses;
 
@@ -48,6 +49,8 @@ public static class ExpenseEndpoints
         // expense names can leave, before it saves.
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (!await LockedMemberAsync(groupId, caller, db, ct)) return ApiError.NotFound();
+        // Saved while this waited for the lock: still the first answer.
+        if (await db.Expenses.AnyAsync(x => x.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
         var validation = await ValidateAsync(groupId, body, db, ct);
         if (validation is not ExpenseValidation.Valid valid) return Invalid(validation);
 
@@ -63,7 +66,16 @@ public static class ExpenseEndpoints
         audit.Record(caller.User.Id, groupId, EntityType, expense.Id, AuditActions.Created, null, dto);
         outbox.ExpenseChanged(groupId, expense.Id, ExpenseChanged.Types.Change.Created);
         await notifier.ExpenseAddedAsync(expense, caller.User.Id, ct);
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException
+            { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "PK_Expenses" })
+        {
+            // The same id saved in another group at the same moment: the group lock doesn't cover that.
+            return ApiError.Conflict(ErrorCodes.AlreadyExists);
+        }
         await tx.CommitAsync(ct);
         LedgerTelemetry.CountExpenseCreated(expense.SplitMethod);
         return Results.Created($"/groups/{groupId}/expenses/{expense.Id}", dto);

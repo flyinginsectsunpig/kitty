@@ -13,6 +13,12 @@ spec:
       labels:
         app.kubernetes.io/name: kitty-ledger
     spec:
+      automountServiceAccountToken: false # nothing in the pod calls the Kubernetes API
+      # For every container: the runtime's default system call filter, which Compose's containers already run with. No
+      # user here: clamav starts as root.
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
       initContainers:
         - name: wait
           image: {{ .Values.waitImage }}

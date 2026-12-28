@@ -33,6 +33,8 @@ jobs:
         include:
           - name: kitty-ledger
             dockerfile: services/ledger/Dockerfile
+            # Re-run apt upgrades for the ledger and its document renderer on every build.
+            no-cache-filters: runtime
           - name: kitty-web
             dockerfile: apps/web/Dockerfile
             # Its runtime stage runs apk upgrade: never reuse that layer, or Alpine's fixes stop arriving.
