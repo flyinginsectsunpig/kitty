@@ -105,6 +105,14 @@ def test_images_are_pinned_tags(chart):
     assert re.fullmatch(r"sha-[0-9a-f]{7}", image.rsplit(":", 1)[1])
 
 
+def test_scanner_image_is_pinned_multiarch():
+    # Production is arm64 and clamav/clamav:stable is amd64 only (ImagePullBackOff); stable-debian has both. Whether
+    # the digest covers both is checked when it's refreshed (deploy/compose/RUNBOOK.md, section 3c).
+    image = container(deployment("kitty-ledger"), "clamav")["image"]
+    assert re.fullmatch(r"clamav/clamav:stable-debian@sha256:[0-9a-f]{64}", image), image
+    assert compose()["services"]["clamav"]["image"] == image
+
+
 @pytest.mark.parametrize("chart", KITTY_CHARTS)
 def test_memory_limits_match_compose(chart):
     assert main(chart)["resources"]["limits"]["memory"] == LIMITS[chart]

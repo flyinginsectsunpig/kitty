@@ -243,7 +243,8 @@ services:
     # 127.0.0.1:3310, with no fallback. TCPAddr keeps it on the IPv4 loopback of the namespace it shares with the
     # ledger, so nothing else on the compose network or the host reaches it, and no port is published. Reloading new
     # signatures one at a time keeps it within its memory; uploads get 503 for that minute.
-    image: clamav/clamav:stable
+    # The same multi-arch (amd64 and arm64) digest as the kitty-ledger chart; refresh both (RUNBOOK.md, section 3c).
+    image: clamav/clamav:stable-debian@sha256:9234a767ae79dcafedd3027e434316a1aba9c57465127b2c65692402efde740a
     network_mode: "service:ledger-net"
     entrypoint:
       - /bin/sh
