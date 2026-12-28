@@ -81,6 +81,44 @@ def test_only_scanned_images_are_deployed():
     assert "docker buildx imagetools create" in runs(jobs["latest"])
 
 
+def test_latest_requires_successful_release_checks():
+    jobs = workflow("images.yml")["jobs"]
+    checks = jobs["release-checks"]
+    assert "scan" in needs(checks)
+    assert "release-checks" in needs(jobs["latest"])
+    assert "latest" in needs(jobs["deploy-tag"])
+    gate = next(s for s in steps(checks) if "check-release.py" in s.get("run", ""))
+    assert gate["run"].strip() == "python3 deploy/k3s/check-release.py"  # no `|| true`
+    for part in (checks, gate):
+        assert "continue-on-error" not in part
+    for part in (checks, gate, jobs["latest"], jobs["deploy-tag"]):
+        assert "if" not in part  # an `if: always()` would run past a failed check, a false one would skip it
+
+
+def test_staged_charts_are_promoted_between_the_tag_commit_and_the_push():
+    deploy_tag = workflow("images.yml")["jobs"]["deploy-tag"]
+    lines = [line.strip() for line in runs(deploy_tag).splitlines()]
+    # Whole lines, so a failure of either script can't be swallowed by something added after it.
+    tag = lines.index('deploy/k3s/commit-image-tag.sh "$GITHUB_SHA"')
+    promote = lines.index('bash deploy/k3s/promote-v2.sh "$GITHUB_SHA"')
+    (push,) = [i for i, line in enumerate(lines) if "git push" in line]
+    assert tag < promote < push
+    assert "set +e" not in lines
+
+
+def test_staged_charts_are_tested_before_promotion():
+    # check-release.py waits for deploy.yml while charts are staged (test_release_gate.py), so deploy.yml must run on
+    # them: copied over the live charts before anything is tested.
+    deploy = workflow("deploy.yml")
+    assert "deploy/**" in deploy[True]["push"]["paths"]  # PyYAML reads the key `on` as True
+    tested_by = {"charts": ["pytest deploy/tests", "deploy/tests/validate.sh"], "k3d": ["deploy/tests/k3d-e2e.sh"]}
+    for name, commands in tested_by.items():
+        scripts = [s.get("run", "") for s in steps(deploy["jobs"][name])]
+        copy = next(i for i, run in enumerate(scripts) if "cp -R deploy/pending-v2/. deploy/charts/" in run)
+        for command in commands:
+            assert copy < next(i for i, run in enumerate(scripts) if command in run), f"{name}: {command}"
+
+
 def test_every_action_is_pinned_by_sha():
     for path in sorted(WORKFLOWS.glob("*.yml")):
         for uses in re.findall(r"^\s*-?\s*uses:\s*(\S+)", path.read_text(encoding="utf-8"), re.M):
