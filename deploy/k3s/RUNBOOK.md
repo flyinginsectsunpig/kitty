@@ -71,6 +71,40 @@ upgrade and how to turn it off.
 - **Where to look:** the repo's Security tab. Code scanning has Trivy's results, one category per image
   (`trivy-kitty-*`), next to CodeQL's. Dependabot has its alerts. Secret scanning, with push protection, is on too.
 
+### The alert baseline
+
+`dependency-baseline.json` lists Trivy's and Dependabot's open alerts at one moment (`asOf`), to review and
+to compare with later. Keep the detailed inventory outside this public repository. It does not change the release gate.
+Run the following from the repository root with Python 3.11+, `gh` signed in with security alert access, and `jq`.
+
+```bash
+(
+set -eu
+umask 077
+private="$HOME/.local/share/kitty-security"
+mkdir -p "$private"
+raw="$(mktemp -d)"
+baseline="$private/dependency-baseline.json"
+gh api --paginate --slurp 'repos/{owner}/{repo}/code-scanning/alerts?state=open&ref=refs/heads/main&per_page=100' > "$raw/cs.json"
+gh api --paginate --slurp 'repos/{owner}/{repo}/dependabot/alerts?state=open&per_page=100' > "$raw/db.json"
+jq -n --arg asOf "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --slurpfile cs "$raw/cs.json" --slurpfile db "$raw/db.json" \
+  '{asOf: $asOf, cs: ($cs[0] | add), db: ($db[0] | add)}' > "$raw/snapshot.json"
+args=()
+if [ -f "$baseline" ]; then args=(--compare "$baseline"); fi
+python3 deploy/k3s/dependency-baseline.py "$raw/snapshot.json" "$baseline" "${args[@]}"
+rm -- "$raw/cs.json" "$raw/db.json" "$raw/snapshot.json"
+rmdir -- "$raw"
+)
+```
+
+- **What it prints:** the totals before and after, then each finding that is new (`+`), gone (`-`) or changed (`~`, for
+  example a fix came out). Keep the report private.
+- **Reading the counts:** `alerts` is every occurrence; `ids` counts a vulnerability once, however many images, packages
+  or manifests it's in. Trivy and Dependabot can report the same vulnerability, so don't add their totals together.
+- **Severity** in Trivy's rows is Trivy's own, which the deploy gate uses; GitHub's level in the Security tab can differ.
+- **`scannedCommits`** has the commits the alerts were last seen on. An image that isn't there had no open alerts in the
+  snapshot; check its `scan` job before calling it clean.
+
 ## Settings and secrets
 
 Secret settings live in git only as a SealedSecret, which only this cluster's Sealed Secrets controller can open.
