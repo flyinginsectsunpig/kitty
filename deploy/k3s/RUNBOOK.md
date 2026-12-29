@@ -134,6 +134,29 @@ On a rebuilt cluster, apply it **before** Argo CD installs the controller (or re
 `kubectl apply -f sealed-secrets-key.yaml && kubectl -n kube-system rollout restart deployment sealed-secrets-controller`.
 Without it, re-seal from `.env` with `seal-env.sh`.
 
+### Android push and the Pulse image
+
+Only enable Firebase with a published, tested registration-aware sender.
+A fresh installation can lose a live override. Never enable push with the legacy auto-display sender.
+
+1. Keep the existing Pulse image and Firebase overrides during the transition. Verify that the kitty-secrets
+   application has synced the sealed manifest in deploy/secrets/production/pulse-fcm.yaml. Check that the
+   controller reports Synced=True and that the resulting Secret in kitty has a nonempty fcm.json key.
+   Restore the original sealing key before recovery on a rebuilt cluster. Keep plaintext keys out of Git.
+2. Verify the exact CI revision includes the registration check. Confirm the node can pull the ARM64 image
+   from GHCR and record its digest. Render the production chart with that tag and fcm.enabled=true.
+   Check the read-only /secrets mount and compare the rendered worker with the live one.
+3. Review the image tag and fcm.enabled together before merging production values. Wait for main to sync and verify
+   the current image tag again. Save the live overrides for rollback. Test the published digest under the pin first. After approval, remove only the image and fcm overrides
+   from the kitty-pulse Application, leaving the root exception in place until the rollout passes.
+4. Verify the running digest, readiness, consumer lag and an isolated notification including tap and logout.
+   Remove the temporary kitty-pulse ignoreDifferences entry and its dedicated RespectIgnoreDifferences option
+   from kitty-root. Confirm both apps stay healthy and synced after reconciliation without overrides.
+
+Before removing the exception, restore the saved overrides only if the private image is still available.
+Otherwise turn push off. After cutover, disable push in Git and verify the rollout before reverting to any
+older sender. For credential rotation, replace the sealed file and restart only kitty-pulse after sync.
+
 ## Backups
 
 `deploy/compose/backup.sh` runs every night at 01:17 UTC from `/etc/cron.d/kitty-backup`, reading the cluster:
