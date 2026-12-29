@@ -62,10 +62,12 @@ func (f *fakeSettings) Get(_ context.Context, id string) (Settings, bool, error)
 
 type fakePusher struct {
 	sent   []string
+	last   Message
 	result map[string]PushResult
 }
 
-func (f *fakePusher) Push(_ context.Context, token string, _ Message) (PushResult, error) {
+func (f *fakePusher) Push(_ context.Context, token string, m Message) (PushResult, error) {
+	f.last = m
 	r, ok := f.result[token]
 	if !ok {
 		r = PushSent
@@ -153,6 +155,9 @@ func TestDispatch_SendsPushAndEmailPerSettings(t *testing.T) {
 	}
 	if !slices.Equal(r.push.sent, []string{"t1"}) || !slices.Equal(r.mail.sent, []string{"a@example.com"}) {
 		t.Fatalf("push=%v mail=%v", r.push.sent, r.mail.sent)
+	}
+	if r.push.last.ID != nid(1) {
+		t.Fatalf("push id = %q, want the notification's", r.push.last.ID)
 	}
 	// Payments: push only (email off), weekly: nothing (off).
 	r.push.sent, r.mail.sent = nil, nil

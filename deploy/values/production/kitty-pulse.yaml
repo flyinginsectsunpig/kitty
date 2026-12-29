@@ -2,9 +2,11 @@
 # image.tag is written by CI (deploy/k3s/set-image-tag.sh) after the images pass their tests.
 host: kitty-split.duckdns.org
 image:
-  tag: sha-ba361b8
+  tag: sha-9385429
 notifications:
   enabled: true # on since the k3s switch (2026-11-28)
+fcm:
+  enabled: true # Requires the registration-aware sender and the sealed pulse-fcm Secret.
 smtp:
   host: smtp.gmail.com
   port: 465

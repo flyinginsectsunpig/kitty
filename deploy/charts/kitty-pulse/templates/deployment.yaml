@@ -146,7 +146,7 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: [ALL]
-          {{- if .Values.fcm.enabled }}
+          {{- if and $notify .Values.fcm.enabled }}
           volumeMounts:
             - name: fcm
               mountPath: /secrets
@@ -156,7 +156,7 @@ spec:
         - name: setup
           configMap:
             name: pulse-db-setup
-        {{- if .Values.fcm.enabled }}
+        {{- if and $notify .Values.fcm.enabled }}
         - name: fcm
           secret:
             secretName: pulse-fcm

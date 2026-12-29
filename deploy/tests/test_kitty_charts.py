@@ -95,7 +95,26 @@ def test_notifications_switch():
     assert off["PULSE_FCM_CREDENTIALS"]["value"] == ""
     on = env(main("kitty-pulse"))
     assert on["PULSE_SMTP_HOST"]["value"] == "smtp.gmail.com"
-    assert on["PULSE_FCM_CREDENTIALS"]["value"] == ""  # push stays off until a Firebase key is sealed
+    assert not main("kitty-pulse")["image"].endswith((":sha-7bf2db3", ":sha-ba361b8"))
+    assert on["PULSE_FCM_CREDENTIALS"]["value"] == "/secrets/fcm.json"
+
+
+def test_push_reads_the_firebase_key_from_its_secret():
+    pulse = deployment("kitty-pulse", "--set", "fcm.enabled=true")
+    assert env(container(pulse, "pulse"))["PULSE_FCM_CREDENTIALS"]["value"] == "/secrets/fcm.json"
+    mounts = {m["name"]: m for m in container(pulse, "pulse")["volumeMounts"]}
+    assert mounts["fcm"] == {"name": "fcm", "mountPath": "/secrets", "readOnly": True}
+    volumes = {v["name"]: v for v in pod_spec(pulse)["volumes"]}
+    assert volumes["fcm"] == {"name": "fcm", "secret": {"secretName": "pulse-fcm"}}
+
+
+@pytest.mark.parametrize("disabled", ["fcm.enabled=false", "fcm.enabled=true,notifications.enabled=false"])
+def test_push_can_be_switched_off(disabled):
+    # Without the Secret (a rehearsal cluster) the pod can't start while the volume is there.
+    pulse = deployment("kitty-pulse", "--set", disabled)
+    assert env(container(pulse, "pulse"))["PULSE_FCM_CREDENTIALS"]["value"] == ""
+    assert "fcm" not in {v["name"] for v in pod_spec(pulse)["volumes"]}
+    assert "fcm" not in {m["name"] for m in container(pulse, "pulse").get("volumeMounts", [])}
 
 
 @pytest.mark.parametrize("chart", KITTY_CHARTS)

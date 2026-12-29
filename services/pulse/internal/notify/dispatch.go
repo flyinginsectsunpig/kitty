@@ -162,8 +162,8 @@ func (d *Dispatcher) deliver(ctx context.Context, req *notifyv1.NotificationRequ
 		return err
 	}
 	push, email := wants(settings, req.GetKind())
-	m := Message{Title: req.GetTitle(), Body: req.GetBody(), Link: req.GetLink()}
 	id := req.GetNotificationId()
+	m := Message{ID: id, Title: req.GetTitle(), Body: req.GetBody(), Link: req.GetLink()}
 
 	var retry []error
 	if push && d.Push != nil && len(settings.Tokens) > 0 {
