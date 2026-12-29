@@ -3,6 +3,8 @@ package notify
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -14,8 +16,8 @@ import (
 	"golang.org/x/oauth2/google"
 )
 
-// Message is what a person is told.
-type Message struct{ Title, Body, Link string }
+// Message is what a person is told. ID is the notification's own, so a phone sent it twice shows it once.
+type Message struct{ ID, Title, Body, Link string }
 
 // PushResult is what happened to one push.
 type PushResult int
@@ -55,12 +57,16 @@ func NewFCM(credentialsJSON []byte, baseURL string) (Pusher, error) {
 	return &fcm{http: client, sendURL: fmt.Sprintf("%s/v1/projects/%s/messages:send", baseURL, creds.ProjectID)}, nil
 }
 
+// Push sends data only: Android shows a "notification" block by itself, even to someone who has signed out. The app
+// (apps/mobile/modules/kitty-push) shows the alert when kitty_binding is the token it registered for whoever is signed in
+// now. The keys are Kitty's own, so an app from before that module shows nothing.
 func (f *fcm) Push(ctx context.Context, token string, m Message) (PushResult, error) {
 	body, _ := json.Marshal(map[string]any{"message": map[string]any{
-		"token":        token,
-		"notification": map[string]string{"title": m.Title, "body": m.Body},
-		"data":         map[string]string{"link": m.Link},
-		"android":      map[string]string{"priority": "HIGH"},
+		"token": token,
+		"data": map[string]string{
+			"kitty_binding": binding(token), "kitty_id": m.ID, "kitty_title": m.Title, "kitty_body": m.Body, "kitty_link": m.Link,
+		},
+		"android": map[string]string{"priority": "HIGH"},
 	}})
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.sendURL, bytes.NewReader(body))
 	if err != nil {
@@ -88,6 +94,12 @@ func (f *fcm) Push(ctx context.Context, token string, m Message) (PushResult, er
 	default:
 		return PushFailed, err
 	}
+}
+
+// binding names a token without giving it away: its SHA-256, in lowercase hex.
+func binding(token string) string {
+	sum := sha256.Sum256([]byte(token))
+	return hex.EncodeToString(sum[:])
 }
 
 // fcmError is FCM's own error code (UNREGISTERED, …) from an error body, or its status when there's none, and the

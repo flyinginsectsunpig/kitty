@@ -69,7 +69,7 @@ func (f *fakeFirebase) pusher(t *testing.T) Pusher {
 	return p
 }
 
-var msg = Message{Title: "Flat 4B", Body: "Sam added Groceries · your share R 150,00", Link: "kitty://groups/g1"}
+var msg = Message{ID: "n1", Title: "Flat 4B", Body: "Sam added Groceries · your share R 150,00", Link: "kitty://groups/g1"}
 
 func TestFCM_SendsMessageWithBearerToken(t *testing.T) {
 	f := newFakeFirebase(t)
@@ -83,10 +83,41 @@ func TestFCM_SendsMessageWithBearerToken(t *testing.T) {
 		t.Fatalf("auth = %q", f.auth)
 	}
 	m := f.body["message"].(map[string]any)
-	n := m["notification"].(map[string]any)
-	if m["token"] != "phone-token" || n["title"] != "Flat 4B" || !strings.Contains(n["body"].(string), "Groceries") ||
-		m["data"].(map[string]any)["link"] != "kitty://groups/g1" || m["android"].(map[string]any)["priority"] != "HIGH" {
+	d := m["data"].(map[string]any)
+	if m["token"] != "phone-token" || d["kitty_id"] != "n1" || d["kitty_title"] != "Flat 4B" || !strings.Contains(d["kitty_body"].(string), "Groceries") ||
+		d["kitty_link"] != "kitty://groups/g1" || m["android"].(map[string]any)["priority"] != "HIGH" {
 		t.Fatalf("body = %v", f.body)
+	}
+}
+
+// Android shows a notification block by itself, whoever is signed in, and expo-notifications (the app up to 0.1.1) shows
+// or opens these data keys.
+func TestFCM_OnlyKittysOwnAppCanShowIt(t *testing.T) {
+	f := newFakeFirebase(t)
+
+	if _, err := f.pusher(t).Push(context.Background(), "abc", msg); err != nil {
+		t.Fatal(err)
+	}
+
+	m := f.body["message"].(map[string]any)
+	if _, ok := m["notification"]; ok {
+		t.Fatalf("has a notification block: %v", m)
+	}
+	if _, ok := m["android"].(map[string]any)["notification"]; ok {
+		t.Fatalf("has an Android notification block: %v", m)
+	}
+	d := m["data"].(map[string]any)
+	for key, value := range d {
+		if !strings.HasPrefix(key, "kitty_") {
+			t.Errorf("data key %q isn't Kitty's own", key)
+		}
+		if value == "abc" {
+			t.Errorf("data key %q holds the token", key)
+		}
+	}
+	// SHA-256("abc"), FIPS 180-2's own example.
+	if d["kitty_binding"] != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+		t.Errorf("kitty_binding = %v", d["kitty_binding"])
 	}
 }
 
