@@ -39,6 +39,12 @@ def test_helpers_come_before_their_use(chart):
             assert ref in names[:i], f"{name} uses $({ref}) before it is defined"
 
 
+def test_production_web_publishes_the_android_release_certificate():
+    # Public signing certificate shared by mobile-v0.1.0 and mobile-v0.1.1.
+    fingerprint = "2E:22:98:3C:09:EC:37:FB:96:A7:5A:04:5C:33:46:47:53:89:92:A4:6E:AB:C3:22:35:71:B4:18:62:E3:94:F1"
+    assert env(main("kitty-web"))["ANDROID_CERT_SHA256"]["value"] == fingerprint
+
+
 def test_connection_values():
     ledger = env(main("kitty-ledger"))
     assert ledger["ConnectionStrings__ledger"]["value"] == (
