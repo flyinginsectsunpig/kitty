@@ -11,7 +11,7 @@ import { ErrorBanner } from "../ErrorBanner";
 import { Sheet } from "../Sheet";
 import { TextLink } from "../TextLink";
 
-const SETTLE_MS = 600; // a second tap where "Split" was lands on Confirm
+const SETTLE_MS = 600; // a second tap where "Split" was lands on Confirm, and so does one meant for a split that just changed
 
 /**
  * Everyone who took something, with the server's amounts. It leaves out whoever only took free things, but still wants
@@ -23,17 +23,25 @@ function sharesOf(session: TableSession): TableSession["preview"] {
   return [...session.preview, ...free.values()];
 }
 
-/** Who owes what, as the server worked it out. It's up exactly while the bill is locked; closing it unlocks the bill. */
+/**
+ * Who owes what, as the server worked it out. It's up exactly while the bill is locked; closing it unlocks the bill.
+ * Confirm saves only the split the host checked: when it changes, they say they've checked the new one first.
+ */
 export function SplitSheet({ bill, online }: { bill: HostBill; online: boolean }) {
+  const styles = useStyles();
   const { session } = bill;
+  const { version } = session;
   const open = session.status === "locked";
   const [opened, setOpened] = useState(0);
   const at = useRef(0);
+  useEffect(() => setOpened((n) => n + 1), [open]);
   useEffect(() => {
-    if (open) at.current = Date.now();
-    setOpened((n) => n + 1);
-  }, [open]);
+    at.current = Date.now();
+  }, [open, version]);
+  const settled = () => Date.now() - at.current >= SETTLE_MS;
   const unmatched = sharesOf(session).filter((p) => p.kind === "guest");
+  const ready = unmatched.length === 0 && session.preview.length > 0;
+  const changed = open && ready && bill.reviewed !== version;
   return (
     <Sheet
       title="Here is the split"
@@ -42,13 +50,34 @@ export function SplitSheet({ bill, online }: { bill: HostBill; online: boolean }
       footer={
         <>
           <ErrorBanner message={bill.error} />
-          <Button
-            title="Confirm"
-            disabled={!online || bill.busy || unmatched.length > 0 || session.preview.length === 0}
-            onPress={() => {
-              if (Date.now() - at.current >= SETTLE_MS) void bill.confirm();
-            }}
-          />
+          {changed && !bill.error && (
+            <Text style={styles.changed} accessibilityLiveRegion="polite">
+              {bill.reviewed === null ? "This bill was locked on another device. Check the amounts." : "The split changed. Check the new amounts."}
+            </Text>
+          )}
+          {/* A key for each version: a press that began on one split can't end on another. */}
+          {changed ? (
+            <Button
+              key={`check-${version}`}
+              title="I've checked the split"
+              variant="secondary"
+              disabled={!online || bill.busy}
+              onPress={() => {
+                if (!settled()) return;
+                at.current = Date.now(); // Confirm takes this button's place
+                bill.review(version);
+              }}
+            />
+          ) : (
+            <Button
+              key={`confirm-${version}`}
+              title="Confirm"
+              disabled={!online || bill.busy || !ready}
+              onPress={() => {
+                if (settled()) void bill.confirm(version);
+              }}
+            />
+          )}
         </>
       }
     >
@@ -131,6 +160,7 @@ const useStyles = makeStyles((c) => ({
   name: { flex: 1, fontSize: font.base, fontWeight: "600", color: c.text },
   amount: { fontSize: font.base, fontWeight: "600", color: c.text, fontVariant: ["tabular-nums"] },
   small: { fontSize: font.sm, color: c.muted },
+  changed: { fontSize: font.sm, color: c.text, textAlign: "center" },
   matched: { minHeight: 32, justifyContent: "center" },
   change: { fontWeight: "600", color: c.brand700 },
   match: { gap: space.sm, padding: space.md, borderRadius: 14, backgroundColor: c.brand50 },

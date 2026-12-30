@@ -1,4 +1,4 @@
-import { allocateCovers, coverLines, coverNote, describeRate, draftMoney, errorMessage, type OpenItem, dayMonth, type Transfer } from "@kitty/core";
+import { accountingDay, allocateCovers, coverLines, coverNote, describeRate, draftMoney, errorMessage, type OpenItem, dayMonth, type Transfer } from "@kitty/core";
 import { convertMinor, formatMoney, parseRate } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -235,8 +235,6 @@ function CoversPicker({ items, ticked, onTicked, covers, currency }: {
   );
 }
 
-const todayUtc = () => new Date().toISOString().slice(0, 10);
-
 type Quote = { rate: string; rateDate: string } | "failed" | null;
 
 /** Today's ECB rate for a currency (null while loading, or when currency is null). */
@@ -247,7 +245,7 @@ function useTodaysRate(currency: string | null): Quote {
   useEffect(() => {
     if (!currency) return;
     let live = true;
-    fetchRate(currency, todayUtc())
+    fetchRate(currency, accountingDay())
       .then((q) => live && setQuote(q ?? "failed"))
       .catch(() => live && setQuote("failed"));
     return () => {

@@ -20,6 +20,8 @@ const messages: Record<string, string> = {
   session_closed: "This bill is already split or was cancelled.",
   host_only: "Only the person running the table can do that.",
   guests_unmapped: "Match every guest who claimed something to someone in the group first.",
+  review_required: "Lock the bill and check the split before you confirm it.",
+  split_changed: "The split changed. Check the new amounts before you confirm.",
   edit_in_table: "This bill was split at the table. Delete it and split it again to change it.",
   upload_not_image: "That isn't a photo Kitty can read. Use a JPEG, PNG or WebP picture of the receipt.",
   upload_too_large: "That photo is over 10 MB. Try a smaller one.",

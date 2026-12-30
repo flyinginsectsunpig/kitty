@@ -73,7 +73,9 @@ Design: `docs/superpowers/specs/2026-11-30-kitty-phase6a-offline-queue-design.md
   - One the ledger refuses shows **Couldn't sync** with the reason.
   - **Discard** removes a queued expense, waiting or failed.
 - **The groups list and the group page open offline** from the last copy the app saved, marked **"Offline · last
-  updated HH:MM"**. Only adding an expense works then; the rest says **"Needs a connection"**.
+  updated HH:MM"**. Only adding an expense works then; the rest says **"Needs a connection"**. They, and Home, read
+  again by themselves when the connection comes back or the app returns to the foreground, then up to three more times
+  over the next minute or so. The note goes once the ledger has answered.
 - **Everything is per account** (`src/offline/`, AsyncStorage keys under the token's `sub`). Signing out deletes the
   saved copies. It asks first if expenses are still waiting; those stay for that account.
 - **AsyncStorage is a native module:** after pulling this change, rebuild the app (`pnpm exec expo prebuild --clean`,
@@ -103,20 +105,55 @@ builds and runs with push off.
   `GOOGLE_SERVICES_JSON=./google-services.json pnpm --filter mobile android`. For pulse under Aspire to send, give
   it the service-account key: `dotnet user-secrets set Parameters:fcm-credentials-path <path> --project aspire/Kitty.AppHost`.
 - **Release APK:** `base64 -w0 google-services.json | gh secret set GOOGLE_SERVICES_JSON_BASE64`. The workflow
-  writes it before building; without the secret it warns and builds with push off.
+  writes it before building; a missing secret stops the signed build.
+- **Whose alerts show:** pulse sends data only, so Android never shows a push by itself. `modules/kitty-push` takes each
+  one, with the app running or not, and shows it only if its `kitty_binding` (the SHA-256 of the token it was sent to)
+  is the one saved on the phone. That's saved once the ledger has the token for whoever is signed in. A tap is checked
+  the same way before it opens a group.
+- **A tap is kept until its group is on show.** `plugins/withKittyPush.js` has MainActivity hand every intent to
+  `kitty-push` before React Native gets it, as React Native can drop one that arrives while the app starts. Only the last
+  tap is kept, in memory. Opening another link (a table's QR code, say) or signing out drops it.
+- **To see what happened to a tap**, run `adb shell setprop log.tag.KittyTap DEBUG`, then `adb logcat -s KittyTap`. It
+  logs fixed words only, never an ID or a link, and nothing without that setting. A restart of the phone turns it off.
+- **Registering again:** a phone that couldn't be registered is tried again when the connection comes back and when the
+  app returns to the foreground, then up to three more times over the next minute or so. It stops once it works or the
+  session ends. These tries never ask for permission again once someone has said no.
+- **When a session ends** (signing out, the server refusing to renew it, or signing in over another account) the phone
+  first drops that saved binding and clears its alerts, with no network needed. Then it deletes its Firebase token, and
+  the next person's registration waits for that, so they get a new one. Signing out also tells the ledger, for 5
+  seconds at most; a refused session can't, so pulse forgets the old token when its next push fails.
+- **A token that couldn't be deleted** (no connection, or the app was killed) stays owed on the phone. It's tried again
+  when the app starts or returns to the foreground, when the connection comes back, and before the next registration.
+  Until it's gone nobody is registered on that phone, so push stays off rather than reaching the wrong person.
+- **It's native code:** after pulling a change to `modules/kitty-push` or `plugins/withKittyPush.js`, run
+  `expo prebuild --clean` and build again. A build without the module never registers for push.
+
+### Rolling out data-only push
+
+An app without `kitty-push` (0.1.1 and older) shows nothing for the new messages, and an app with it shows nothing for
+the old ones. An old pulse's messages also carry a notification block, which Android shows whoever is signed in. So keep
+push off in production until both sides are out:
+
+1. **Check push is off:** pulse has no Firebase credentials, and no older push is waiting to be sent.
+2. **Test a signed APK with `kitty-push`** against a pulse with this change. With the app open, in the background and
+   swiped away, check that an alert shows and opens its group. Then sign out in airplane mode, kill the app, reconnect
+   without opening it and send another: nothing may show. Sign in as someone else: no old alert or tap may come back.
+3. **Publish that APK**, after owner approval, with a new version (see "Release APK").
+4. **Deploy pulse** with this change, push still off.
+5. **Turn push on.** Phones on an older app get no alerts until they update; email isn't affected.
+
+To roll back, turn push off first. Never run an older pulse with push on.
 
 ## Release APK
 
 `.github/workflows/android.yml` builds a signed release APK with Gradle on GitHub's runners (no Expo account). Run
-it from the Actions tab, or push a `mobile-v*` tag to attach the APK to that tag's GitHub Release. It points the app
+it manually for a candidate. Tags trigger no Android workflow. It points the app
 at `https://kitty-split.duckdns.org` unless the repository variables `EXPO_PUBLIC_WEB_URL`, `EXPO_PUBLIC_API_URL`
 and `EXPO_PUBLIC_AUTH_ISSUER` say otherwise.
 
-- **A tag on a `[skip ci]` commit starts nothing.** The image bot's `chore(deploy): images …` commits, often the tip
-  of `main`, are skipped by GitHub's runners. Tag the feature commit before it, or start the workflow by hand on the
-  tag: `gh workflow run android.yml --ref mobile-v0.1.0`. A run on the tag still attaches the APK to the release.
-- **Set `android.versionCode`** in `app.config.ts` (it defaults to 1) and raise it for every release after the
-  first, so phones can update.
+- **Raise `version` and `android.versionCode`** in `app.config.ts` for every release (0.1.0 was code 1, 0.1.1 is
+  code 2), and tag it `mobile-v<version>`. Phones refuse an update whose code isn't higher, and Me → Check for updates
+  only offers a published, stable `mobile-vX.Y.Z` release with its `kitty-mobile-vX.Y.Z.apk` attached.
 
 A branch push that changes the native build's inputs (`package.json`, `app.config.ts`, the lockfile) also runs it,
 to prove the app still builds. Those runs compile native code for arm64 only, so they're faster; releases build all
@@ -137,3 +174,22 @@ keytool -list -v -keystore kitty-release.keystore -alias kitty | grep SHA256   #
 
 Keep the keystore out of the repository. Setting `ANDROID_CERT_SHA256` on the server makes invite and table links
 open in the installed app (Android App Links).
+
+### Rolling out 0.1.1
+
+Ship the app before separately rolling out a ledger that requires the reviewed split version. The
+0.1.0 app cannot send that version and has no update checker. This mobile change leaves the ledger alone.
+
+1. Build locally or run the manual Android job at the reviewed revision. Use the production Firebase
+   configuration and signing key. Test the signed file over 0.1.0 without uninstalling. Verify the session,
+   saved data, push delivery, tap destination, expiry cleanup and bill confirmation on the existing ledger.
+2. Record the tested SHA-256 and source commit. From the repository root, run
+   `node apps/mobile/scripts/stage-release.cjs <tested.apk> <approved-sha256> 0.1.1 2 <new-directory>`
+   with ANDROID_BUILD_TOOLS set to the SDK build-tools version directory. It creates a fresh local directory and never uploads.
+3. Only after approval, tag the exact reviewed commit containing the build-only workflow as
+   `mobile-v0.1.1`. Confirm the remote tag points to it. Create a **new draft** with
+   `gh release create mobile-v0.1.1 --verify-tag --draft <directory>/kitty-mobile-v0.1.1.apk <directory>/kitty-mobile-v0.1.1.apk.sha256`.
+   Stop if the tag or release already exists unexpectedly. Never overwrite or rebuild.
+4. Compare the draft asset digest and filename with the approved values. Publish the draft only with
+   owner approval. Verify the public digest and Me > Check for updates. Tell 0.1.0 users to install
+   over the old app. Uninstalling deletes pending expenses. If a correction is needed, raise both versions.

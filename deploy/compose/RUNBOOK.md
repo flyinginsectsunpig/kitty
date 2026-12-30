@@ -235,7 +235,7 @@ Audience, named `kitty-ai-audience`, Included Custom Audience `kitty-ai`, Add to
 
 ## 5a. The Android app
 
-Download the APK from the repository's GitHub Releases (`mobile-v*` tags) or from the latest `android` workflow run,
+Download the APK from the repository's GitHub Releases (`mobile-v*` tags)
 and open it on the phone (allow installs from that source when asked). Building it is described in
 [apps/mobile/README.md](../../apps/mobile/README.md). Once you have the signing certificate's SHA-256, set
 `ANDROID_CERT_SHA256` in `.env` and `up -d` again: invite and table links then open in the installed app.

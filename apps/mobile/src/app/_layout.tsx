@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { Platform, useWindowDimensions, View } from "react-native";
 import { Slot } from "expo-router";
-import { AuthProvider } from "../auth/AuthProvider";
+import { AuthProvider, useAuth } from "../auth/AuthProvider";
 import { createKeycloakClient } from "../auth/client";
 import { secureTokenStore } from "../auth/secure-store";
 import { config } from "../config";
 import { AiProvider } from "../ai";
 import { AppearanceShell } from "../appearance";
 import { LedgerProvider } from "../ledger";
+import { useOwedTokenDeletion } from "../notifications/privacy";
 import { OfflineProvider } from "../offline/OfflineProvider";
 
 const keycloak = createKeycloakClient(config.authIssuer);
@@ -19,6 +20,7 @@ export default function RootLayout() {
         <LedgerProvider>
           <OfflineProvider>
             <AiProvider>
+              <OwedTokenDeletion />
               <LiveSlot />
             </AiProvider>
           </OfflineProvider>
@@ -26,6 +28,12 @@ export default function RootLayout() {
       </AuthProvider>
     </AppearanceShell>
   );
+}
+
+/** Here, not in (app): it's mostly for when no one is signed in. */
+function OwedTokenDeletion() {
+  useOwedTokenDeletion(useAuth().status);
+  return null;
 }
 
 // Android can keep Fabric's old text measurements when only fontScale changes.

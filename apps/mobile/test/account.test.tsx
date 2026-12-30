@@ -1,12 +1,18 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
-import { Text } from "react-native";
+import { Linking, Platform, Text } from "react-native";
 import { formatMoney as fmt } from "@kitty/money";
 import Account from "../src/app/(app)/(tabs)/account";
 import Limit from "../src/app/(app)/limit";
 import { loadLimit, saveLimit } from "../src/home/limit";
 import { fakeLedger, json, type Call } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
+
+jest.mock("expo-constants", () => {
+  const actual = jest.requireActual("expo-constants");
+  const expoConfig = { ...actual.default.expoConfig, version: "0.1.9" };
+  return { ...actual, __esModule: true, default: Object.create(actual.default, { expoConfig: { value: expoConfig } }) };
+});
 
 const routes = { "(app)/(tabs)/account": Account, "(app)/notifications": () => <Text>Notifications page</Text> };
 
@@ -71,6 +77,121 @@ describe("your settings at a glance", () => {
     await renderApp(routes, client, "/account");
     expect((await screen.findByRole("link", { name: /^Owing limit/ })).props.accessibilityLabel).toBe("Owing limit");
     read.mockImplementation(real);
+  });
+});
+
+describe("the installed version, on Android", () => {
+  const realFetch = globalThis.fetch;
+  const github = jest.fn<Promise<Response>, [string, RequestInit]>();
+  let openURL: jest.SpyInstance;
+  let platform: { restore: () => void };
+
+  beforeEach(() => {
+    platform = jest.replaceProperty(Platform, "OS", "android");
+    openURL = jest.spyOn(Linking, "openURL").mockResolvedValue(undefined);
+    github.mockReset();
+    globalThis.fetch = github as never;
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    globalThis.fetch = realFetch;
+    openURL.mockRestore();
+    platform.restore();
+  });
+
+  const release = (version: string, over: object = {}) => ({
+    tag_name: `mobile-v${version}`, draft: false, prerelease: false, html_url: "https://evil.example/page",
+    assets: [{ name: `kitty-mobile-v${version}.apk`, state: "uploaded", browser_download_url: "https://evil.example/kitty.apk" }],
+    ...over,
+  });
+  const button = () => screen.findByRole("button", { name: "Check for updates" });
+  async function check() {
+    const { client } = fakeLedger({ "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: null }) });
+    await renderApp(routes, client, "/account");
+    await fireEvent.press(await button());
+  }
+
+  test("is shown, and GitHub isn't asked until the button is tapped", async () => {
+    const { client } = fakeLedger({ "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: null }) });
+    await renderApp(routes, client, "/account");
+    await button();
+    expect(screen.getByText("0.1.9")).toBeTruthy();
+    await act(async () => {});
+    expect(github).not.toHaveBeenCalled();
+  });
+
+  test("a newer one, compared by number, opens its own page on GitHub, and only when tapped", async () => {
+    github.mockResolvedValue(json(200, [release("0.1.9"), release("0.1.10"), release("0.1.2")]));
+    await check();
+    const link = await screen.findByRole("link", { name: "Get Kitty 0.1.10 on GitHub" });
+    expect(openURL).not.toHaveBeenCalled();
+    await fireEvent.press(link);
+    expect(openURL.mock.calls).toEqual([["https://github.com/flyinginsectsunpig/kitty/releases/tag/mobile-v0.1.10"]]);
+  });
+
+  test("GitHub is asked once, about this repository, with nothing that says who I am", async () => {
+    github.mockResolvedValue(json(200, []));
+    await check();
+    await screen.findByText("No newer version found.");
+    expect(github).toHaveBeenCalledTimes(1);
+    const [url, init] = github.mock.calls[0]!;
+    expect(url).toBe("https://api.github.com/repos/flyinginsectsunpig/kitty/releases?per_page=100");
+    expect(init.credentials).toBe("omit");
+    expect(init.headers).toEqual({ Accept: "application/vnd.github+json" });
+  });
+
+  test.each([
+    ["the same version", release("0.1.9")],
+    ["an older one", release("0.1.8")],
+    ["a draft", release("0.2.0", { draft: true })],
+    ["a pre-release", release("0.2.0", { prerelease: true })],
+    ["a pre-release tag", release("0.2.0-rc.1")],
+    ["a tag that isn't the app's", release("0.2.0", { tag_name: "v0.2.0" })],
+    ["a tag with more after it", release("0.2.0/../../../../evil")],
+    ["no APK", release("0.2.0", { assets: [] })],
+    ["another version's APK", release("0.2.0", { assets: release("0.1.9").assets })],
+    ["an APK still uploading", release("0.2.0", { assets: [{ name: "kitty-mobile-v0.2.0.apk", state: "starter" }] })],
+    ["nonsense", null],
+  ])("%s isn't offered", async (_, only) => {
+    github.mockResolvedValue(json(200, [only]));
+    await check();
+    expect(await screen.findByText("No newer version found.")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /^Get Kitty/ })).toBeNull();
+  });
+
+  test.each<[string, () => Promise<Response>]>([
+    ["no connection", async () => { throw new TypeError("Network request failed"); }],
+    ["GitHub refusing", async () => json(403, { message: "API rate limit exceeded" })],
+    ["an answer that isn't a list", async () => json(200, { message: "Moved" })],
+    ["an answer that isn't JSON", async () => new Response("<html>", { status: 200 })],
+  ])("%s says so, and it can be tried again", async (_, answer) => {
+    github.mockImplementationOnce(answer).mockResolvedValue(json(200, [release("0.2.0")]));
+    await check();
+    expect(await screen.findByText("Couldn't check for updates. Try again later.")).toBeTruthy();
+    await fireEvent.press(await button());
+    expect(await screen.findByRole("link", { name: "Get Kitty 0.2.0 on GitHub" })).toBeTruthy();
+  });
+
+  test("an answer that never comes is given up on after ten seconds", async () => {
+    github.mockReturnValue(new Promise(() => {}));
+    const { client } = fakeLedger({ "GET /me": () => json(200, { id: "user-me", displayName: "Zee", email: null }) });
+    await renderApp(routes, client, "/account");
+    const check = await button();
+    jest.useFakeTimers();
+    await fireEvent.press(check);
+    expect(screen.getByText("Checking…").props.accessibilityLiveRegion).toBe("polite");
+    expect(screen.getByRole("button", { name: "Check for updates" }).props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+    await act(async () => void (await jest.advanceTimersByTimeAsync(10_000)));
+    expect(screen.getByText("Couldn't check for updates. Try again later.")).toBeTruthy();
+    expect(github.mock.calls[0]![1].signal!.aborted).toBe(true);
+  });
+
+  test("a page that won't open says where to go instead", async () => {
+    openURL.mockRejectedValue(new Error("no browser"));
+    github.mockResolvedValue(json(200, [release("0.2.0")]));
+    await check();
+    await fireEvent.press(await screen.findByRole("link", { name: "Get Kitty 0.2.0 on GitHub" }));
+    expect(await screen.findByText("Couldn't open the page. Go to github.com/flyinginsectsunpig/kitty/releases in your browser.")).toBeTruthy();
   });
 });
 

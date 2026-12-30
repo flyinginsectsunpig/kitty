@@ -171,7 +171,8 @@ describe("the photo", () => {
       const server = tableServer();
       await start(server);
       await run(() => hb.scan("camera"));
-      await act(async () => jest.advanceTimersByTime(21_000));
+      // Let pending requests settle before advancing past their timeout.
+      await act(async () => jest.advanceTimersByTimeAsync(21_000));
       expect(hb.waitedMs).toBeGreaterThanOrEqual(20_000);
       await server.scanFailed("unreadable");
       await act(async () => jest.advanceTimersByTime(10));
@@ -357,6 +358,58 @@ describe("taking lines", () => {
     expect((await run(() => Promise.all([hb.claim(I1, true), hb.lock()])))[1]).toBe(false);
     expect(server.sent()).toEqual([`PUT /items/${I1}/claim`]);
     expect(hb.error).toBe(OFFLINE);
+  });
+});
+
+describe("confirming", () => {
+  const zee = { kind: "member", id: ME, displayName: "Zee" };
+  const taken = () => mine({ items: [{ ...bill(1).items[0]!, claimants: [zee] }] });
+  const confirms = (server: ReturnType<typeof tableServer>) => server.calls.filter((c) => c.path.endsWith("/confirm")).map((c) => c.search);
+
+  test("only the split that was locked counts as checked, until it's unlocked", async () => {
+    const server = tableServer(taken());
+    await start(server);
+    expect(hb.reviewed).toBeNull();
+    await run(() => hb.lock());
+    expect(hb).toMatchObject({ reviewed: 2, session: { version: 2 } });
+    await server.elsewhere({ title: "Late lunch" });
+    await waitFor(() => expect(hb.session.version).toBe(3));
+    expect(hb.reviewed).toBe(2);
+    await run(() => hb.unlock());
+    expect(hb.reviewed).toBeNull();
+  });
+
+  test("names the version that was checked, and an older one is refused: nothing is saved, and the new split shows", async () => {
+    const server = tableServer(taken());
+    await start(server);
+    await run(() => hb.lock());
+    server.state.bill = { ...server.state.bill!, version: 5, title: "Late lunch" }; // announced to nobody
+    expect(await run(() => hb.confirm(2))).toBe(false);
+    expect(hb.error).toBe("The split changed. Check the new amounts before you confirm.");
+    await waitFor(() => expect(hb.session.version).toBe(5));
+    expect(hb.reviewed).toBe(2);
+    expect(server.state.bill).toMatchObject({ status: "locked", expenseId: null });
+    expect(confirms(server)).toEqual(["?expectedVersion=2"]);
+
+    await run(() => hb.review(5));
+    expect(hb).toMatchObject({ reviewed: 5, error: null });
+    expect(await run(() => hb.confirm(5))).toBe(true);
+    expect(hb.session.status).toBe("confirmed");
+  });
+
+  test("a confirm whose reply was lost shows as confirmed, and sending it again only returns the bill", async () => {
+    const server = tableServer(taken());
+    await start(server);
+    await run(() => hb.lock());
+    server.fail("POST", /\/confirm$/, () => {
+      server.state.bill = { ...server.state.bill!, version: 3, status: "confirmed", expenseId: I2 };
+      return dropped(null as never);
+    });
+    expect(await run(() => hb.confirm(2))).toBe(false);
+    await waitFor(() => expect(hb.session.status).toBe("confirmed"));
+    expect(confirms(server)).toEqual(["?expectedVersion=2"]);
+    expect(await run(() => hb.confirm(2))).toBe(true);
+    expect(server.state.bill).toMatchObject({ version: 3, expenseId: I2 });
   });
 });
 

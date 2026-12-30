@@ -1,10 +1,8 @@
 import { Redirect, Stack, useGlobalSearchParams, usePathname, useSegments } from "expo-router";
-import { useEffect } from "react";
 import { ActivityIndicator, View } from "react-native";
 import { useAuth } from "../../auth/AuthProvider";
-import { useLedger } from "../../ledger";
 import { fonts } from "../../theme";
-import { forgetDevice, registerDevice } from "../../notifications/registerDevice";
+import { useDeviceRegistration } from "../../notifications/useDeviceRegistration";
 import { useNotificationLinks } from "../../notifications/useNotificationLinks";
 
 /** Screens that draw their own coloured top, so they don't get the plain header. */
@@ -31,13 +29,8 @@ export default function AppLayout() {
 
 /** Push: this phone gets the person's notifications while they're signed in, and a tapped one opens its page. */
 function SignedIn() {
-  const ledger = useLedger();
-  const { beforeSignOut } = useAuth();
   useNotificationLinks();
-  useEffect(() => {
-    registerDevice(ledger).catch(() => {}); // tried again at the next start; the app works without push
-    return beforeSignOut(() => forgetDevice(ledger));
-  }, [ledger, beforeSignOut]);
+  useDeviceRegistration();
   return <Stack screenOptions={({ route }) => ({ headerTitleStyle: { fontFamily: fonts.bold }, headerShown: !OWN_TOP.has(route.name) })} />;
 }
 

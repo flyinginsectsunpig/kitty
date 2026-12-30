@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  connectionStatus,
   hasEnded,
   initialTableState,
   myShare,
@@ -92,6 +93,155 @@ describe("tableReducer: keeping up with the table", () => {
   test("asking for a re-fetch while one is already wanted changes nothing", () => {
     const state = run(start(), { type: "reconnected" });
     expect(tableReducer(state, { type: "reconnected" })).toBe(state);
+  });
+});
+
+describe("tableReducer: joining asks for a read started since", () => {
+  const joined: TableEvent = { type: "joined" };
+  const answer = (version: number, joins: number, extra: object = {}): TableEvent => ({ type: "loaded", session: bill(version, extra), joins });
+
+  test("one that left before the join doesn't count, though what it brings is shown", () => {
+    const state = run(start(), { type: "reconnected" }, joined, answer(6, 0));
+    expect(state.session.version).toBe(6);
+    expect(needsRefresh(state)).toBe(true);
+    expect(needsRefresh(run(state, answer(6, 1)))).toBe(false);
+  });
+
+  test("each join asks again", () => {
+    const state = run(start(), joined, joined, answer(5, 1));
+    expect(needsRefresh(state)).toBe(true);
+    expect(needsRefresh(run(state, answer(5, 2)))).toBe(false);
+  });
+
+  test("the bill from the viewer's own action doesn't stand in for it", () => {
+    const state = run(start(), joined, { type: "loaded", session: bill(6) });
+    expect(state.session.version).toBe(6);
+    expect(needsRefresh(state)).toBe(true);
+  });
+
+  test("an answer older than what we hold doesn't count either", () => {
+    const state = run(start(), joined, answer(4, 1));
+    expect(state.session.version).toBe(5);
+    expect(state.attempt).toBe(1);
+    expect(needsRefresh(state)).toBe(true);
+  });
+
+  test("it's asked for at once, however long the last tries were backing off", () =>
+    expect(run(start(), changed(6), { type: "failed" }, { type: "failed" }, joined).attempt).toBe(0));
+
+  test("a check while that read is wanted changes nothing that would start another", () => {
+    const state = run(start(), joined);
+    const next = run(state, { type: "reconnected" });
+    expect([next.joins, next.attempt, next.session]).toEqual([state.joins, state.attempt, state.session]);
+    expect(needsRefresh(run(next, answer(5, 1)))).toBe(false);
+  });
+
+  test("a bill that has ended has nothing left to read", () =>
+    expect(needsRefresh(run(start(), joined, { type: "loaded", session: bill(6, { status: "confirmed" }) }))).toBe(false));
+
+  test("a closed table stays closed", () => {
+    const closed = run(start(), { type: "gone" });
+    expect(tableReducer(closed, joined)).toBe(closed);
+  });
+});
+
+describe("tableReducer: counting the reads that ran out of time", () => {
+  const timedOut: TableEvent = { type: "failed", timedOut: true };
+  const joined: TableEvent = { type: "joined" };
+  const answer = (version: number, joins: number): TableEvent => ({ type: "loaded", session: bill(version), joins });
+  const slow = run(start(), joined, changed(6), timedOut);
+
+  test("each one counts, and backs off like any other failure", () => {
+    expect([slow.timeouts, slow.attempt]).toEqual([1, 1]);
+    expect(run(slow, timedOut).timeouts).toBe(2);
+  });
+
+  test("another failure doesn't count, nor does it clear the count", () => {
+    expect(run(start(), changed(6), { type: "failed" }, { type: "failed" }).timeouts).toBe(0);
+    expect(run(slow, { type: "failed" }).timeouts).toBe(1);
+  });
+
+  test.each([[6, "newer"], [7, "newer than announced"]])("a fresh answer clears it (version %i, %s)", (version) =>
+    expect(run(slow, answer(version, 1)).timeouts).toBe(0));
+
+  test("so does one that finds nothing new", () =>
+    expect(run(start(), { type: "reconnected" }, timedOut, answer(5, 0)).timeouts).toBe(0));
+
+  test.each<[string, TableEvent]>([
+    ["an announcement", changed(7)],
+    ["a check", { type: "reconnected" }],
+    ["joining again", joined],
+    ["the viewer's own action", { type: "loaded", session: bill(6) }],
+    ["an answer older than what we hold", answer(4, 1)],
+    ["an answer that lacks the announced change", answer(5, 1)],
+    ["an answer from before the join", answer(6, 0)],
+  ])("%s doesn't", (_, event) => expect(run(slow, event).timeouts).toBe(1));
+});
+
+describe("connectionStatus", () => {
+  const joined: TableEvent = { type: "joined" };
+  const lost: TableEvent = { type: "interrupted" };
+  const check: TableEvent = { type: "reconnected" };
+  const failed: TableEvent = { type: "failed" };
+  const answer = (version: number, joins: number): TableEvent => ({ type: "loaded", session: bill(version), joins });
+  const says = (...events: TableEvent[]) => connectionStatus(run(start(), ...events), false);
+  /** The same, when a re-fetch has been wanted for a while. */
+  const saysLate = (...events: TableEvent[]) => connectionStatus(run(start(), ...events), true);
+  const upToDate = [joined, answer(5, 1)];
+
+  test("live only once it has joined and a read started since was answered", () => {
+    expect(says()).toBe("updating");
+    expect(says(joined)).toBe("updating");
+    expect(says(joined, answer(6, 0))).toBe("updating"); // left before the join
+    expect(says(joined, { type: "loaded", session: bill(6) })).toBe("updating"); // the viewer's own action
+    expect(says(...upToDate)).toBe("live");
+  });
+
+  test("a routine re-fetch goes unmentioned unless it's slow", () => {
+    expect(says(...upToDate, check)).toBe("live");
+    expect(says(...upToDate, changed(6))).toBe("live");
+    expect(saysLate(...upToDate, check)).toBe("updating");
+    expect(says(...upToDate, check, answer(5, 1))).toBe("live");
+  });
+
+  test("so does one that failed, until it has gone on for a while", () => {
+    expect(says(...upToDate, check, failed)).toBe("live");
+    expect(saysLate(...upToDate, check, failed)).toBe("interrupted");
+    expect(says(...upToDate, check, failed, answer(5, 1))).toBe("live");
+  });
+
+  test("a lost connection shows at once, and live only after joining again and a fresh read", () => {
+    expect(says(...upToDate, lost)).toBe("interrupted");
+    expect(says(...upToDate, lost, joined)).toBe("updating");
+    expect(says(...upToDate, lost, joined, answer(6, 1))).toBe("updating"); // left before it was back
+    expect(says(...upToDate, lost, joined, answer(6, 2))).toBe("live");
+  });
+
+  test("re-fetches that get through without a live connection aren't called live, nor interrupted", () => {
+    expect(says(...upToDate, lost, check, answer(6, 1))).toBe("polling");
+    expect(says(check, answer(6, 0))).toBe("polling"); // still connecting for the first time
+    expect(says(check, answer(6, 0), lost)).toBe("polling");
+    expect(says(...upToDate, lost, { type: "loaded", session: bill(6) })).toBe("interrupted"); // the viewer's own action isn't one
+  });
+
+  test("trying the connection again and again doesn't change what it says", () => {
+    const polling = run(start(), ...upToDate, lost, check, answer(6, 1));
+    expect(tableReducer(polling, lost)).toBe(polling);
+  });
+
+  test("when those stop getting through too, it's interrupted", () => {
+    const polling = [...upToDate, lost, check, answer(6, 1)];
+    expect(says(...polling, check, failed)).toBe("polling");
+    expect(saysLate(...polling, check, failed)).toBe("interrupted");
+    expect(says(...polling, check, failed, answer(6, 1))).toBe("polling");
+  });
+
+  test("nothing once the bill has ended or can't be seen", () => {
+    expect(says(...upToDate, { type: "loaded", session: bill(6, { status: "confirmed" }) })).toBeNull();
+    expect(says(...upToDate, { type: "loaded", session: bill(6, { status: "cancelled" }) })).toBeNull();
+    expect(says(...upToDate, lost, { type: "gone" })).toBeNull();
+    const closed = run(start(), { type: "gone" });
+    expect(tableReducer(closed, lost)).toBe(closed);
   });
 });
 

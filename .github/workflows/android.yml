@@ -1,15 +1,13 @@
 name: android
 
-# A signed release APK of the Kitty app, built with Gradle on GitHub's runners (no Expo account needed).
-# Run it by hand, or push a mobile-v* tag to also attach the APK to that tag's GitHub Release.
+# Manual builds produce candidates for testing. Tags never build or publish.
 on:
   workflow_dispatch:
   push:
-    tags: ["mobile-v*"]
     branches-ignore: [main]
     # A branch that changes what the native build is made from proves it still builds (arm64 only, below). JS-only
     # changes don't need it: web.yml exports the mobile bundle and runs its tests on every app change.
-    paths: [".github/workflows/android.yml", "apps/mobile/package.json", "apps/mobile/app.config.ts", "pnpm-lock.yaml"]
+    paths: [".github/workflows/android.yml", "apps/mobile/package.json", "apps/mobile/app.config.ts", "pnpm-lock.yaml", "apps/mobile/modules/**", "apps/mobile/plugins/**", "apps/mobile/scripts/stage-release*.cjs"]
 
 permissions:
   contents: read
@@ -18,8 +16,6 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    permissions:
-      contents: write # attach the APK to the tag's release
     env:
       # Where the app finds Kitty. Repository variables override these (Settings → Variables).
       EXPO_PUBLIC_WEB_URL: ${{ vars.EXPO_PUBLIC_WEB_URL || 'https://kitty-split.duckdns.org' }}
@@ -27,31 +23,13 @@ jobs:
       EXPO_PUBLIC_AUTH_ISSUER: ${{ vars.EXPO_PUBLIC_AUTH_ISSUER || 'https://kitty-split.duckdns.org/auth/realms/kitty' }}
       EXPO_PUBLIC_AI_URL: ${{ vars.EXPO_PUBLIC_AI_URL || 'https://kitty-split.duckdns.org/ai' }}
     steps:
-      - name: Signing secrets are set
-        id: signing
-        env:
-          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          missing=""
-          for name in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do [ -n "${!name}" ] || missing="$missing $name"; done
-          if [ -z "$missing" ]; then echo "signed=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          echo "signed=false" >> "$GITHUB_OUTPUT"
-          # A release (a tag, or a run by hand) must carry the real signature. A branch run only proves the app still
-          # builds, so without the secrets it signs with the debug key and publishes nothing.
-          if [ "$GITHUB_EVENT_NAME" != "push" ] || [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "::error::Missing signing secrets:$missing (see apps/mobile/README.md)"; exit 1
-          fi
-          echo "::warning::No signing secrets:$missing. Building with the debug key to check the build; nothing is uploaded."
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
+      - run: node --test apps/mobile/scripts/stage-release.test.cjs
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
@@ -60,15 +38,17 @@ jobs:
       - run: pnpm install --frozen-lockfile
 
       - name: Firebase config for push
+        if: github.event_name == 'workflow_dispatch'
         env:
           GOOGLE_SERVICES: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
         working-directory: apps/mobile
         run: |
           if [ -z "$GOOGLE_SERVICES" ]; then
-            echo "::warning::No GOOGLE_SERVICES_JSON_BASE64 secret: this APK has push notifications off (see apps/mobile/README.md)."
-            exit 0
+            echo "::error::Firebase configuration is required for signed candidates"
+            exit 1
           fi
           echo "$GOOGLE_SERVICES" | base64 -d > google-services.json
+          jq -e '.client | any(.client_info.android_client_info.package_name == "za.kitty.app")' google-services.json >/dev/null
           echo "GOOGLE_SERVICES_JSON=./google-services.json" >> "$GITHUB_ENV"
 
       - name: Generate the Android project
@@ -85,45 +65,35 @@ jobs:
           key: gradle-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'apps/mobile/package.json', 'apps/mobile/app.config.ts') }}
           restore-keys: gradle-${{ runner.os }}-
 
+      - name: Check native build
+        if: github.event_name == 'push'
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+
       - name: Build and sign
+        if: github.event_name == 'workflow_dispatch'
         working-directory: apps/mobile/android
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          SIGNED: ${{ steps.signing.outputs.signed }}
         run: |
-          # A branch push only proves the app still builds, so it compiles native code for arm64 alone (every real phone);
-          # a tag or a run by hand is a release and builds all four CPU types.
-          ARCHS=""
-          if [ "$GITHUB_EVENT_NAME" = "push" ] && [[ "$GITHUB_REF" == refs/heads/* ]]; then
-            ARCHS="-PreactNativeArchitectures=arm64-v8a"
-          fi
-          if [ "$SIGNED" != "true" ]; then
-            ./gradlew assembleRelease --no-daemon $ARCHS # the generated project signs release builds with the debug key
-            exit 0
-          fi
+          for name in KEYSTORE STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then echo "::error::Missing $name"; exit 1; fi
+          done
           echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.keystore"
           trap 'rm -f "$RUNNER_TEMP/release.keystore"' EXIT
-          ./gradlew assembleRelease --no-daemon $ARCHS \
+          ./gradlew assembleRelease --no-daemon \
             -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
             -Pandroid.injected.signing.store.password="$STORE_PASSWORD" \
             -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
             -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-          mv app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/kitty-${GITHUB_REF_NAME//\//-}.apk"
+          mv app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/kitty-$GITHUB_SHA.apk"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.signing.outputs.signed == 'true'
+        if: github.event_name == 'workflow_dispatch'
         with:
           name: kitty-apk
           path: ${{ runner.temp }}/kitty-*.apk
           if-no-files-found: error
-
-      - name: Attach to the release
-        if: steps.signing.outputs.signed == 'true' && startsWith(github.ref, 'refs/tags/mobile-v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Kitty app $GITHUB_REF_NAME" --notes "Android APK. Install by opening it on the phone (allow installs from this source)."
-          gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/kitty-*.apk --clobber

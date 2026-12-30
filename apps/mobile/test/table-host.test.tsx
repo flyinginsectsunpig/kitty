@@ -1,5 +1,5 @@
 import { SCAN_PRIVACY_NOTE, type TableSession, mealName, tipMemory } from "@kitty/core";
-import { fireEvent, screen, waitFor } from "expo-router/testing-library";
+import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { connections } from "./support/fake-signalr";
 import { G, ME, SAM } from "./support/group";
 import { hostRoutes, isOff, openSlip, press, type } from "./support/host";
@@ -109,6 +109,7 @@ describe("typing the items", () => {
     expect(screen.queryByRole("button", { name: /^You're paying/ })).toBeNull();
     expect(screen.getByText("You're paying")).toBeTruthy();
     expect(isOff("Show code")).toBe(false);
+    expect(await screen.findByText("Live")).toBeTruthy();
   });
 
   test("Add another saves and clears the panel", async () => {
@@ -237,6 +238,42 @@ describe("the tip", () => {
     await press("Try again");
     await waitFor(() => expect(screen.queryByText("The tip didn't update.")).toBeNull());
     expect(isOff(/^Split R/)).toBe(false);
+  });
+});
+
+describe("what it says about the connection", () => {
+  const LOST = "Connection interrupted - retrying";
+  const lose = () => act(async () => connections[0]!.reconnecting.forEach((cb) => cb()));
+
+  test("nothing before the bill exists", async () => {
+    await openSlip(tableServer());
+    expect(screen.queryByTestId("connection")).toBeNull();
+  });
+
+  test("Live, and a lost connection is read out", async () => {
+    await openSlip(tableServer(mine()));
+    expect(await screen.findByText("Live")).toBeTruthy();
+    await lose();
+    expect(screen.getByText(LOST).props.accessibilityLiveRegion).toBe("polite");
+  });
+
+  test("offline, that isn't read out on top of Needs a connection", async () => {
+    network().getNetworkStateAsync.mockResolvedValue({ isConnected: false, isInternetReachable: false });
+    await openSlip(tableServer(mine()));
+    expect(await screen.findByText("Needs a connection")).toBeTruthy();
+    await waitFor(() => expect(connections[0]?.invoked).toHaveLength(1));
+    await lose();
+    expect(screen.getByText(LOST).props.accessibilityLiveRegion).toBe("none");
+    expect(screen.getByText("Needs a connection").props.accessibilityLiveRegion).toBe("polite");
+  });
+
+  test.each<[TableSession["status"], string]>([["confirmed", "Split!"], ["cancelled", "This bill was cancelled. Nothing was recorded."]])("nothing once it's %s", async (status, words) => {
+    const server = tableServer(mine());
+    await openSlip(server);
+    expect(await screen.findByText("Live")).toBeTruthy();
+    await server.elsewhere({ status });
+    expect(await screen.findByText(words)).toBeTruthy();
+    expect(screen.queryByTestId("connection")).toBeNull();
   });
 });
 

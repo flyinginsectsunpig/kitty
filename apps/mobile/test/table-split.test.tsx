@@ -34,6 +34,9 @@ const locked = (over: Partial<TableSession> = {}) => mine({ status: "locked", it
 const unknownGuest = (over: Partial<TableSession> = {}) =>
   locked({ items: items([thabo], [zee]), guests: [{ id: GUEST, displayName: "Thabo", mappedMemberId: null }], preview: [share(thabo, 9000), share(zee, 6000)], ...over });
 const settle = () => act(async () => jest.advanceTimersByTime(650)); // Confirm ignores the first 600 ms (renderRouter makes the timers fake)
+const CHECKED = "I've checked the split";
+const CHANGED = "The split changed. Check the new amounts.";
+const confirms = (server: ReturnType<typeof tableServer>) => server.calls.filter((c) => c.path.endsWith("/confirm")).map((c) => c.search);
 
 beforeEach(() => {
   connections.splice(0);
@@ -120,6 +123,75 @@ describe("the split", () => {
     await settle();
     await press("Confirm");
     await waitFor(() => expect(server.sent()).toEqual(["POST /lock", "POST /confirm"]));
+    expect(confirms(server)).toEqual(["?expectedVersion=2"]); // the version locking gave it
+  });
+
+  test("a split that changes under the finger isn't confirmed until the new one is checked", async () => {
+    const server = tableServer(locked());
+    await openSlip(server);
+    await settle();
+    expect(isOff("Confirm")).toBe(false);
+    await server.elsewhere({ items: items([sam], [sam, zee]) }); // unlocked, claimed and locked again on another device
+    expect(await screen.findByText(CHANGED)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(screen.getByText(/^R\s120,00$/)).toBeTruthy();
+
+    await press(CHECKED); // still the tap that was meant for Confirm
+    expect(button(CHECKED)).toBeTruthy();
+    await settle();
+    await press(CHECKED);
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    await press("Confirm"); // a double tap
+    expect(confirms(server)).toEqual([]);
+    await settle();
+    await press("Confirm");
+    expect(await screen.findByText("Split!")).toBeTruthy();
+    expect(confirms(server)).toEqual(["?expectedVersion=2"]);
+  });
+
+  test("a bill unlocked and locked again on another device is checked again", async () => {
+    const server = tableServer(mine({ items: items([sam], [zee]) }));
+    await openSlip(server);
+    await press(/^Split R/);
+    expect(await screen.findByText("Here is the split")).toBeTruthy();
+    await server.elsewhere({ status: "open" });
+    await waitFor(() => expect(screen.queryByText("Here is the split")).toBeNull());
+    await server.elsewhere({ status: "locked" });
+    expect(await screen.findByText(CHANGED)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+  });
+
+  test("a bill first locked on another device is checked here too", async () => {
+    const server = tableServer(mine({ items: items([sam], [zee]) }));
+    await openSlip(server);
+    await server.elsewhere({ status: "locked" });
+    expect(await screen.findByText("This bill was locked on another device. Check the amounts.")).toBeTruthy();
+    await settle();
+    await press(CHECKED);
+    await settle();
+    await press("Confirm");
+    expect(await screen.findByText("Split!")).toBeTruthy();
+    expect(confirms(server)).toEqual(["?expectedVersion=2"]);
+  });
+
+  test("a confirm the ledger refuses shows the new split, and is never sent again by itself", async () => {
+    const server = tableServer(locked());
+    await openSlip(server);
+    await settle();
+    server.state.bill = { ...server.state.bill!, version: 4, items: items([sam], [sam, zee]), preview: [share(sam, 12000), share(zee, 3000)] }; // announced to nobody
+    await press("Confirm");
+    expect(await screen.findByText("The split changed. Check the new amounts before you confirm.")).toBeTruthy();
+    expect(await screen.findByText(/^R\s120,00$/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    await settle();
+    expect(confirms(server)).toEqual(["?expectedVersion=1"]);
+    expect(server.state.bill).toMatchObject({ status: "locked", expenseId: null });
+
+    await press(CHECKED);
+    await settle();
+    await press("Confirm");
+    expect(await screen.findByText("Split!")).toBeTruthy();
+    expect(confirms(server)).toEqual(["?expectedVersion=1", "?expectedVersion=4"]);
   });
 
   test("if locking fails there's no panel", async () => {
@@ -156,13 +228,24 @@ describe("the split", () => {
     expect(screen.getByText("Who is Thabo in the group?")).toBeTruthy();
     expect(isOff("Confirm")).toBe(true);
     await fireEvent.press(screen.getByRole("radio", { name: "Thabo is Sam" }));
-    await waitFor(() => expect(isOff("Confirm")).toBe(false));
+    await waitFor(() => expect(isOff(CHECKED)).toBe(false)); // matching changes the split, so it's checked again
     expect(server.body("POST", "/map")).toEqual({ memberId: SAM });
     expect(screen.queryByText("Who is Thabo in the group?")).toBeNull();
-    // The wrong person was tapped: it can be changed until it's confirmed.
+    await settle();
+    await press(CHECKED);
+    expect(isOff("Confirm")).toBe(false);
+    // The wrong person was tapped: it can be changed until it's confirmed, and is then checked once more.
     await press("Thabo is Sam, change");
     await fireEvent.press(screen.getByRole("radio", { name: "Thabo is you" }));
     await waitFor(() => expect(server.body("POST", "/map")).toEqual({ memberId: ME }));
+    await waitFor(() => expect(isOff(CHECKED)).toBe(false));
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    await settle();
+    await press(CHECKED);
+    await settle();
+    await press("Confirm");
+    expect(await screen.findByText("Split!")).toBeTruthy();
+    expect(confirms(server)).toEqual(["?expectedVersion=3"]);
   });
 
   test("a guest who isn't in the group yet can be added", async () => {
@@ -171,7 +254,7 @@ describe("the split", () => {
     await openSlip(server);
     await press("Add Thabo to the group");
     await waitFor(() => expect(server.body("POST", "/map")).toEqual({ memberId: NEW }));
-    await waitFor(() => expect(isOff("Confirm")).toBe(false));
+    await waitFor(() => expect(isOff(CHECKED)).toBe(false));
   });
 
   test("a guest who joined but took nothing isn't asked about", async () => {

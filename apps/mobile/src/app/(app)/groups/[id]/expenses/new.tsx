@@ -1,5 +1,5 @@
 import type { ExpenseWriteDto, RecurringWriteDto } from "@kitty/api-client";
-import { draftToForm, newExpenseForm } from "@kitty/core";
+import { accountingDay, draftToForm, newExpenseForm } from "@kitty/core";
 import { supportedCurrencies } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
 import { useLocalSearchParams, useRouter } from "expo-router";
@@ -14,11 +14,6 @@ import { useFetchRate } from "../../../../../hooks/useFetchRate";
 import { useLedger } from "../../../../../ledger";
 import { useOffline } from "../../../../../offline/OfflineProvider";
 import { takeDraft } from "../../../../../plain-entry/handOver";
-
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-};
 
 export default function NewExpenseScreen() {
   const ledger = useLedger();
@@ -37,7 +32,7 @@ export default function NewExpenseScreen() {
     }
     // payer: "Add the bill" after a roulette spin. All three: "Split it evenly" on an empty slip.
     const known = currency && supportedCurrencies.includes(currency) ? currency : group.baseCurrency;
-    const blank = newExpenseForm({ id: randomUUID(), today: today(), currency: known, meId: me.id, memberIds: group.members.map((m) => m.id), payerId: payer });
+    const blank = newExpenseForm({ id: randomUUID(), today: accountingDay(), currency: known, meId: me.id, memberIds: group.members.map((m) => m.id), payerId: payer });
     // A household starts by whole shares, 1 each, shown per person before saving; a casual group equally. Only here, at
     // the start: a handed-over draft keeps its split, and anything changed afterwards stays as changed.
     const form = group.kind === "household"

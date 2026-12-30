@@ -1,7 +1,9 @@
-import { screen, waitFor } from "expo-router/testing-library";
+import * as Network from "expo-network";
+import { act, screen, waitFor } from "expo-router/testing-library";
 import GroupLayout from "../src/app/(app)/groups/[id]/_layout";
 import Overview from "../src/app/(app)/groups/[id]/index";
 import Groups from "../src/app/(app)/(tabs)/groups";
+import { useAuth } from "../src/auth/AuthProvider";
 import { readCache, writeCache } from "../src/offline/cache";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { G, group, groupRoutes, ME, SAM } from "./support/group";
@@ -13,6 +15,11 @@ const USER = "test-user"; // render-app's signed-in user
 const summaries = [{ id: G, name: "Flat 4B", baseCurrency: "ZAR", memberCount: 2, myNet: [{ currency: "ZAR", netMinor: -5000 }] }];
 const balances = { currencies: [{ currency: "ZAR", members: [{ memberId: ME, netMinor: -5000 }, { memberId: SAM, netMinor: 5000 }], transfers: [] }], converted: null };
 const home = { balances, tables: [], first: { items: [], nextCursor: null }, recurring: [] };
+
+/** The phone reports its connection to everything that listens. */
+const networkIs = (up: boolean) =>
+  act(async () => jest.mocked(Network.addNetworkStateListener).mock.calls.forEach(([hear]) => hear({ isConnected: up, isInternetReachable: up } as any)));
+beforeEach(() => void jest.mocked(Network.addNetworkStateListener).mockClear());
 
 /** The routes a group page loads; `down` makes every request fail like a dropped connection. */
 function ledger(extra: Record<string, Handler> = {}, down = false) {
@@ -64,4 +71,76 @@ test("a group that now 404s online forgets its copy and says not found", async (
   expect(await screen.findByText("We couldn't find that.")).toBeTruthy();
   expect(screen.queryByLabelText(/^Your balance: you owe R\s50,00$/)).toBeNull();
   await waitFor(async () => expect(await readCache(USER, `group:${G}`)).toBeNull());
+});
+
+describe("when the connection comes back", () => {
+  const dropped = () => Promise.reject(new TypeError("Network request failed"));
+  beforeEach(() => jest.useFakeTimers());
+  afterEach(() => jest.useRealTimers());
+  const pass = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+  const note = () => screen.queryByText(/^Offline · last updated/);
+
+  test("an error answer keeps the copy and its note, until the ledger answers properly", async () => {
+    await writeCache(USER, "groups", summaries);
+    let answer: Handler = dropped;
+    await renderApp(routes, ledger({ "GET /groups": (req) => answer(req) }).client, "/groups");
+    await networkIs(false);
+    expect(await screen.findByText("Flat 4B")).toBeTruthy();
+
+    answer = () => json(503, { code: "oops" });
+    await networkIs(true);
+    expect(screen.getByText("Flat 4B")).toBeTruthy();
+    expect(note()).toBeTruthy();
+    expect((await readCache(USER, "groups"))?.data).toEqual(summaries);
+
+    answer = () => json(200, [{ ...summaries[0], name: "Flat 5C" }]);
+    await pass(2_000);
+    expect(screen.getByText("Flat 5C")).toBeTruthy();
+    expect(note()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  test("a group they've left meanwhile says not found, and its copy goes", async () => {
+    await writeCache(USER, `group:${G}`, { group, userId: "user-me" });
+    await writeCache(USER, `group-home:${G}`, home);
+    let answer: Handler = dropped;
+    await renderApp(routes, ledger({ [`GET /groups/${G}`]: (req) => answer(req) }).client, `/groups/${G}`);
+    await networkIs(false);
+    expect(await screen.findByLabelText(/^Your balance: you owe R\s50,00$/)).toBeTruthy();
+
+    answer = () => json(404, { code: "not_found" });
+    await networkIs(true);
+    expect(await screen.findByText("We couldn't find that.")).toBeTruthy();
+    expect(await readCache(USER, `group:${G}`)).toBeNull();
+  });
+
+  test("a screen that's up to date isn't read again", async () => {
+    const { client, calls } = ledger();
+    await renderApp(routes, client, "/groups");
+    expect(await screen.findByText("Flat 4B")).toBeTruthy();
+    await networkIs(false);
+    await networkIs(true);
+    await pass(600_000);
+    expect(calls.filter((c) => c.path === "/groups")).toHaveLength(1);
+  });
+
+  test("an answer that arrives while signing out isn't saved on the phone again", async () => {
+    let auth!: ReturnType<typeof useAuth>;
+    const Screen = () => {
+      auth = useAuth();
+      return <Groups />;
+    };
+    await writeCache(USER, "groups", summaries);
+    let answer: Handler = dropped;
+    await renderApp({ "(app)/(tabs)/groups": Screen }, ledger({ "GET /groups": (req) => answer(req) }).client, "/groups");
+    await networkIs(false);
+    expect(await screen.findByText("Flat 4B")).toBeTruthy();
+
+    let arrive!: () => void;
+    answer = () => new Promise<Response>((resolve) => (arrive = () => resolve(json(200, summaries))));
+    await networkIs(true);
+    await act(async () => void (await auth.signOut()));
+    await act(async () => arrive());
+    expect(await readCache(USER, "groups")).toBeNull();
+  });
 });

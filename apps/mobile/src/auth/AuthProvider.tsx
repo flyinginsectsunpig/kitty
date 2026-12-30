@@ -1,11 +1,25 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { blockPush } from "../notifications/privacy";
 import type { AuthClient, AuthOutcome, Credentials, Registration } from "./client";
-import { createTokenKeeper, SignedOut, type TokenStore } from "./tokens";
+import { createTokenKeeper, SignedOut, type TokenStore, type Tokens } from "./tokens";
 
 export type AuthStatus = "loading" | "signedOut" | "signedIn";
 
 /** `ok: true` means signed in. Otherwise `message` is ready to show, and `verifyEmail` says whether it's an error or just "check your email". */
 export type AuthResult = { ok: true } | { ok: false; verifyEmail: boolean; message: string };
+
+type SignOutHook = (usable: AbortSignal) => Promise<void>;
+
+/** One sign-in on this phone, until it ends. */
+type Session = {
+  /** Aborts when the session ends: nothing more may be sent for it. */
+  over: AbortController;
+  /** The sign-out hooks have been started: they run once, however the session ends. */
+  cleanedUp: boolean;
+  /** A sign-out under way: resolves once the phone is signed out, to the refresh token it dropped. */
+  leaving: Promise<string | undefined> | null;
+};
+const newSession = (): Session => ({ over: new AbortController(), cleanedUp: false, leaving: null });
 
 type AuthValue = {
   status: AuthStatus;
@@ -16,13 +30,17 @@ type AuthValue = {
   register(input: Registration): Promise<AuthResult>;
   signOut(): Promise<void>;
   requestPasswordReset(email: string): Promise<void>;
-  /** A valid access token. Throws SignedOut (and flips status) when the session is gone. */
+  /**
+   * A valid access token for the session this was read in, never a later one's: a new sign-in gets a new function.
+   * Throws SignedOut (and flips status) when that session is gone.
+   */
   getAccessToken(): Promise<string>;
   /**
-   * Runs `hook` at each sign-out while the session still works (to forget this phone's push token). A failed or slow
+   * Runs `hook` once when a session ends (to forget this phone's push token). On a sign-out the session still works until
+   * `usable` aborts; when the server refused the session, or someone signed in over it, it has already. A failed or slow
    * hook can't stop the sign-out. Returns the unsubscribe.
    */
-  beforeSignOut(hook: () => Promise<void>): () => void;
+  beforeSignOut(hook: SignOutHook): () => void;
   /** Who's signed in, as the token's `sub`: read from the stored token, so it works with no network (offline data). */
   userKey: string | null;
 };
@@ -52,42 +70,78 @@ export const SIGNED_OUT_NOTICE = "You've been signed out. Sign in again.";
 const AuthContext = createContext<AuthValue | null>(null);
 
 export function AuthProvider({ client, store, children }: { client: AuthClient; store: TokenStore; children: ReactNode }) {
-  const keeper = useMemo(() => createTokenKeeper({ store, refresh: (rt) => client.refresh(rt), now: () => Math.floor(Date.now() / 1000) }), [client, store]);
+  const keeper = useMemo(
+    () => createTokenKeeper({ store, refresh: (rt) => client.refresh(rt), rejected: blockPush, now: () => Math.floor(Date.now() / 1000) }),
+    [client, store],
+  );
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [notice, setNotice] = useState<string | null>(null);
   const [userKey, setUserKey] = useState<string | null>(null);
+  const [session, setSession] = useState(newSession);
+  const latest = useRef(session); // for a sign-in, which replaces whichever session there is when it's answered
+
+  const signOutHooks = useRef(new Set<SignOutHook>());
+  const beforeSignOut = useCallback((hook: SignOutHook) => {
+    signOutHooks.current.add(hook);
+    return () => void signOutHooks.current.delete(hook);
+  }, []);
+  /** Blocks a session's push alerts on this phone at once, then runs the sign-out hooks for it. Once. Never rejects. */
+  const cleanUp = useCallback(async (ending: Session) => {
+    if (ending.cleanedUp) return;
+    ending.cleanedUp = true;
+    blockPush(); // first and without waiting: the hooks may need a network that isn't there
+    await Promise.allSettled([...signOutHooks.current].map(async (hook) => hook(ending.over.signal)));
+  }, []);
 
   useEffect(() => {
     let live = true;
-    keeper.load().then(
-      (t) => {
-        if (!live) return;
-        setUserKey(subjectOf(t?.accessToken));
-        setStatus(t ? "signedIn" : "signedOut");
-      },
-      () => live && setStatus("signedOut"),
-    );
+    const { signal } = latest.current.over;
+    const show = (t: Tokens | null) => {
+      if (!live || signal.aborted) return; // refused, or replaced by a sign-in, meanwhile
+      if (!t) blockPush(); // in case the app was killed as the last session ended
+      setUserKey(subjectOf(t?.accessToken));
+      setStatus(t ? "signedIn" : "signedOut");
+    };
+    keeper.load().then(show, () => show(null));
     return () => {
       live = false;
     };
   }, [keeper]);
 
   const getAccessToken = useCallback(async () => {
+    const { signal } = session.over;
+    if (signal.aborted) throw new SignedOut();
     try {
-      return await keeper.getAccessToken();
+      const token = await keeper.getAccessToken();
+      if (signal.aborted) throw new SignedOut(); // it may be the next session's
+      return token;
     } catch (e) {
-      if (e instanceof SignedOut) {
-        setNotice(SIGNED_OUT_NOTICE);
-        setStatus("signedOut");
+      if (e instanceof SignedOut && !signal.aborted) {
+        session.over.abort(); // first, so the hooks don't ask for a token again
+        void cleanUp(session);
+        // A sign-out under way finishes on its own.
+        if (!session.leaving) {
+          setUserKey(null);
+          setNotice(SIGNED_OUT_NOTICE);
+          setStatus("signedOut");
+        }
       }
       throw e;
     }
-  }, [keeper]);
+  }, [keeper, session, cleanUp]);
 
   const settle = useCallback(
     async (outcome: AuthOutcome, fallbackMessage: string): Promise<AuthResult> => {
       if (outcome.kind === "signedIn") {
+        await latest.current.leaving?.catch(() => {}); // or the end of that sign-out would clear this session
+        const last = latest.current;
+        if (!last.over.signal.aborted) {
+          last.over.abort();
+          void cleanUp(last); // signed in over another account
+        }
         await keeper.save(outcome.tokens);
+        latest.current = newSession();
+        setSession(latest.current);
         setUserKey(subjectOf(outcome.tokens.accessToken));
         setNotice(null);
         setStatus("signedIn");
@@ -96,33 +150,33 @@ export function AuthProvider({ client, store, children }: { client: AuthClient; 
       if (outcome.kind === "verifyEmail") return { ok: false, verifyEmail: true, message: VERIFY_EMAIL_MESSAGE };
       return { ok: false, verifyEmail: false, message: outcome.message ?? fallbackMessage };
     },
-    [keeper],
+    [keeper, cleanUp],
   );
   const login = useCallback((credentials: Credentials) => client.login(credentials).then((o) => settle(o, WRONG_CREDENTIALS_MESSAGE)), [client, settle]);
   const register = useCallback((input: Registration) => client.register(input).then((o) => settle(o, REGISTRATION_FAILED_MESSAGE)), [client, settle]);
   const requestPasswordReset = useCallback((email: string) => client.requestPasswordReset(email), [client]);
 
-  const signOutHooks = useRef(new Set<() => Promise<void>>());
-  const beforeSignOut = useCallback((hook: () => Promise<void>) => {
-    signOutHooks.current.add(hook);
-    return () => void signOutHooks.current.delete(hook);
-  }, []);
-
   const signOut = useCallback(async () => {
-    await Promise.allSettled(
-      [...signOutHooks.current].map((hook) => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const giveUp = new Promise<void>((resolve) => (timer = setTimeout(resolve, SIGN_OUT_HOOK_WAIT_MS)));
-        return Promise.race([hook(), giveUp]).finally(() => clearTimeout(timer));
-      }),
-    );
-    const tokens = await keeper.load();
-    await keeper.clear();
-    setUserKey(null);
-    setStatus("signedOut");
+    if (session.leaving) return void (await session.leaving);
+    if (session.over.signal.aborted) return; // it ended already; someone else may have signed in since
+    session.leaving = (async () => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const giveUp = new Promise<void>((resolve) => (timer = setTimeout(resolve, SIGN_OUT_HOOK_WAIT_MS)));
+      await Promise.race([cleanUp(session), giveUp]).finally(() => clearTimeout(timer));
+      session.over.abort(); // a hook still running can't use the session any more
+      try {
+        const tokens = await keeper.load().catch(() => null);
+        await keeper.clear();
+        return tokens?.refreshToken;
+      } finally {
+        setUserKey(null);
+        setStatus("signedOut");
+      }
+    })();
+    const refreshToken = await session.leaving;
     // Local sign-out first, so a failed network call can't leave the app signed in.
-    await client.signOut(tokens?.refreshToken).catch(() => {});
-  }, [client, keeper]);
+    await client.signOut(refreshToken).catch(() => {});
+  }, [client, keeper, session, cleanUp]);
 
   const value = useMemo(
     () => ({ status, notice, login, register, signOut, requestPasswordReset, getAccessToken, beforeSignOut, userKey }),

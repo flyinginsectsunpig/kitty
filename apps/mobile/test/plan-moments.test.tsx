@@ -36,6 +36,11 @@ jest.mock("expo-router", () => {
     useLocalSearchParams: () => ({}),
   };
 });
+// The feed reads its session lifecycle from AuthProvider and the active account from the offline mock below.
+jest.mock("../src/auth/AuthProvider", () => {
+  const auth = { beforeSignOut: () => () => {}, getAccessToken: async () => "test" };
+  return { ...jest.requireActual("../src/auth/AuthProvider"), useAuth: () => auth };
+});
 // The signed-in account, switchable mid-test.
 jest.mock("../src/offline/OfflineProvider", () => {
   const { useSyncExternalStore } = require("react");

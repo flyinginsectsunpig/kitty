@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { editExpenseForm, newExpenseForm, splitProblemMessage, toExpenseWriteDto, type ExpenseFormState } from "../src/expense-form";
+import { accountingDay } from "../src/index";
 
 const A = "00000001-0000-0000-0000-000000000000";
 const B = "00000002-0000-0000-0000-000000000000";
@@ -205,5 +206,26 @@ describe("splitProblemMessage", () => {
     expect(splitProblemMessage("split_sum_mismatch")).toBe("The split must add up to the total.");
     expect(splitProblemMessage("split_invalid_value")).toBe("Each person needs a positive number.");
     expect(splitProblemMessage("other")).toBe("Check the split.");
+  });
+});
+
+describe("accountingDay", () => {
+  test.each([
+    ["2026-12-15T21:59:59.999Z", "2026-12-15"],
+    ["2026-12-15T22:00:00.000Z", "2026-12-16"],
+    ["2026-11-30T22:00:00.000Z", "2026-12-01"],
+    ["2026-12-31T21:59:59.999Z", "2026-12-31"],
+    ["2026-12-31T22:00:00.000Z", "2027-01-01"],
+    ["2027-02-28T22:00:00.000Z", "2027-03-01"],
+    ["2028-02-28T22:00:00.000Z", "2028-02-29"],
+    ["2028-02-29T22:00:00.000Z", "2028-03-01"],
+  ])("%s is %s in South Africa", (instant, day) => {
+    expect(accountingDay(new Date(instant))).toBe(day);
+  });
+
+  test("the instant it's given is left alone", () => {
+    const now = new Date("2026-12-31T22:00:00.000Z");
+    accountingDay(now);
+    expect(now.toISOString()).toBe("2026-12-31T22:00:00.000Z");
   });
 });

@@ -147,10 +147,12 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     live.current = true;
     void refresh().then(syncNow);
+    let ignoreInitial = false; // a change since is newer than the answer to this first question
     Network.getNetworkStateAsync()
-      .then((s) => live.current && setOnline(s.isConnected !== false && s.isInternetReachable !== false))
+      .then((s) => live.current && !ignoreInitial && setOnline(s.isConnected !== false && s.isInternetReachable !== false))
       .catch(() => {});
     const network = Network.addNetworkStateListener((s) => {
+      ignoreInitial = true;
       const up = s.isConnected !== false && s.isInternetReachable !== false;
       setOnline(up);
       if (up) void syncNow();
@@ -158,6 +160,7 @@ export function OfflineProvider({ children }: { children: ReactNode }) {
     const foreground = AppState.addEventListener("change", (s) => s === "active" && void syncNow());
     return () => {
       live.current = false;
+      ignoreInitial = true; // A replacement subscription sets live.current back to true.
       network.remove();
       foreground.remove();
     };

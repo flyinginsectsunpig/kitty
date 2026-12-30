@@ -1,4 +1,4 @@
-import { RECOVERY_MS, type TableSession } from "@kitty/core";
+import { READ_TIMEOUT_MS, RECOVERY_MS, type TableSession } from "@kitty/core";
 import { art } from "@kitty/core/art";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -12,10 +12,10 @@ import { useTableSession } from "@/hooks/useTableSession";
 
 type Change = { version: number; status: string };
 const live = vi.hoisted(() => ({
-  read: vi.fn<() => Promise<unknown>>(),
-  hubs: [] as { stopped: boolean; announce: (e: { version: number; status: string }) => void }[],
+  read: vi.fn<(signal: AbortSignal) => Promise<unknown>>(),
+  hubs: [] as { stopped: boolean; lose: () => void; reconnect: () => void; announce: (e: { version: number; status: string }) => void }[],
 }));
-vi.mock("@/lib/table-client", () => ({ fetchTableState: () => live.read(), fetchListenToken: async () => "listen-1" }));
+vi.mock("@/lib/table-client", () => ({ fetchTableState: (_id: string, _group: string | null, _fetch: unknown, signal: AbortSignal) => live.read(signal), fetchListenToken: async () => "listen-1" }));
 vi.mock("@microsoft/signalr", () => ({
   LogLevel: { Warning: 3 },
   HubConnectionBuilder: class {
@@ -25,12 +25,15 @@ vi.mock("@microsoft/signalr", () => ({
     build() {
       const hub = {
         stopped: false,
+        lose: () => {},
+        reconnect: () => {},
         announce: (_: Change) => {},
         start: async () => {},
         stop: async () => void (hub.stopped = true),
         invoke: async () => {},
         on: (_: string, cb: (e: Change) => void) => void (hub.announce = cb),
-        onreconnected: () => {},
+        onreconnecting: (cb: () => void) => void (hub.lose = cb),
+        onreconnected: (cb: () => void) => void (hub.reconnect = cb),
         onclose: () => {},
       };
       live.hubs.push(hub);
@@ -245,10 +248,49 @@ describe("a live bill", () => {
     expect(live.read).toHaveBeenCalledTimes(2);
   });
 
-  test("a slow read is never doubled up", async () => {
-    live.read.mockImplementation(() => new Promise(() => {}));
-    await turns(4);
+  /** A read that waits for `answer`, and the signal it was given. */
+  function heldRead() {
+    const held = {} as { signal: AbortSignal; answer: (s: TableSession) => void };
+    live.read.mockImplementationOnce((signal) => new Promise((answer) => Object.assign(held, { signal, answer })));
+    return held;
+  }
+
+  test("a slow read is never doubled up, and its answer counts", async () => {
+    const slow = heldRead();
+    await turns(2); // it leaves on the first turn and is still out on the second
     expect(live.read).toHaveBeenCalledOnce();
+    await act(async () => slow.answer(bill(2)));
+    expect(seen.session.version).toBe(2);
+    expect(slow.signal.aborted).toBe(false);
+    expect(live.read).toHaveBeenCalledOnce();
+  });
+
+  test("a read that hangs is given up, so an announced change still shows; its late answer is ignored", async () => {
+    const hung = heldRead();
+    await turns(1);
+    server = bill(2);
+    await act(async () => live.hubs[0]!.announce({ version: 2, status: "open" }));
+    await wait(READ_TIMEOUT_MS);
+    expect(hung.signal.aborted).toBe(true);
+    expect(live.read).toHaveBeenCalledOnce();
+    await wait(1000);
+    expect(seen.session.version).toBe(2);
+    await act(async () => hung.answer(bill(3)));
+    expect(seen.session.version).toBe(2);
+  });
+
+  test("joining again asks afresh, though an earlier read is still on its way", async () => {
+    const before = heldRead();
+    await turns(1);
+    server = bill(2); // changed while we were away: nobody told us
+    await act(async () => live.hubs[0]!.lose());
+    await act(async () => live.hubs[0]!.reconnect());
+    await wait(0);
+    expect(before.signal.aborted).toBe(true);
+    expect(seen.session.version).toBe(2);
+    await act(async () => before.answer(bill(1)));
+    expect(seen.session.version).toBe(2);
+    expect(live.read).toHaveBeenCalledTimes(2);
   });
 
   test("a hidden page asks for nothing, and catches up when it's looked at again", async () => {

@@ -1,4 +1,5 @@
 import { Link } from "expo-router";
+import { useRef } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { coinTotals } from "@kitty/core";
@@ -12,6 +13,7 @@ import { TellKitty, TopGroups, Welcome } from "../../../home/HomeParts";
 import { useOwingLimit } from "../../../home/limit";
 import { HomeNextUp } from "../../../home/NextUp";
 import { useGroupBalances } from "../../../home/useGroupBalances";
+import { useRetryWhileStale } from "../../../hooks/useCachedLoad";
 import { useLoad } from "../../../hooks/useLoad";
 import { usePullToRefresh } from "../../../hooks/usePullToRefresh";
 import { useReloadOnReturn } from "../../../hooks/useReloadOnReturn";
@@ -28,21 +30,20 @@ import { font, makeStyles, space } from "../../../theme";
 export default function HomeScreen() {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
-  const ledger = useLedger();
-  const { queue, syncNow, online } = useOffline();
+  const { queue, syncNow, online, userKey } = useOffline();
   const { groups } = useGroupBalances();
   const plans = usePlanFeed();
-  const me = useLoad(() => ledger.GET("/me"), [ledger]);
   const { limit } = useOwingLimit();
   const reload = () => Promise.all([groups.reload(), plans.reload()]).then(() => {});
   const pull = usePullToRefresh(() => syncNow().finally(reload));
   useReloadOnReturn(reload); // back from a group, a plan, a new group or the limit setting
+  useRetryWhileStale(plans.savedAt !== null, plans.reload); // my groups do so themselves
   const offlineSince = groups.offlineSince;
 
   return (
     <Screen onRefresh={pull.onRefresh} refreshing={pull.refreshing}>
       <View style={{ paddingTop: insets.top }}>
-        <Text style={styles.greeting}>{me.data ? greeting(new Date(), me.data.displayName) : " "}</Text>
+        <Greeting key={userKey} />
       </View>
       {offlineSince !== null && <OfflineNote since={offlineSince} />}
       <WaitingToSync items={queue} showGroup />
@@ -72,6 +73,18 @@ export default function HomeScreen() {
       </LoadState>
     </Screen>
   );
+}
+
+/** Greets me by name, blank until the ledger gives it: no copy is kept on the phone. Keyed by account, so it never shows the last one's. */
+function Greeting() {
+  const styles = useStyles();
+  const ledger = useLedger();
+  const me = useLoad(() => ledger.GET("/me"), [ledger]);
+  // How the last finished try went. `error` clears as each try starts, which would begin the waits between tries again.
+  const failed = useRef(false);
+  if (!me.loading) failed.current = me.error !== null;
+  useRetryWhileStale(failed.current, me.reload);
+  return <Text style={styles.greeting}>{me.data ? greeting(new Date(), me.data.displayName) : " "}</Text>;
 }
 
 const useStyles = makeStyles((c) => ({

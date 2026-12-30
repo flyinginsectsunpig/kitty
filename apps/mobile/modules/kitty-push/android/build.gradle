@@ -1,0 +1,24 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'za.kitty.push'
+version = '0.1.0'
+
+android {
+  namespace "za.kitty.push"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+  lintOptions {
+    abortOnError false
+  }
+}
+
+dependencies {
+  // Both are in the app already, through expo-notifications: where its versions are newer, Gradle uses those.
+  implementation "com.google.firebase:firebase-messaging:24.0.1"
+  implementation "androidx.core:core:1.13.1"
+}
