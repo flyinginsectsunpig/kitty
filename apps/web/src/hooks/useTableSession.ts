@@ -2,15 +2,21 @@
 
 import { HubConnectionBuilder, LogLevel } from "@microsoft/signalr";
 import { useCallback, useEffect, useReducer } from "react";
-import { hasEnded, keepLive, type LiveHub, initialTableState, needsRefresh, retryDelayMs, tableReducer, type TableSession } from "@kitty/core";
+import { hasEnded, keepLive, type LiveHub, initialTableState, needsRefresh, retryDelayMs, type Schedule, snapshotTimeoutMs, startRead, tableReducer, type TableSession } from "@kitty/core";
 import { fetchListenToken, fetchTableState } from "@/lib/table-client";
+
+const schedule: Schedule = (fn, ms) => {
+  const timer = setTimeout(fn, ms);
+  return () => clearTimeout(timer);
+};
 
 /**
  * Keeps a table screen live. It listens on the ledger's hub with a read-only token for this one bill and
  * re-fetches whenever the server announces a change, after any reconnect, when the phone wakes up or comes
- * back online, and every few seconds while the page is visible (events may have been missed). Connecting and
- * re-fetching both retry with back-off and never give up while the bill is open; once it is confirmed or
- * cancelled it stops listening. `closed` is set once this viewer can no longer see the bill.
+ * back online, and every few seconds while the page is visible, connected or not (events may have been missed).
+ * Connecting and re-fetching both retry with back-off, also when an answer takes too long, and never give up while
+ * the bill is open; once it is confirmed or cancelled it stops listening. `closed` is set once this viewer can no
+ * longer see the bill.
  */
 export function useTableSession(initial: TableSession, hubUrl: string, groupId: string | null) {
   const [state, dispatch] = useReducer(tableReducer, initial, initialTableState);
@@ -21,15 +27,13 @@ export function useTableSession(initial: TableSession, hubUrl: string, groupId: 
     if (ended) return;
     const isWatching = () => document.visibilityState === "visible";
     const stopLive = keepLive({
-      fetchToken: () => fetchListenToken(sessionId, groupId),
+      fetchToken: (signal) => fetchListenToken(sessionId, groupId, fetch, signal),
       createHub: (token) => signalRHub(hubUrl, token, sessionId),
       onChanged: (e) => dispatch({ type: "changed", version: e.version, status: e.status }),
-      onResync: () => dispatch({ type: "reconnected" }),
+      onResync: (why) => dispatch({ type: why === "joined" ? "joined" : "reconnected" }),
+      onInterrupted: () => dispatch({ type: "interrupted" }),
       isWatching,
-      schedule: (fn, ms) => {
-        const timer = setTimeout(fn, ms);
-        return () => clearTimeout(timer);
-      },
+      schedule,
     });
 
     const refreshWhenBack = () => {
@@ -46,30 +50,31 @@ export function useTableSession(initial: TableSession, hubUrl: string, groupId: 
   }, [hubUrl, sessionId, groupId, ended]);
 
   const refreshNeeded = needsRefresh(state);
-  const { attempt } = state;
+  const { attempt, joins, timeouts } = state;
   const heldVersion = state.session.version;
   useEffect(() => {
     if (!refreshNeeded) return;
-    let cancelled = false;
-    const timer = setTimeout(
+    let cancelRead: (() => void) | null = null;
+    const cancelStart = schedule(
       () => {
-        fetchTableState(sessionId, groupId).then(
-          (session) => {
-            if (!cancelled) dispatch(session ? { type: "loaded", session } : { type: "gone" });
-          },
-          () => {
-            if (!cancelled) dispatch({ type: "failed" });
-          },
+        cancelRead = startRead(
+          (signal) => fetchTableState(sessionId, groupId, fetch, signal),
+          schedule,
+          (session) => dispatch(session ? { type: "loaded", session, joins } : { type: "gone" }),
+          (_, timedOut) => dispatch({ type: "failed", timedOut }),
+          snapshotTimeoutMs(timeouts),
         );
       },
       attempt === 0 ? 0 : retryDelayMs(attempt - 1),
     );
     return () => {
-      cancelled = true;
-      clearTimeout(timer);
+      cancelStart();
+      cancelRead?.();
     };
     // heldVersion: after loading one version, run again if a newer one has already been announced.
-  }, [refreshNeeded, heldVersion, attempt, sessionId, groupId]);
+    // joins: a read that was on its way when we joined may be too old, so it makes way for a new one.
+    // timeouts: only ever changes along with one of the others, so it starts no read of its own.
+  }, [refreshNeeded, heldVersion, attempt, joins, timeouts, sessionId, groupId]);
 
   /** Show the bill returned by the viewer's own action straight away. */
   const apply = useCallback((session: TableSession | null) => {
@@ -91,6 +96,7 @@ function signalRHub(hubUrl: string, token: string, sessionId: string): LiveHub {
     stop: () => connection.stop(),
     joinSession: () => connection.invoke("JoinSession", sessionId),
     onChanged: (cb) => connection.on("SessionChanged", cb),
+    onReconnecting: (cb) => connection.onreconnecting(() => cb()),
     onReconnected: (cb) => connection.onreconnected(() => cb()),
     onClosed: (cb) => connection.onclose(() => cb()),
   };

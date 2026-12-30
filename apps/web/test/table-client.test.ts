@@ -48,6 +48,17 @@ describe("fetchListenToken", () => {
   });
 });
 
+test.each([["fetchTableState", fetchTableState], ["fetchListenToken", fetchListenToken]])("%s can be dropped while its body is still arriving", async (_, read) => {
+  const abort = new AbortController();
+  // As fetch does: the headers are in, and aborting the signal breaks off the body.
+  const fetchFn = vi.fn(async (_url: string, init?: RequestInit) =>
+    new Response(new ReadableStream({ start: (body) => init!.signal!.addEventListener("abort", () => body.error(init!.signal!.reason)) })));
+  const reading = expect(read(SESSION, GROUP, fetchFn, abort.signal)).rejects.toThrow();
+  await vi.waitFor(() => expect(fetchFn).toHaveBeenCalledOnce());
+  abort.abort();
+  await reading;
+});
+
 describe("isUuid", () => {
   test("accepts UUIDs in either case", () => {
     expect(isUuid(SESSION)).toBe(true);
