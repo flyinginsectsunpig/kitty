@@ -1,6 +1,8 @@
 # Production settings for the kitty-web chart (defaults: deploy/charts/kitty-web/values.yaml).
 # image.tag is written by CI (deploy/k3s/set-image-tag.sh) after the images pass their tests.
 host: kitty-split.duckdns.org
+# Public signing certificate for za.kitty.app. Keep in sync with the release signer.
+androidCertSha256: "2E:22:98:3C:09:EC:37:FB:96:A7:5A:04:5C:33:46:47:53:89:92:A4:6E:AB:C3:22:35:71:B4:18:62:E3:94:F1"
 image:
   tag: sha-65566b0
 otel:
