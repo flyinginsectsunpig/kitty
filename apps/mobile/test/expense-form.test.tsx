@@ -208,22 +208,30 @@ test("roulette's winner starts as the payer", async () => {
 });
 
 test("Date, Category and Repeat say what's chosen, and open in place", async () => {
-  const { client } = fakeLedger(groupRoutes());
-  await renderApp(routes, client, `/groups/${G}/expenses/new`);
-  expect((await screen.findByLabelText("Date")).props.accessibilityValue.text).toMatch(/^Today, /);
-  expect(screen.getByLabelText("Repeat: Doesn't repeat")).toBeTruthy();
-  expect(screen.queryByText("Groceries")).toBeNull();
+  // Keep the phone's local day and the South African accounting day aligned for the Today label.
+  const noon = new Date("2026-12-15T12:00:00Z");
+  const now = new Date(noon.getTime() + noon.getTimezoneOffset() * 30_000);
+  jest.useFakeTimers({ now, advanceTimers: true });
+  try {
+    const { client } = fakeLedger(groupRoutes());
+    await renderApp(routes, client, `/groups/${G}/expenses/new`);
+    expect((await screen.findByLabelText("Date")).props.accessibilityValue.text).toMatch(/^Today, /);
+    expect(screen.getByLabelText("Repeat: Doesn't repeat")).toBeTruthy();
+    expect(screen.queryByText("Groceries")).toBeNull();
 
-  await fireEvent.press(screen.getByLabelText("Category: Other"));
-  expect(screen.getByLabelText("Category: Other").props.accessibilityState).toMatchObject({ expanded: true });
-  await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
-  expect(screen.getByLabelText("Category: Groceries").props.accessibilityState).toMatchObject({ expanded: false });
-  expect(screen.queryByRole("radio", { name: "Transport" })).toBeNull();
+    await fireEvent.press(screen.getByLabelText("Category: Other"));
+    expect(screen.getByLabelText("Category: Other").props.accessibilityState).toMatchObject({ expanded: true });
+    await fireEvent.press(screen.getByRole("radio", { name: "Groceries" }));
+    expect(screen.getByLabelText("Category: Groceries").props.accessibilityState).toMatchObject({ expanded: false });
+    expect(screen.queryByRole("radio", { name: "Transport" })).toBeNull();
 
-  await fireEvent.press(screen.getByLabelText("Category: Groceries"));
-  await fireEvent.press(screen.getByLabelText("Repeat: Doesn't repeat"));
-  expect(screen.getByRole("radio", { name: "Every month" })).toBeTruthy();
-  expect(screen.queryByRole("radio", { name: "Transport" })).toBeNull(); // one open at a time
+    await fireEvent.press(screen.getByLabelText("Category: Groceries"));
+    await fireEvent.press(screen.getByLabelText("Repeat: Doesn't repeat"));
+    expect(screen.getByRole("radio", { name: "Every month" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Transport" })).toBeNull(); // one open at a time
+  } finally {
+    jest.useRealTimers();
+  }
 });
 
 test("opening the choices at the end scrolls them into view, once", async () => {

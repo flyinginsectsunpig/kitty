@@ -105,10 +105,16 @@ export async function mapGuest(
   return { session: data ?? null, error: error ? problemCode(error) : null, member: added };
 }
 
-/** Confirms the bill; on success the host lands back on the group, where the new expense is. */
-export async function confirmTable(groupId: string, sessionId: string): Promise<Result> {
+/**
+ * Confirms the split the host reviewed: the ledger refuses if the bill isn't locked at exactly that version.
+ * On success the host lands back on the group, where the new expense is.
+ */
+export async function confirmTable(groupId: string, sessionId: string, expectedVersion: number): Promise<Result> {
   if (!isUuid(groupId) || !isUuid(sessionId)) return notFound;
-  const { data, error } = await (await getLedger()).POST("/groups/{groupId}/table-sessions/{sessionId}/confirm", path(groupId, sessionId));
+  // Send the reviewed version before the ledger schema rollout.
+  const route = path(groupId, sessionId);
+  const params = { ...route.params, query: { expectedVersion } } as typeof route.params;
+  const { data, error } = await (await getLedger()).POST("/groups/{groupId}/table-sessions/{sessionId}/confirm", { params });
   if (!error && data?.expenseId) redirect(`/groups/${groupId}`);
   return { session: data ?? null, error: error ? problemCode(error) : null };
 }

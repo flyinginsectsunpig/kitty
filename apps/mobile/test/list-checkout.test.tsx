@@ -36,8 +36,14 @@ const R = (minor: number) => formatMoney(minor, "ZAR");
 const UNCOUNTED = "No budget chosen: it's Groceries spending, and no open monthly Groceries budget counts it this month.";
 /** Whitespace as the queries normalize it: the amount's no-break space is a plain one. */
 const plain = (text: string) => text.replace(/\s+/g, " ").trim();
-const d = new Date();
-const TODAY = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// After South African midnight, while the UTC runner is still on the previous day.
+const TODAY = "2026-12-15";
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date("2026-12-14T22:30:00Z"), advanceTimers: true });
+});
+afterEach(() => {
+  jest.useRealTimers();
+});
 const MONTH = `${TODAY.slice(0, 7)}-01`;
 
 type Item = { id: string; text: string; quantity: number | null; estimatedPriceMinor: number | null; addedById: string; position: number; ticked: boolean };
