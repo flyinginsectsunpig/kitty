@@ -1,4 +1,6 @@
 import io
+import subprocess
+import sys
 
 import pytest
 from PIL import Image, ImageDraw, ImageFont, UnidentifiedImageError
@@ -197,3 +199,22 @@ def test_a_big_photo_with_damaged_exif_is_read_as_stored(kind):
         sent.getexif()  # Pillow itself can't read it
     with Image.open(io.BytesIO(prepare_image(data))) as prepared:
         assert prepared.size == (4000, 2400)
+
+
+# Prepares the photo on stdin where Pillow's ImageMath extension can't be imported, as in the image (README.md).
+WITHOUT_IMAGEMATH = """
+import sys
+sys.modules["PIL._imagingmath"] = None
+from kitty_ai.receipts.ocr import prepare_image
+sys.stdout.buffer.write(prepare_image(sys.stdin.buffer.read()))
+"""
+
+
+@pytest.mark.parametrize("size", [(640, 480), (5000, 3000)])
+@pytest.mark.parametrize("kind", ["JPEG", "PNG", "WEBP"])
+def test_photos_are_prepared_the_same_without_imagemath(kind, size):
+    from kitty_ai.receipts.ocr import prepare_image
+
+    data = encode(kind, size)
+    out = subprocess.run([sys.executable, "-c", WITHOUT_IMAGEMATH], input=data, capture_output=True, timeout=60)
+    assert out.stdout == prepare_image(data), out.stderr

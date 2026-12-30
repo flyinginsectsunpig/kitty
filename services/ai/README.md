@@ -90,3 +90,18 @@ Kitty's AI service:
 | `AI_MCP_AUDIENCE` | `kitty-mcp` | the audience MCP tokens carry, and the client that exchanges them |
 | `AI_MCP_CLIENT_SECRET` | | that client's secret |
 | `AI_WEB_URL` | | where draft links point, e.g. `http://localhost:3000` |
+
+## Pillow runtime mitigation
+
+[GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) affects the native ImageMath
+extension in Pillow 13.0.0. As of 30 December 2026, the advisory lists no patched release. Kitty's receipt
+reader and document renderer do not need ImageMath. The AI and ledger Dockerfiles remove the extension
+after installation and verify that normal image processing still works.
+
+This mitigation applies only to the built images. Development environments still contain the extension.
+Version-based scanners will continue to flag the dependency.
+
+When a patched release becomes available, update the pin in `services/ai/pyproject.toml`, regenerate
+`services/ai/uv.lock`, and update the ledger's wheel version and hashes and the deployment test workflow.
+Verify both target architectures. Retire the extension removal and its absence checks once the patched
+images pass the receipt and document tests. Keep the format and rendering tests.
