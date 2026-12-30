@@ -59,22 +59,44 @@ test("two phones claim items live and the confirmed bill splits them", async ({ 
   await expect(previewRow("You")).toContainText(zar(15400));
   await expect(previewRow(s)).toContainText(zar(11000));
 
-  await thandi.page.getByRole("button", { name: "Confirm and split" }).click();
+  // Only a locked bill whose split was checked can be confirmed.
+  const review = thandi.page.getByRole("button", { name: "Lock and review the split" });
+  const confirm = thandi.page.getByRole("button", { name: "Confirm and split" });
+  await expect(confirm).toHaveCount(0);
+  await review.click();
+  await expect(thandi.page.getByRole("heading", { name: "Check the split" })).toBeVisible();
+  await expect(previewRow("You")).toContainText(zar(15400));
+  await expect(previewRow(s)).toContainText(zar(11000));
+  await expect(confirm).toBeEnabled();
 
-  // Confirming lands on the group: the bill is now an expense of R264 that Thandi paid, her share R154.
+  // Sipho had half the burger, so Thandi unlocks the bill: the split she checked is gone, and the new one is checked.
+  await thandi.page.getByRole("button", { name: "Unlock" }).click();
+  await expect(review).toBeVisible();
+  await expect(confirm).toHaveCount(0);
+  await itemRow(sipho.page, "Burger").getByRole("button").click();
+  await expect(itemRow(thandi.page, "Burger").getByTitle(s)).toBeVisible();
+  await review.click();
+  await expect(thandi.page.getByRole("heading", { name: "Check the split" })).toBeVisible();
+
+  // Burger R60 each, Salad R80 (Sipho), Chips R20 each: Thandi R80, Sipho R160. With the tip (R8 and R16), R88 and R176.
+  await expect(previewRow("You")).toContainText(zar(8800));
+  await expect(previewRow(s)).toContainText(zar(17600));
+  await confirm.click();
+
+  // Confirming lands on the group: the bill is now an expense of R264 that Thandi paid, her share R88 as she checked it.
   await thandi.page.waitForURL(new RegExp(`/groups/${groupId}$`));
   const expense = thandi.page.getByRole("link").filter({ hasText: "Friday dinner" });
   await expect(expense).toContainText(new RegExp(`You paid ${zar(26400).source}`));
-  await expect(expense).toContainText(new RegExp(`Your share ${zar(15400).source}`));
+  await expect(expense).toContainText(new RegExp(`Your share ${zar(8800).source}`));
 
-  // And Sipho owes Thandi his R110, on both phones.
-  await expectHero(thandi.page, groupId, "You're owed", zar(11000), `from ${s}`);
-  await expectHero(sipho.page, groupId, `You owe ${t}`, zar(11000));
+  // And Sipho owes Thandi his R176, on both phones.
+  await expectHero(thandi.page, groupId, "You're owed", zar(17600), `from ${s}`);
+  await expectHero(sipho.page, groupId, `You owe ${t}`, zar(17600));
 
-  // Sipho's copy of the bill is the expense too: R264 that Thandi paid, his share R110.
+  // Sipho's copy of the bill is the expense too: R264 that Thandi paid, his share R176.
   await sipho.page.goto(`/groups/${groupId}`);
   const his = sipho.page.getByRole("link").filter({ hasText: "Friday dinner" });
   await expect(his).toContainText(new RegExp(`${literal(t)} paid ${zar(26400).source}`));
-  await expect(his).toContainText(new RegExp(`Your share ${zar(11000).source}`));
+  await expect(his).toContainText(new RegExp(`Your share ${zar(17600).source}`));
   await close();
 });

@@ -1,9 +1,10 @@
 import { READ_TIMEOUT_MS, RECOVERY_MS, type TableSession } from "@kitty/core";
 import { art } from "@kitty/core/art";
-import { act } from "react";
+import { act, Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { HostTable } from "@/components/table/HostTable";
 import { Figure, Line, Title } from "@/components/table/Middle";
 import type { SeatView } from "@/components/table/Seat";
 import { Table } from "@/components/table/Table";
@@ -15,6 +16,15 @@ const live = vi.hoisted(() => ({
   read: vi.fn<(signal: AbortSignal) => Promise<unknown>>(),
   hubs: [] as { stopped: boolean; lose: () => void; reconnect: () => void; announce: (e: { version: number; status: string }) => void }[],
 }));
+type Answer = { session: TableSession | null; error: string | null };
+const table = vi.hoisted(() => ({
+  transition: vi.fn<(group: string, session: string, to: "lock" | "unlock" | "cancel") => Promise<Answer>>(),
+  confirmTable: vi.fn<(group: string, session: string, expectedVersion: number) => Promise<Answer>>(),
+  mapGuest: vi.fn<(group: string, session: string, guest: string, member: string | null, name: string | null) => Promise<Answer & { member: null }>>(),
+}));
+vi.mock("@/app/t/[sessionId]/actions", () => ({}));
+vi.mock("@/app/groups/[id]/table/actions", () => ({ ...table, saveItems: vi.fn(), saveTip: vi.fn() }));
+vi.mock("@/app/groups/[id]/table/scan-actions", () => ({}));
 vi.mock("@/lib/table-client", () => ({ fetchTableState: (_id: string, _group: string | null, _fetch: unknown, signal: AbortSignal) => live.read(signal), fetchListenToken: async () => "listen-1" }));
 vi.mock("@microsoft/signalr", () => ({
   LogLevel: { Warning: 3 },
@@ -318,6 +328,186 @@ describe("a live bill", () => {
     await turns(4);
     expect(live.read).toHaveBeenCalledOnce();
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  describe("the host confirms only the split they checked", () => {
+    type Props = { children?: ReactNode; disabled?: boolean; onClick?: () => void; onChange?: (e: { target: { value: string } }) => void; "aria-label"?: string };
+    const LOCK = "Lock and review the split";
+    const REVIEW = "Review the split";
+    const CONFIRM = "Confirm and split";
+
+    /** Megan's table with Sipho: what each of them pays, in cents. */
+    const split = (version: number, status: string, megan: number, sipho: number, over: Partial<TableSession> = {}) =>
+      ({
+        id: "s1", version, status, title: "Dinner", currency: "ZAR", payerMemberId: "m", payerDisplayName: "Megan", expenseId: null,
+        viewer: { kind: "member", id: "m", displayName: "Megan" }, items: [], charges: [], guests: [], scan: null,
+        preview: [{ kind: "member", id: "m", displayName: "Megan", amountMinor: megan }, { kind: "member", id: "s", displayName: "Sipho", amountMinor: sipho }],
+        ...over,
+      }) as unknown as TableSession;
+
+    let screen: ReactNode;
+    const elements = (node: ReactNode): ReactElement<Props>[] =>
+      Children.toArray(node).flatMap((n) => (isValidElement<Props>(n) ? [n, ...elements(n.props.children)] : []));
+    const text = () => words(renderToStaticMarkup(<>{screen}</>));
+    const button = (label: string) => elements(screen).find((e) => e.type === "button" && words(renderToStaticMarkup(e)) === label);
+    const press = async (label: string) => {
+      const found = button(label);
+      expect(found, label).toBeDefined();
+      expect(found!.props.disabled).toBeFalsy();
+      await act(async () => found!.props.onClick!());
+      await wait(0);
+    };
+    /** Something changes elsewhere, and this screen hears of it. */
+    const elsewhere = async (now: TableSession) => {
+      server = now;
+      await act(async () => live.hubs.at(-1)!.announce({ version: now.version, status: now.status }));
+      await wait(0);
+    };
+    const confirmedWith = () => table.confirmTable.mock.calls.map(([, , version]) => version);
+
+    async function host(initial: TableSession) {
+      await close();
+      server = initial;
+      function Screen() {
+        screen = HostTable({ initial, groupId: "g1", members: [{ id: "m", displayName: "Megan" }, { id: "s", displayName: "Sipho" }], hubUrl: "http://ledger.test/hubs/table", link: "http://kitty.test/t/s1", qrDataUrl: "data:," });
+        return null;
+      }
+      const root = createRoot(page.container);
+      close = () => act(async () => root.unmount());
+      await act(async () => root.render(<Screen />));
+      await wait(0);
+    }
+
+    beforeEach(() => {
+      // The ledger's own rules: a repeated move only returns the bill, and a confirm needs it locked at that version.
+      table.transition.mockReset().mockImplementation(async (_group, _session, to) => {
+        const status = to === "lock" ? "locked" : to === "unlock" ? "open" : "cancelled";
+        if (server!.status !== status) server = { ...server!, status, version: server!.version + 1 };
+        return { session: server, error: null };
+      });
+      table.confirmTable.mockReset().mockImplementation(async (_group, _session, expected) => {
+        if (server!.status !== "locked") return { session: null, error: "review_required" };
+        if (server!.version !== expected) return { session: null, error: "split_changed" };
+        server = { ...server!, status: "confirmed", version: expected + 1 };
+        return { session: server, error: null };
+      });
+      table.mapGuest.mockReset();
+    });
+
+    test("an open bill offers no way to confirm it, only to lock and check it", async () => {
+      await host(split(1, "open", 15400, 11000));
+      expect(button(CONFIRM)).toBeUndefined();
+      expect(text()).toContain("The split so far");
+      expect(button(LOCK)).toBeDefined();
+    });
+
+    test("locking shows the split that came back, not the one on the screen, and confirms exactly that", async () => {
+      await host(split(1, "open", 15400, 11000));
+      server = split(2, "open", 13200, 13200); // the last claim: this screen says Live, but was never told
+      expect(text()).toContain("R 154,00");
+
+      await press(LOCK);
+      expect(text()).toContain("Check the split");
+      expect(text()).toContain("R 132,00");
+      expect(text()).not.toMatch(/R 154,00|R 110,00/);
+      expect(table.confirmTable).not.toHaveBeenCalled();
+
+      await press(CONFIRM);
+      expect(confirmedWith()).toEqual([3]);
+      expect(text()).toContain("This bill has been split");
+    });
+
+    test("a change after the check takes Confirm away until the new split is checked", async () => {
+      await host(split(1, "open", 15400, 11000));
+      await press(LOCK);
+      await elsewhere(split(5, "locked", 13200, 13200)); // unlocked, claimed and locked again on another device
+      expect(button(CONFIRM)).toBeUndefined();
+      expect(text()).toContain("The split changed since you checked it.");
+
+      await press(REVIEW);
+      expect(text()).toContain("R 132,00");
+      await press(CONFIRM);
+      expect(confirmedWith()).toEqual([5]);
+    });
+
+    test("a bill that was already locked when the page opened is checked first", async () => {
+      await host(split(4, "locked", 15400, 11000));
+      expect(button(CONFIRM)).toBeUndefined();
+      expect(text()).toContain("This bill is locked. Check the split before you confirm it.");
+      await press(REVIEW);
+      await press(CONFIRM);
+      expect(confirmedWith()).toEqual([4]);
+    });
+
+    test("a refused confirm is never sent again with new amounts: the host checks those first", async () => {
+      await host(split(1, "open", 15400, 11000));
+      await press(LOCK);
+      server = split(5, "locked", 13200, 13200); // nobody told this screen
+      await press(CONFIRM);
+      expect(text()).toContain("The split changed. Check the new amounts before you confirm.");
+      expect(button(CONFIRM)).toBeUndefined();
+      await turns(2);
+      expect(confirmedWith()).toEqual([2]);
+
+      await press(REVIEW);
+      expect(text()).toContain("R 132,00");
+      await press(CONFIRM);
+      expect(confirmedWith()).toEqual([2, 5]);
+    });
+
+    test("unlocking puts the check away, here or on another device", async () => {
+      await host(split(1, "open", 15400, 11000));
+      await press(LOCK);
+      await press("Unlock");
+      expect(button(CONFIRM)).toBeUndefined();
+      expect(text()).not.toContain("was unlocked");
+
+      await press(LOCK);
+      await elsewhere(split(5, "open", 15400, 11000));
+      expect(button(CONFIRM)).toBeUndefined();
+      expect(text()).toContain("The bill was unlocked after you checked it.");
+      expect(button(LOCK)).toBeDefined();
+    });
+
+    test("without an answer the check stands, and trying again sends the same version", async () => {
+      await host(split(1, "open", 15400, 11000));
+      await press(LOCK);
+      table.confirmTable.mockRejectedValueOnce(new Error("offline"));
+      await press(CONFIRM);
+      expect(text()).toContain("reach Kitty");
+      await press(CONFIRM);
+      expect(confirmedWith()).toEqual([2, 2]);
+    });
+
+    test("a lock that fails shows no split to confirm", async () => {
+      await host(split(1, "open", 15400, 11000));
+      table.transition.mockRejectedValueOnce(new Error("offline"));
+      await press(LOCK);
+      expect(button(CONFIRM)).toBeUndefined();
+      expect(button(LOCK)).toBeDefined();
+    });
+
+    test("matching a guest changes the split, so it's checked again", async () => {
+      const claimed = (mappedMemberId: string | null) => ({
+        items: [{ id: "i", description: "Salad", quantity: 1, lineTotalMinor: 11000, claimants: [mappedMemberId ? { kind: "member", id: mappedMemberId, displayName: "Sipho" } : { kind: "guest", id: "z", displayName: "Zoe" }] }],
+        guests: [{ id: "z", displayName: "Zoe", mappedMemberId }],
+      }) as unknown as Partial<TableSession>;
+      await host(split(1, "open", 15400, 11000, claimed(null)));
+      await press(LOCK);
+      expect(button(CONFIRM)!.props.disabled).toBe(true);
+
+      table.mapGuest.mockImplementation(async () => {
+        server = split(3, "locked", 15400, 11000, claimed("s"));
+        return { session: server, error: null, member: null };
+      });
+      const who = elements(screen).find((e) => e.type === "select" && e.props["aria-label"] === "Who is Zoe?")!;
+      await act(async () => who.props.onChange!({ target: { value: "s" } }));
+      await wait(0);
+      expect(button(CONFIRM)).toBeUndefined();
+      await press(REVIEW);
+      await press(CONFIRM);
+      expect(confirmedWith()).toEqual([3]);
+    });
   });
 
   test("closing the page leaves nothing running", async () => {
