@@ -100,3 +100,111 @@ test("two phones claim items live and the confirmed bill splits them", async ({ 
   await expect(his).toContainText(new RegExp(`Your share ${zar(17600).source}`));
   await close();
 });
+
+/**
+ * From now on this page's re-fetches of the bill wait until `release`, before they reach the server: it stays on the bill
+ * it has. Returns once one is waiting. The page has one on its way at a time, so no earlier one can still be answered.
+ */
+async function holdRefreshes(page: Page): Promise<{ release(): void }> {
+  let release!: () => void;
+  const released = new Promise<void>((resolve) => (release = resolve));
+  let held = 0;
+  await page.route(/\/t\/[0-9a-f-]{36}\/state(\?|$)/, async (route) => {
+    held++;
+    await released;
+    await route.continue();
+  });
+  await expect.poll(() => held, { message: "a re-fetch of the bill is held" }).toBeGreaterThan(0);
+  return { release };
+}
+
+test("a split that changed on the host's other screen is refused until they check it again", async ({ browser }) => {
+  const { thandi, sipho, groupId, close } = await groupWithTwo(browser, "Dinner");
+  try {
+    const t = thandi.person.displayName;
+    const s = sipho.person.displayName;
+    const review = (page: Page) => page.getByRole("button", { name: "Lock and review the split" });
+    const confirm = (page: Page) => page.getByRole("button", { name: "Confirm and split" });
+    const checking = (page: Page) => page.getByRole("heading", { name: "Check the split" });
+    const previewRow = (page: Page, who: string) => page.getByRole("listitem").filter({ has: page.getByText(who, { exact: true }) });
+    // A snapshot request starts after hydration, when the claim and unlock buttons can handle taps.
+    const openTable = async (page: Page, url: string) => {
+      const ready = page.waitForResponse((r) => r.url().includes("/t/" + sessionId + "/state") && r.ok());
+      await page.goto(url);
+      await ready;
+    };
+
+    // One burger of R120, and only Thandi has tapped it.
+    await thandi.page.goto(`/groups/${groupId}/table/new`);
+    await thandi.page.getByLabel("Where are you?").fill("Friday dinner");
+    await thandi.page.getByRole("button", { name: "Start" }).click();
+    await thandi.page.waitForURL(/\/table\/[0-9a-f-]{36}$/);
+    const tableUrl = thandi.page.url();
+    const sessionId = /\/table\/([0-9a-f-]{36})$/.exec(tableUrl)![1]!;
+    await thandi.page.getByRole("button", { name: "Add item" }).click();
+    await thandi.page.getByLabel("Item", { exact: true }).fill("Burger");
+    await thandi.page.getByLabel("Price", { exact: true }).fill("120.00");
+    await thandi.page.getByRole("button", { name: "Save items" }).click();
+    await expect(thandi.page.getByRole("button", { name: "Items saved" })).toBeVisible();
+    await itemRow(thandi.page, "Burger").getByRole("button").click();
+    await expect(itemRow(thandi.page, "Burger").getByTitle(t)).toBeVisible();
+    await openTable(sipho.page, `/t/${sessionId}?g=${groupId}`);
+
+    // Thandi locks the bill and checks the split: all R120 is hers. From here this screen hears nothing new.
+    await review(thandi.page).click();
+    await expect(checking(thandi.page)).toBeVisible();
+    await expect(previewRow(thandi.page, "You")).toContainText(zar(12000));
+    const refreshes = await holdRefreshes(thandi.page);
+
+    // On her other screen she unlocks it, Sipho taps the burger too, and she locks it again: R60 each.
+    const second = await thandi.page.context().newPage();
+    await openTable(second, tableUrl);
+    await second.getByRole("button", { name: "Unlock" }).click();
+    await expect(review(second)).toBeVisible();
+    await itemRow(sipho.page, "Burger").getByRole("button").click();
+    await expect(itemRow(second, "Burger").getByTitle(s)).toBeVisible();
+    await review(second).click();
+    await expect(checking(second)).toBeVisible();
+    await expect(previewRow(second, "You")).toContainText(zar(6000));
+    await expect(previewRow(second, s)).toContainText(zar(6000));
+
+    // The first screen still offers the split she checked there. The bill is locked again, so only its version is wrong.
+    await expect(previewRow(thandi.page, "You")).toContainText(zar(12000));
+    await expect(previewRow(thandi.page, s)).toHaveCount(0);
+    await confirm(thandi.page).click();
+    // By its text: Next's route announcer is an alert too.
+    const refused = thandi.page.getByText("The split changed. Check the new amounts before you confirm.");
+    await expect(refused).toBeVisible();
+    await expect(confirm(thandi.page)).toHaveCount(0);
+    await expect(thandi.page).toHaveURL(tableUrl);
+
+    // Nothing was saved: Sipho's group has no expense, and the bill is still being split.
+    await sipho.page.goto(`/groups/${groupId}`);
+    await expect(sipho.page.getByText("No expenses yet. Add the first one above.")).toBeVisible();
+    await expect(sipho.page.getByRole("link").filter({ hasText: "Friday dinner" })).toContainText("locked");
+
+    // Her first screen catches up, but the new split still has to be checked before it can be confirmed.
+    refreshes.release();
+    await expect(previewRow(thandi.page, "You")).toContainText(zar(6000));
+    await expect(previewRow(thandi.page, s)).toContainText(zar(6000));
+    await expect(confirm(thandi.page)).toHaveCount(0);
+    await thandi.page.getByRole("button", { name: "Review the split", exact: true }).click();
+    await expect(checking(thandi.page)).toBeVisible();
+    await expect(refused).toHaveCount(0);
+    await expect(previewRow(thandi.page, "You")).toContainText(zar(6000));
+    await expect(previewRow(thandi.page, s)).toContainText(zar(6000));
+    await confirm(thandi.page).click();
+
+    // Exactly that split is saved, once, and her other screen says so.
+    await thandi.page.waitForURL(new RegExp(`/groups/${groupId}$`));
+    const expense = thandi.page.getByRole("link").filter({ hasText: "Friday dinner" });
+    await expect(expense).toHaveCount(1);
+    await expect(expense).toContainText(new RegExp(`You paid ${zar(12000).source}`));
+    await expect(expense).toContainText(new RegExp(`Your share ${zar(6000).source}`));
+    await expect(second.getByText("This bill has been split and added to the group.")).toBeVisible();
+    await expectHero(thandi.page, groupId, "You're owed", zar(6000), `from ${s}`);
+    await expectHero(sipho.page, groupId, `You owe ${t}`, zar(6000));
+  } finally {
+    await close(); // both of Thandi's screens, and anything still held
+  }
+});

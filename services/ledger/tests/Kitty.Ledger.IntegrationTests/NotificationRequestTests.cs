@@ -128,7 +128,7 @@ public class NotificationRequestTests(LedgerApiFactory factory)
         var burger = Guid.NewGuid();
         (await x.Owner.PutItemsAsync(x.G.Id, s.Id, (burger, "Burger", 12000))).EnsureSuccessStatusCode();
         (await x.Friend.ClaimAsync(x.G.Id, s.Id, burger)).EnsureSuccessStatusCode();
-        (await x.Owner.PostJsonAsync($"/groups/{x.G.Id}/table-sessions/{s.Id}/confirm", new { })).EnsureSuccessStatusCode();
+        (await x.Owner.LockAndConfirmAsync(x.G.Id, s.Id)).EnsureSuccessStatusCode();
 
         var r = Assert.Single(await RequestsForAsync(x.G.Id));
         Assert.Equal(x.FriendU.ToString(), r.UserId);
