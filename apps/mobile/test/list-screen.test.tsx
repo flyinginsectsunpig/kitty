@@ -950,7 +950,8 @@ describe("switching accounts", () => {
     expect(screen.queryByRole("checkbox", { name: "Bread" })).toBeNull();
     expect(names()).toEqual(["Milk", "Eggs"]);
     expect(screen.getByLabelText("New item").props.value).toBe("Butter");
-    expect((await readCache<typeof cachedMilk>("alice", listCacheName(G, P)))?.data.version).toBe(7);
+    // Switching accounts clears the old cache. A late reply must not recreate it.
+    expect(await readCache("alice", listCacheName(G, P))).toBeNull();
     expect((await readCache<typeof cachedMilk>("bob", listCacheName(G, P)))?.data.version).toBe(7);
   });
 });

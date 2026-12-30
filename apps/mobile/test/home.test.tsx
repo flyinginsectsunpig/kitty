@@ -1,15 +1,18 @@
 import type { PlanResource } from "@kitty/core";
 import { formatMoney as fmt } from "@kitty/money";
+import * as Network from "expo-network";
 import { router } from "expo-router";
 import { act, fireEvent, screen, waitFor } from "expo-router/testing-library";
 import { AccessibilityInfo, Text } from "react-native";
 import Groups from "../src/app/(app)/(tabs)/groups";
 import Home from "../src/app/(app)/(tabs)/home";
 import Plans from "../src/app/(app)/(tabs)/plans";
+import { useAuth } from "../src/auth/AuthProvider";
 import { writeCache } from "../src/offline/cache";
 import { PLANS_CACHE } from "../src/plans/planFeed";
 import { fakeLedger, json, type Handler } from "./support/fake-ledger";
 import { renderApp } from "./support/render-app";
+import { fakeAccessToken } from "./support/token";
 
 jest.mock("@microsoft/signalr", () => require("./support/fake-signalr"));
 
@@ -59,10 +62,10 @@ const nextUp = () => screen.queryAllByRole("button").map((b) => String(b.props.a
 
 /** My groups, me, and /me/plans with the Shopping list behind it; `down` drops every request. */
 function server(groups: unknown[], plans: unknown[] = [], down = false) {
-  const state = { plans, down };
+  const state = { plans, down, me: (() => json(200, ME)) as () => Response | Promise<Response> };
   const routes: Record<string, Handler> = {
     "GET /groups": () => json(200, groups),
-    "GET /me": () => json(200, ME),
+    "GET /me": () => state.me(),
     "GET /me/plans": () => json(200, state.plans),
     [`GET /groups/${FLAT}/plans/${SHOP}`]: () => json(200, {
       version: 3, currency: "ZAR", month: "2026-12", meId: ME.id, missingRates: 0, activity: [], plan: shopPlan(),
@@ -70,7 +73,7 @@ function server(groups: unknown[], plans: unknown[] = [], down = false) {
     }),
   };
   const fake = fakeLedger(Object.fromEntries(Object.entries(routes).map(([k, h]) => [k, (req: Request) => (state.down ? Promise.reject(new TypeError("Network request failed")) : h(req))])));
-  return { client: fake.client, state, reads: () => fake.calls.filter((c) => c.method === "GET" && c.path === "/me/plans").length };
+  return { client: fake.client, state, reads: (path = "/me/plans") => fake.calls.filter((c) => c.method === "GET" && c.path === path).length };
 }
 const ledger = (groups: unknown[], down = false) => server(groups, [], down).client;
 const reduceMotion = (on: boolean) => jest.spyOn(AccessibilityInfo, "isReduceMotionEnabled").mockResolvedValue(on);
@@ -149,6 +152,158 @@ test("offline, Home opens from the last copy of my groups", async () => {
   await renderApp(routes, ledger([], true), "/home");
   expect(await screen.findByText(fmt(36700, "ZAR"))).toBeTruthy();
   expect(screen.getByText(/^Offline · last updated \d{2}:\d{2}$/)).toBeTruthy();
+});
+
+describe("opened offline, with nothing pressed since", () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.mocked(Network.addNetworkStateListener).mockClear();
+  });
+  afterEach(() => jest.useRealTimers());
+  const networkIs = (up: boolean) =>
+    act(async () => jest.mocked(Network.addNetworkStateListener).mock.calls.forEach(([hear]) => hear({ isConnected: up, isInternetReachable: up } as any)));
+  const pass = (ms: number) => act(async () => void (await jest.advanceTimersByTimeAsync(ms)));
+  const note = () => screen.queryByText(/^Offline · last updated/);
+
+  /** Home from the phone's copies: I owe R367 and Electricity is next. The ledger has moved on to R123 and the Cape Town pot. */
+  async function open() {
+    await writeCache(USER, "groups", [summary("a", "Flat", -36700)]);
+    await writeCache(USER, PLANS_CACHE, [power()]);
+    const s = server([summary("a", "Flat", -12300)], [cape()], true);
+    await renderApp(routes, s.client, "/home");
+    await networkIs(false);
+    expect(await screen.findByText(fmt(36700, "ZAR"))).toBeTruthy();
+    await waitFor(() => expect(nextUp()).toEqual([NEXT.power]));
+    expect(note()).toBeTruthy();
+    return s;
+  }
+
+  test("the connection comes back: the balance and Next up are read again, the note goes, and that's the end of it", async () => {
+    const s = await open();
+    const before = [s.reads("/groups"), s.reads()];
+    await pass(600_000);
+    expect([s.reads("/groups"), s.reads()]).toEqual(before); // nothing is asked while there's no connection
+
+    s.state.down = false;
+    await networkIs(true);
+    await waitFor(() => expect(screen.getByText(fmt(12300, "ZAR"))).toBeTruthy());
+    await waitFor(() => expect(nextUp()).toEqual([NEXT.cape]));
+    expect(note()).toBeNull();
+    await pass(600_000);
+    expect([s.reads("/groups"), s.reads()]).toEqual(before.map((n) => n + 1));
+  });
+
+  test("the connection is back before the ledger can be reached: the note stays until a later try gets through", async () => {
+    const s = await open();
+    await networkIs(true);
+    expect(note()).toBeTruthy();
+    expect(screen.getByText(fmt(36700, "ZAR"))).toBeTruthy();
+    s.state.down = false;
+    await pass(2_000);
+    expect(screen.getByText(fmt(12300, "ZAR"))).toBeTruthy();
+    expect(note()).toBeNull();
+  });
+
+  test("the ledger never answers: four tries, then none until the next reconnect", async () => {
+    const s = await open();
+    const before = s.reads("/groups");
+    await networkIs(true);
+    await networkIs(true); // Android reports the same connection more than once
+    await pass(600_000);
+    expect(s.reads("/groups")).toBe(before + 4);
+    expect(note()).toBeTruthy();
+    await networkIs(false);
+    await networkIs(true);
+    expect(s.reads("/groups")).toBe(before + 5);
+  });
+
+  describe("the greeting, which has no copy on the phone", () => {
+    const hello = (name = "\\S*") => screen.queryByText(new RegExp(`^Good (morning|afternoon|evening), ${name}$`));
+
+    test("the connection comes back: it gets my name, once", async () => {
+      const s = await open();
+      const before = s.reads("/me");
+      await pass(600_000);
+      expect(s.reads("/me")).toBe(before);
+      expect(hello()).toBeNull();
+
+      s.state.down = false;
+      await networkIs(true);
+      await waitFor(() => expect(hello("Sam")).toBeTruthy());
+      await networkIs(false);
+      await networkIs(true);
+      await pass(600_000);
+      expect(s.reads("/me")).toBe(before + 1);
+    });
+
+    test("only my name can't be read: four tries, then none until the next reconnect", async () => {
+      const s = await open();
+      const before = s.reads("/me");
+      s.state.me = () => Promise.reject(new TypeError("Network request failed"));
+      s.state.down = false;
+      await networkIs(true);
+      await networkIs(true); // Android reports the same connection more than once
+      await pass(600_000);
+      expect(note()).toBeNull(); // my groups are up to date meanwhile
+      expect(s.reads("/me")).toBe(before + 4);
+      expect(hello()).toBeNull();
+
+      s.state.me = () => json(200, ME);
+      await networkIs(false);
+      await networkIs(true);
+      await waitFor(() => expect(hello("Sam")).toBeTruthy());
+      expect(s.reads("/me")).toBe(before + 5);
+    });
+
+    test("a 404 is final: it isn't asked again", async () => {
+      const s = await open();
+      const before = s.reads("/me");
+      s.state.me = () => json(404, { code: "not_found" });
+      s.state.down = false;
+      await networkIs(true);
+      await pass(600_000);
+      await networkIs(false);
+      await networkIs(true);
+      await pass(600_000);
+      expect(s.reads("/me")).toBe(before + 1);
+      expect(hello()).toBeNull();
+    });
+
+    test("a slow first answer isn't asked for twice", async () => {
+      const s = server([summary("a", "Flat", -36700)]);
+      s.state.me = () => new Promise((resolve) => setTimeout(() => resolve(json(200, ME)), 5_000));
+      await renderApp(routes, s.client, "/home");
+      await waitFor(() => expect(s.reads("/me")).toBe(1));
+      await pass(4_000);
+      expect(hello()).toBeNull();
+      await pass(2_000);
+      expect(hello("Sam")).toBeTruthy();
+      await pass(600_000);
+      expect(s.reads("/me")).toBe(1);
+    });
+
+    test("someone else signs in while it can't be read: never the last account's name", async () => {
+      let auth!: ReturnType<typeof useAuth>;
+      const HomeWithAuth = () => {
+        auth = useAuth();
+        return <Home />;
+      };
+      const s = server([summary("a", "Flat", -36700)]);
+      const { authClient } = await renderApp({ ...routes, "(app)/(tabs)/home": HomeWithAuth }, s.client, "/home");
+      await waitFor(() => expect(hello("Sam")).toBeTruthy());
+
+      s.state.me = () => Promise.reject(new TypeError("Network request failed"));
+      const expiresAt = Math.floor(Date.now() / 1000) + 3600;
+      jest.mocked(authClient.login).mockResolvedValue({ kind: "signedIn", tokens: { accessToken: fakeAccessToken("bob"), refreshToken: "r2", expiresAt } });
+      await act(async () => void (await auth.login({ email: "bob@example.com", password: "pw" })));
+      expect(auth.userKey).toBe("bob");
+      expect(hello()).toBeNull();
+
+      s.state.me = () => json(200, { id: "m2", displayName: "Bob Jones", email: "bob@example.com" });
+      await pass(2_000);
+      expect(hello("Bob")).toBeTruthy();
+    });
+  });
 });
 
 test("Set a limit opens the limit setting", async () => {

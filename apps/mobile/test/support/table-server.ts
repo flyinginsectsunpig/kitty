@@ -15,8 +15,9 @@ const nameOf = (id: string) => group.members.find((m) => m.id === id)?.displayNa
 
 /**
  * The ledger's table endpoints over one bill, keeping the server's rules the app leans on: a bill exists once it's
- * created, saving items keeps who took them, versions go up, and a photo fills only an empty bill. `fail` makes the
- * next requests to a path answer otherwise: each handler in the list is used once, then the server is itself again.
+ * created, saving items keeps who took them, versions go up, a photo fills only an empty bill, and a confirm needs the
+ * bill locked at the version it names (one that's confirmed already is only returned). `fail` makes the next requests
+ * to a path answer otherwise: each handler in the list is used once, then the server is itself again.
  */
 export function tableServer(initial: TableSession | null = null, extra: Record<string, Handler> = {}) {
   const state: { bill: TableSession | null; scanNo: number } = { bill: initial, scanNo: 0 };
@@ -75,6 +76,12 @@ export function tableServer(initial: TableSession | null = null, extra: Record<s
       return json(200, change({ scan: { id: rest.split("/")[2]!, status: "parsing", failureReason: null, suggestedItems: null, suggestedCharges: null } }));
     if (/^POST \/scans\/[^/]+\/apply$/.test(op)) return json(200, change({ items: filled(b.scan!.suggestedItems!), charges: b.scan!.suggestedCharges ?? [] }));
     const to = { "POST /lock": "locked", "POST /unlock": "open", "POST /cancel": "cancelled", "POST /confirm": "confirmed" }[op];
+    if (to === b.status) return json(200, b);
+    if (to === "confirmed") {
+      const expected = new URL(req.url).searchParams.get("expectedVersion");
+      if (b.status !== "locked" || expected === null) return json(409, { code: "review_required" });
+      if (Number(expected) !== b.version) return json(409, { code: "split_changed" });
+    }
     if (to) return json(200, change({ status: to, ...(to === "confirmed" ? { expenseId: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee" } : {}) }));
     return json(404, { code: "not_found" });
   }

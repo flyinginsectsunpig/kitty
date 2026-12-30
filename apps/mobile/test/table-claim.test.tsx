@@ -64,6 +64,19 @@ test("a hub change event triggers one re-fetch", async () => {
   expect(l.gets()).toBe(3);
 });
 
+test("says it's live, says when the connection is lost, and live again once it has caught up", async () => {
+  const l = tableLedger();
+  await openBill(l);
+  expect(await screen.findByText("Live")).toBeTruthy();
+  expect(screen.getByText("Live").props.accessibilityLiveRegion).toBe("none");
+  await act(async () => connections[0]!.reconnecting.forEach((cb) => cb()));
+  expect(screen.getByText("Connection interrupted - retrying").props.accessibilityLiveRegion).toBe("polite");
+  expect(screen.queryByText("Live")).toBeNull();
+  await act(async () => connections[0]!.reconnected.forEach((cb) => cb()));
+  expect(await screen.findByText("Live")).toBeTruthy();
+  expect(screen.queryByText("Connection interrupted - retrying")).toBeNull();
+});
+
 test("returning to the foreground re-fetches", async () => {
   const l = tableLedger();
   await openBill(l);
@@ -146,6 +159,7 @@ test("a confirmed bill ends the live connection, and on the cat and its bowl", a
   expect(await screen.findByText(money("Your share is R 45,00"))).toBeTruthy();
   expect(screen.getByText("Pay Sam. It's already in the group, so nobody has to remember it.")).toBeTruthy();
   await waitFor(() => expect(connections[0]!.stopped).toBe(true));
+  expect(screen.queryByTestId("connection")).toBeNull();
   await fireEvent.press(screen.getByRole("button", { name: "See it in the group" }));
   expect(await screen.findByText("Group home")).toBeTruthy();
 });
@@ -167,6 +181,7 @@ test("a cancelled bill says so on the slip", async () => {
   await becomes(l, { status: "cancelled" });
   expect(await screen.findByText("The host cancelled this bill. Nothing was recorded.")).toBeTruthy();
   expect(screen.queryByText("Your share so far")).toBeNull();
+  expect(screen.queryByTestId("connection")).toBeNull();
   expect(screen.queryByRole("checkbox")).toBeNull();
   expect(screen.getByRole("button", { name: "Back to the group" })).toBeTruthy();
 });

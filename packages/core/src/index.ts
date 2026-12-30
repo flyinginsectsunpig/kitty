@@ -36,3 +36,8 @@ export * from "./plan-form";
 export * from "./plan-resources";
 export * from "./plan-draft";
 export * from "./start-plan";
+
+/** The day money is dated on, as YYYY-MM-DD: South Africa's (UTC+2, no DST) wherever the device is, as the ledger does. */
+export function accountingDay(now: Date = new Date()): string {
+  return new Date(now.getTime() + 2 * 3_600_000).toISOString().slice(0, 10);
+}

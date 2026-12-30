@@ -24,8 +24,11 @@ export const fakeAuthClient = (): AuthClient => ({
   requestPasswordReset: jest.fn(async () => {}),
 });
 
-/** Renders signed-in app routes (keys under "(app)/") against a fake ledger. */
-export async function renderApp(routes: Record<string, ComponentType<any>>, ledger: LedgerClient, initialUrl: string, ai?: AiClient) {
+/**
+ * Renders signed-in app routes (keys under "(app)/") against a fake ledger. `ledger` undefined is the app's own client,
+ * which sends the signed-in person's token through the global fetch (for tests about whose request it is).
+ */
+export async function renderApp(routes: Record<string, ComponentType<any>>, ledger: LedgerClient | undefined, initialUrl: string, ai?: AiClient) {
   const store = memoryStore();
   const expiresAt = Math.floor(Date.now() / 1000) + 3600;
   await store.set("kitty.tokens", JSON.stringify({ accessToken: fakeAccessToken(), refreshToken: "r", expiresAt, idToken: "id" }));

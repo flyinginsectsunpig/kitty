@@ -23,13 +23,14 @@ const config: ExpoConfig = {
   name: "Kitty",
   slug: "kitty",
   scheme: "kitty",
-  version: "0.1.0",
+  version: "0.1.1",
   orientation: "portrait",
   userInterfaceStyle: "automatic",
   // The cat hugging a coin, from the shared iconBack and iconFront artwork.
   icon: "./assets/icon/icon.png",
   android: {
     package: "za.kitty.app",
+    versionCode: 2, // one more for every release, or phones refuse the update
     adaptiveIcon: {
       foregroundImage: "./assets/icon/adaptive-foreground.png",
       monochromeImage: "./assets/icon/adaptive-monochrome.png",
@@ -52,6 +53,7 @@ const config: ExpoConfig = {
     ["expo-image-picker", { cameraPermission: "Kitty uses the camera to read receipts.", microphonePermission: false }],
     // The channel src/notifications/registerDevice.ts creates.
     ["expo-notifications", { defaultChannel: "default" }],
+    "./plugins/withKittyPush",
     // The date dialog's header, selected day and buttons in Kitty's orange (a native style: needs a rebuild).
     // theme.ts's brand600; Expo can't import src/ here, and test/app-config.test.ts keeps the two the same.
     ["@react-native-community/datetimepicker", { android: { datePicker: { colorAccent: { light: "#ea580c" } } } }],

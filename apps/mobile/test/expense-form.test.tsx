@@ -475,6 +475,23 @@ describe("the split a new expense starts with", () => {
   });
 });
 
+test.each([
+  ["2027-12-31T21:59:00Z", "2027-12-31"],
+  ["2027-12-31T22:00:00Z", "2028-01-01"],
+])("a new expense at %s is dated the South African day, %s", async (now, day) => {
+  jest.useFakeTimers({ now: new Date(now), advanceTimers: true });
+  try {
+    const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
+    await renderApp(routes, client, `/groups/${G}/expenses/new`);
+    await fillNew();
+    await fireEvent.press(screen.getByText(/^Save expense/));
+    expect(await screen.findByText("Group home")).toBeTruthy();
+    expect(calls.find((c) => c.method === "POST")!.body.occurredOn).toBe(day);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
 test("the date is chosen from a calendar", async () => {
   const { client, calls } = fakeLedger(groupRoutes({ [`POST /groups/${G}/expenses`]: () => json(201, {}) }));
   await renderApp(routes, client, `/groups/${G}/expenses/new`);

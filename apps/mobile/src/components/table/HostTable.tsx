@@ -21,6 +21,7 @@ import { ItemSheet } from "./ItemSheet";
 import { OptionsSheet } from "./OptionsSheet";
 import { Slip } from "./Slip";
 import { SplitSheet } from "./SplitSheet";
+import { TableConnection } from "./TableConnection";
 import { tipName, TipRow, TipSheet } from "./TipRow";
 
 type Item = TableSession["items"][number];
@@ -103,11 +104,14 @@ export function HostTable({ initial, groupId }: { initial: TableSession; groupId
       <BandPage
         {...top}
         big={
-          <View style={styles.rounds}>
-            <RoundButton icon="camera" label="Scan slip" lit={stage.lit === "scan" && !reading} disabled={!online || reading} onPress={actions.scan} />
-            <RoundButton icon="plus" label="Add item" lit={stage.lit === "add"} disabled={!online} onPress={actions.type} />
-            <RoundButton icon="qr" label="Show code" lit={stage.lit === "code"} disabled={!online || empty} onPress={actions.code} />
-          </View>
+          <>
+            <TableConnection status={bill.connection} quiet={!online} />
+            <View style={styles.rounds}>
+              <RoundButton icon="camera" label="Scan slip" lit={stage.lit === "scan" && !reading} disabled={!online || reading} onPress={actions.scan} />
+              <RoundButton icon="plus" label="Add item" lit={stage.lit === "add"} disabled={!online} onPress={actions.type} />
+              <RoundButton icon="qr" label="Show code" lit={stage.lit === "code"} disabled={!online || empty} onPress={actions.code} />
+            </View>
+          </>
         }
         footer={
           <>

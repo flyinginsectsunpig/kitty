@@ -61,6 +61,82 @@ describe("a request that hangs gives up after a timeout (review: Important 2)", 
   });
 });
 
+describe("how long a request may take, and giving it up sooner", () => {
+  const params = { path: { groupId: G, sessionId: "99999999-9999-4999-8999-999999999999" } };
+  /** The app's client over a network that never answers, keeping what was sent. */
+  function silent() {
+    const sent: Request[] = [];
+    const client = makeLedgerClient("http://ledger.test", async () => "t", (r) => {
+      sent.push(r);
+      return new Promise(() => {});
+    });
+    return { client, sent };
+  }
+  type Client = ReturnType<typeof silent>["client"];
+  const pass = (ms: number) => jest.advanceTimersByTimeAsync(ms);
+
+  beforeEach(() => void jest.useFakeTimers());
+  afterEach(() => void jest.useRealTimers());
+
+  it.each<[string, number, (c: Client) => Promise<unknown>]>([
+    ["any read: 15s", 15_000, (c) => c.GET("/me")],
+    ["a bill read outside the live screen's re-fetches: 15s", 15_000, (c) => c.GET("/groups/{groupId}/table-sessions/{sessionId}", { params })],
+    ["a listen token: 15s", 15_000, (c) => c.GET("/groups/{groupId}/table-sessions/{sessionId}/listen-token", { params })],
+    ["a change: 15s", 15_000, (c) => c.POST("/groups/{groupId}/expenses", { params, body: body("e1") })],
+    ["a live bill's re-fetch: 30s, never longer", 30_000, (c) => c.snapshots.GET("/groups/{groupId}/table-sessions/{sessionId}", { params })],
+  ])("%s", async (_name, limit, send) => {
+    const { client, sent } = silent();
+    const failed = jest.fn();
+    void send(client).catch(failed);
+    await pass(limit - 100);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.headers.get("Authorization")).toBe("Bearer t");
+    expect(failed).not.toHaveBeenCalled();
+    expect(sent[0]!.signal.aborted).toBe(false);
+    await pass(200);
+    expect(failed).toHaveBeenCalledTimes(1);
+    expect(sent[0]!.signal.aborted).toBe(true);
+  });
+
+  it("the caller's cancel reaches the network at once", async () => {
+    const { client, sent } = silent();
+    const caller = new AbortController();
+    const failed = jest.fn();
+    void client.GET("/me", { signal: caller.signal }).catch(failed);
+    await pass(1_000);
+    expect(sent[0]!.signal.aborted).toBe(false);
+    caller.abort();
+    await pass(0);
+    expect(sent[0]!.signal.aborted).toBe(true);
+    expect(failed).toHaveBeenCalledTimes(1);
+  });
+
+  it("also while the body is still on its way", async () => {
+    let sent!: Request;
+    const client = makeLedgerClient("http://ledger.test", async () => "t", async (r) => {
+      sent = r;
+      return Object.assign(json(200, {}), { text: () => new Promise<string>(() => {}), json: () => new Promise(() => {}) });
+    });
+    const caller = new AbortController();
+    void client.GET("/me", { signal: caller.signal }).catch(() => {});
+    await pass(1_000);
+    expect(sent.signal.aborted).toBe(false);
+    caller.abort();
+    expect(sent.signal.aborted).toBe(true);
+  });
+
+  it("a request cancelled before it's sent is never sent", async () => {
+    const { client, sent } = silent();
+    const caller = new AbortController();
+    const failed = jest.fn();
+    void client.GET("/me", { signal: caller.signal }).catch(failed);
+    caller.abort(); // still getting the access token
+    await pass(0);
+    expect(sent).toHaveLength(0);
+    expect(failed).toHaveBeenCalledTimes(1);
+  });
+});
+
 const routes = { "(app)/groups/[id]/_layout": GroupLayout, "(app)/groups/[id]/index": Overview };
 const overview = (extra: Parameters<typeof groupRoutes>[0] = {}) => groupRoutes({
   [`GET /groups/${G}/balances`]: () => json(200, { currencies: [{ currency: "ZAR", members: [{ memberId: ME, netMinor: -5000 }, { memberId: SAM, netMinor: 5000 }], transfers: [] }], converted: null }),

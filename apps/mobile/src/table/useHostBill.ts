@@ -1,5 +1,5 @@
 import type { LedgerProblem } from "@kitty/api-client";
-import { errorMessage, SLOW_SCAN_MS, uploadReceipt, type TableSession, scanQuestion, someoneTapped, itemsTotal, tipBehind, tipMemory, tipMinor, tipOn, withTip, type TipChoice } from "@kitty/core";
+import { type ConnectionStatus, errorMessage, SLOW_SCAN_MS, uploadReceipt, type TableSession, scanQuestion, someoneTapped, itemsTotal, tipBehind, tipMemory, tipMinor, tipOn, withTip, type TipChoice } from "@kitty/core";
 import { randomUUID } from "expo-crypto";
 import * as ImagePicker from "expo-image-picker";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
@@ -16,6 +16,8 @@ export const CAMERA_DENIED = "Allow camera access in Settings, or choose a photo
 export type ItemWrite = { id: string; description: string; quantity: number; lineTotalMinor: number };
 export type HostBill = {
   session: TableSession;
+  /** Null for a bill that has ended or isn't created yet. */
+  connection: ConnectionStatus | null;
   created: boolean;
   /** The name, payer and currency can't change any more: the bill exists, or may (a create had no answer). */
   fixed: boolean;
@@ -38,7 +40,12 @@ export type HostBill = {
   lock: () => Promise<boolean>;
   unlock: () => Promise<boolean>;
   cancel: () => Promise<boolean>;
-  confirm: () => Promise<boolean>;
+  /** The version of the split the host has checked. Only that one can be confirmed; null when there's none. */
+  reviewed: number | null;
+  /** The host has checked the split as it is at this version. */
+  review: (version: number) => void;
+  /** Saves the split the host checked. If the bill has moved on since, the ledger refuses and nothing is saved. */
+  confirm: (expectedVersion: number) => Promise<boolean>;
   matchGuest: (guestId: string, name: string, memberId: string | null) => Promise<void>;
   leave: () => void;
 };
@@ -58,7 +65,7 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
   const ledger = useLedger();
   const { me, nameOf, reload: reloadGroup } = useGroup();
   const [created, setCreated] = useState(initial.version > 0);
-  const { session, apply, refresh } = useTableSession(initial, groupId, created);
+  const { session, connection, apply, refresh } = useTableSession(initial, groupId, created);
   const [pending, setPending] = useState(0);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -308,15 +315,28 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
     });
 
   // ---- The split ----
+  // A bill that's already locked opens on its split, so that's the one being checked.
+  const [reviewed, setReviewed] = useState(initial.status === "locked" ? initial.version : null);
+  function review(version: number) {
+    setError(null);
+    setReviewed(version);
+  }
   const lock = () =>
     whileBusy(async () => {
       // A tap or a save still on its way belongs in the split. If one didn't work, the host sees that first.
       const landed = [await claims.settled(), await saved()];
       if (landed.includes(false)) return false;
       if (!someoneTapped(latest.current) || tipBehind(latest.current)) return false;
-      return (await send(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/lock", path))) !== null;
+      const locked = await send(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/lock", path));
+      if (locked) setReviewed(locked.version);
+      return locked !== null;
     });
-  const unlock = () => whileBusy(async () => (await send(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/unlock", path))) !== null);
+  const unlock = () =>
+    whileBusy(async () => {
+      const unlocked = await send(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/unlock", path));
+      if (unlocked) setReviewed(null);
+      return unlocked !== null;
+    });
   const end = (request: () => Promise<LedgerResult<TableSession>>) =>
     whileBusy(async () => {
       const done = await send(request);
@@ -324,7 +344,15 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
       return done !== null;
     });
   const cancel = () => end(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/cancel", path));
-  const confirm = () => end(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/confirm", path));
+  const confirm = async (expectedVersion: number) => {
+    // Ship the reviewed version before the ledger rollout. The current generated client only knows the path.
+    // Remove this type projection when ConfirmTableSession declares expectedVersion in the live schema.
+    const params = { ...path.params, query: { expectedVersion } } as typeof path.params;
+    const done = await end(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/confirm", { params }));
+    // Never sent again from here: the bill may have changed, or be confirmed already, so show how it is now.
+    if (!done) refresh();
+    return done;
+  };
 
   // One key per guest being added, kept until the ledger answers, so a retry or a double tap can't add them twice.
   const addKeys = useRef(new Map<string, string>());
@@ -385,11 +413,11 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
   const savedTip = tipOn(session);
   return {
     session: claims.session,
-    created, fixed: created || maybe, busy: pending > 0, uploading, waitedMs, error, setError, change, scan, saveItems,
+    connection, created, fixed: created || maybe, busy: pending > 0, uploading, waitedMs, error, setError, change, scan, saveItems,
     tip: remembered ?? (savedTip > 0 ? { kind: "amount", minor: savedTip } : null),
     setTip, retryTip: () => inTurn(syncTip),
     question: answered === undefined ? null : scanQuestion(claims.session, answered),
     takeScan, keepMine: () => session.scan && answer(session.scan.id),
-    claim: claims.claim, lock, unlock, cancel, confirm, matchGuest, leave,
+    claim: claims.claim, lock, unlock, cancel, reviewed, review, confirm, matchGuest, leave,
   };
 }

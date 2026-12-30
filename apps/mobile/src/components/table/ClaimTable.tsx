@@ -14,6 +14,7 @@ import { Button } from "../Button";
 import { ErrorBanner } from "../ErrorBanner";
 import { BowlDone } from "./BowlDone";
 import { Slip } from "./Slip";
+import { TableConnection } from "./TableConnection";
 
 type Phase = "open" | "locked" | "settled" | "cancelled" | "closed";
 
@@ -73,6 +74,7 @@ export function ClaimTable({ initial, groupId }: { initial: TableSession; groupI
               {phase === "open" && " Tap everything you had."}
             </Text>
           )}
+          {!over && <TableConnection status={live.connection} />}
         </View>
       }
       footer={

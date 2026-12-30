@@ -1,5 +1,5 @@
 import type { GroupDto, LedgerClient } from "@kitty/api-client";
-import { inBox, PlanRequestError, type planResources, type PlanResourceDetail } from "@kitty/core";
+import { accountingDay, inBox, PlanRequestError, type planResources, type PlanResourceDetail } from "@kitty/core";
 import { formatMoney, parseMoney, previewSplit } from "@kitty/money";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, Text, useWindowDimensions, View } from "react-native";
@@ -41,11 +41,6 @@ const money: CheckoutMoney = {
   format: (minor, currency) => formatMoney(minor, currency),
   box: inBox,
   split: (totalMinor, participants) => previewSplit(totalMinor, "shares", participants),
-};
-
-const today = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
 const kindOf = (e: unknown) => (e instanceof PlanRequestError ? e.kind : "network");
@@ -111,7 +106,7 @@ export function ListCheckout(props: Props) {
   const room = roomFor(measured || screenSize.width - 2 * AROUND, screenSize.fontScale);
   const [ctx, setCtx] = useState<CheckoutContext | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [draft, setDraft] = useState<CheckoutDraft>(() => newDraft(today()));
+  const [draft, setDraft] = useState<CheckoutDraft>(() => newDraft(accountingDay()));
   const [shop, setShop] = useState<CheckoutReview | null>(submitter.pending);
   const [pending, setPending] = useState(submitter.pending !== null);
   const [error, setError] = useState<string | null>(null);

@@ -1,6 +1,11 @@
 import config from "../app.config";
 import { light } from "../src/theme";
 
+test("0.1.1 installs over the published 0.1.0: the same app, with a higher version code", () => {
+  expect(config.version).toBe("0.1.1");
+  expect(config.android).toMatchObject({ package: "za.kitty.app", versionCode: 2 });
+});
+
 test("Android's date dialog uses Kitty's orange, not the system teal", () => {
   const plugin = config.plugins?.find((p) => Array.isArray(p) && p[0] === "@react-native-community/datetimepicker");
   expect(plugin).toEqual(["@react-native-community/datetimepicker", { android: { datePicker: { colorAccent: { light: light.brand600 } } } }]);

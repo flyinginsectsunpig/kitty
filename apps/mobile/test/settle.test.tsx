@@ -140,6 +140,21 @@ describe("a debt in another currency", () => {
     expect(post.body).toMatchObject({ currency: "EUR", amountMinor: 2000, fxRate: "19.5", paidInGroupCurrency: true });
   });
 
+  test.each([
+    ["2028-02-29T21:59:00Z", "2028-02-29"],
+    ["2028-02-29T22:00:00Z", "2028-03-01"],
+  ])("at %s the rate asked for is the South African day's, %s", async (now, day) => {
+    jest.useFakeTimers({ now: new Date(now), advanceTimers: true });
+    try {
+      const { client, calls } = fakeLedger(groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, euros), [`GET /groups/${G}/fx-rate`]: ecb }));
+      await renderApp(routes, client, `/groups/${G}/settle`);
+      await screen.findByText("1 EUR = 19.1987 ZAR · ECB, 20 Nov 2026");
+      expect(calls.find((c) => c.path === `/groups/${G}/fx-rate`)!.search).toBe(`?currency=EUR&date=${day}`);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test("paying in ZAR at the shown rate sends that rate, so the amount stored is the amount shown", async () => {
     const { client, calls } = fakeLedger(
       groupRoutes({
