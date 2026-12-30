@@ -111,9 +111,7 @@ export async function mapGuest(
  */
 export async function confirmTable(groupId: string, sessionId: string, expectedVersion: number): Promise<Result> {
   if (!isUuid(groupId) || !isUuid(sessionId)) return notFound;
-  // Send the reviewed version before the ledger schema rollout.
-  const route = path(groupId, sessionId);
-  const params = { ...route.params, query: { expectedVersion } } as typeof route.params;
+  const params = { path: { groupId, sessionId }, query: { expectedVersion } };
   const { data, error } = await (await getLedger()).POST("/groups/{groupId}/table-sessions/{sessionId}/confirm", { params });
   if (!error && data?.expenseId) redirect(`/groups/${groupId}`);
   return { session: data ?? null, error: error ? problemCode(error) : null };

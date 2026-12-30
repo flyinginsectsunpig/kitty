@@ -74,13 +74,13 @@ public class TableHubTests(LedgerApiFactory factory)
         await connection.InvokeAsync("JoinSession", s.Id, Ct);
 
         (await host.ClaimAsync(g.Id, s.Id, burger)).EnsureSuccessStatusCode();
-        (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { })).EnsureSuccessStatusCode();
+        (await host.LockAndConfirmAsync(g.Id, s.Id)).EnsureSuccessStatusCode();
 
         var claim = await NextAsync(events);
+        var locked = await NextAsync(events);
         var confirm = await NextAsync(events);
-        Assert.Equal("open", claim.Status);
-        Assert.Equal("confirmed", confirm.Status);
-        Assert.Equal(claim.Version + 1, confirm.Version);
+        Assert.Equal(("open", "locked", "confirmed"), (claim.Status, locked.Status, confirm.Status));
+        Assert.Equal((claim.Version + 1, claim.Version + 2), (locked.Version, confirm.Version));
     }
 
     [Fact]
@@ -143,7 +143,7 @@ public class TableHubTests(LedgerApiFactory factory)
         Assert.True(listen.ExpiresAt <= join.ExpiresAt);
 
         (await host.ClaimAsync(g.Id, s.Id, burger)).EnsureSuccessStatusCode();
-        (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { })).EnsureSuccessStatusCode();
+        (await host.LockAndConfirmAsync(g.Id, s.Id)).EnsureSuccessStatusCode();
 
         var (connection, _) = await ConnectAsync("listen_token=" + Uri.EscapeDataString(listen.Token));
         await using var _ = connection;

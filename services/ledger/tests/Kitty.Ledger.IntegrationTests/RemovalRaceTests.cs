@@ -104,14 +104,14 @@ public class RemovalRaceTests(LedgerApiFactory factory)
     private static async Task OkAsync(HttpResponseMessage r) =>
         Assert.True(r.IsSuccessStatusCode, r.StatusCode + " " + await r.Content.ReadAsStringAsync(Ct));
 
-    /// <summary>A bill Sam hosts without being on it: the coordinator pays and claims everything.</summary>
+    /// <summary>A bill Sam hosts without being on it, locked for review: the coordinator pays and claims everything.</summary>
     private static async Task<TableSessionDto> HostedBySamAsync(Household h)
     {
         var bill = await h.Leaver.CreateSessionAsync(h.G, h.Me);
         var burger = Guid.NewGuid();
         await OkAsync(await h.Leaver.PutItemsAsync(h.G, bill.Id, (burger, "Burger", 20000)));
         await OkAsync(await h.Coordinator.ClaimAsync(h.G, bill.Id, burger));
-        return await h.Coordinator.GetSessionAsync(h.G, bill.Id);
+        return await h.Leaver.LockAsync(h.G, bill.Id);
     }
 
     [Fact]
@@ -125,13 +125,13 @@ public class RemovalRaceTests(LedgerApiFactory factory)
 
         await InOrderAsync(h.G,
             async () => removed = await remove(),
-            async () => confirmed = await h.Leaver.PostJsonAsync($"/groups/{h.G}/table-sessions/{bill.Id}/confirm", new { }));
+            async () => confirmed = await h.Leaver.ConfirmAsync(h.G, bill.Id, bill.Version));
 
         await OkAsync(removed);
         Assert.Equal(HttpStatusCode.NotFound, confirmed.StatusCode);
         Assert.Equal(before, await WrittenAsync(h.G));
         var after = await h.Coordinator.GetSessionAsync(h.G, bill.Id);
-        Assert.Equal(("open", bill.Version, (Guid?)null), (after.Status, after.Version, after.ExpenseId));
+        Assert.Equal(("locked", bill.Version, (Guid?)null), (after.Status, after.Version, after.ExpenseId));
     }
 
     [Fact]
@@ -144,7 +144,7 @@ public class RemovalRaceTests(LedgerApiFactory factory)
         HttpResponseMessage removed = null!, confirmed = null!;
 
         await InOrderAsync(h.G,
-            async () => confirmed = await h.Leaver.PostJsonAsync($"/groups/{h.G}/table-sessions/{bill.Id}/confirm", new { }),
+            async () => confirmed = await h.Leaver.ConfirmAsync(h.G, bill.Id, bill.Version),
             async () => removed = await remove());
 
         await OkAsync(confirmed);

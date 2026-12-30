@@ -35,6 +35,22 @@ public static class TableData
     public static async Task<TableSessionDto> GetSessionAsync(this HttpClient c, Guid groupId, Guid sessionId) =>
         (await c.GetFromJsonAsync<TableSessionDto>($"/groups/{groupId}/table-sessions/{sessionId}", ApiClientExtensions.Json,
             TestContext.Current.CancellationToken))!;
+
+    /// <summary>Locks the bill and returns the split as the host reviews it.</summary>
+    public static async Task<TableSessionDto> LockAsync(this HttpClient host, Guid groupId, Guid sessionId)
+    {
+        var r = await host.PostJsonAsync($"/groups/{groupId}/table-sessions/{sessionId}/lock", new { });
+        r.EnsureSuccessStatusCode();
+        return await r.ReadAsync<TableSessionDto>();
+    }
+
+    public static Task<HttpResponseMessage> ConfirmAsync(this HttpClient host, Guid groupId, Guid sessionId, int? expectedVersion) =>
+        host.PostJsonAsync($"/groups/{groupId}/table-sessions/{sessionId}/confirm"
+            + (expectedVersion is { } v ? $"?expectedVersion={v}" : ""), new { });
+
+    /// <summary>Locks the bill, then confirms exactly the split that came back.</summary>
+    public static async Task<HttpResponseMessage> LockAndConfirmAsync(this HttpClient host, Guid groupId, Guid sessionId) =>
+        await host.ConfirmAsync(groupId, sessionId, (await host.LockAsync(groupId, sessionId)).Version);
 }
 
 [Collection(ApiCollection.Name)]
@@ -160,11 +176,112 @@ public class TableSessionTests(LedgerApiFactory factory)
     [Fact]
     public async Task Non_host_cannot_edit_items_or_confirm()
     {
-        var (_, friend, g, _, _, s) = await TableAsync();
+        var (host, friend, g, _, _, s) = await TableAsync();
         var edit = await friend.PutItemsAsync(g.Id, s.Id, (Burger, "Free burger", 0));
         Assert.Equal(HttpStatusCode.Forbidden, edit.StatusCode);
         Assert.Equal("host_only", await edit.ReadCodeAsync());
-        Assert.Equal(HttpStatusCode.Forbidden, (await friend.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { })).StatusCode);
+        (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
+        var locked = await host.LockAsync(g.Id, s.Id);
+        // Host only comes before the version, so a member learns nothing by guessing one.
+        foreach (var version in new int?[] { null, locked.Version, locked.Version - 1 })
+        {
+            var confirm = await friend.ConfirmAsync(g.Id, s.Id, version);
+            Assert.Equal((HttpStatusCode.Forbidden, "host_only"), (confirm.StatusCode, await confirm.ReadCodeAsync()));
+        }
+
+        (await host.ConfirmAsync(g.Id, s.Id, locked.Version)).EnsureSuccessStatusCode();
+        var retry = await friend.ConfirmAsync(g.Id, s.Id, locked.Version);
+        Assert.Equal((HttpStatusCode.Forbidden, "host_only"), (retry.StatusCode, await retry.ReadCodeAsync()));
+    }
+
+    [Theory]
+    [InlineData("not-a-number")]
+    [InlineData("2147483648")]
+    public async Task Malformed_version_leaves_the_review_intact(string value)
+    {
+        var (host, _, g, _, _, s) = await TableAsync();
+        (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
+        var locked = await host.LockAsync(g.Id, s.Id);
+        var response = await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm?expectedVersion={value}", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        var after = await host.GetSessionAsync(g.Id, s.Id);
+        Assert.Equal(("locked", locked.Version, (Guid?)null), (after.Status, after.Version, after.ExpenseId));
+        (await host.ConfirmAsync(g.Id, s.Id, locked.Version)).EnsureSuccessStatusCode();
+    }
+
+    /// <summary>A refused confirm says why, saves no expense and leaves the bill exactly as it was.</summary>
+    private static async Task RefusedAsync(HttpClient host, Guid groupId, Guid sessionId, int? expectedVersion, string code)
+    {
+        var before = await host.GetSessionAsync(groupId, sessionId);
+        var r = await host.ConfirmAsync(groupId, sessionId, expectedVersion);
+        Assert.Equal((HttpStatusCode.Conflict, code), (r.StatusCode, await r.ReadCodeAsync()));
+
+        var after = await host.GetSessionAsync(groupId, sessionId);
+        Assert.Equal((before.Status, before.Version, (Guid?)null), (after.Status, after.Version, after.ExpenseId));
+        Assert.Empty((await host.GetFromJsonAsync<ExpensePageDto>($"/groups/{groupId}/expenses", ApiClientExtensions.Json,
+            TestContext.Current.CancellationToken))!.Items);
+    }
+
+    [Fact]
+    public async Task Only_a_locked_bill_can_be_confirmed_and_only_with_the_version_reviewed()
+    {
+        var (host, _, g, _, _, s) = await TableAsync();
+        (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
+        var open = await host.GetSessionAsync(g.Id, s.Id);
+        await RefusedAsync(host, g.Id, s.Id, null, "review_required");
+        await RefusedAsync(host, g.Id, s.Id, open.Version, "review_required"); // the exact version, but anyone can still claim
+
+        var locked = await host.LockAsync(g.Id, s.Id);
+        await RefusedAsync(host, g.Id, s.Id, null, "review_required");
+        await RefusedAsync(host, g.Id, s.Id, open.Version, "split_changed");
+        await RefusedAsync(host, g.Id, s.Id, locked.Version + 1, "split_changed");
+
+        Assert.Equal(HttpStatusCode.OK, (await host.ConfirmAsync(g.Id, s.Id, locked.Version)).StatusCode);
+    }
+
+    [Fact]
+    public async Task A_claim_made_between_two_locks_makes_the_first_review_stale()
+    {
+        var (host, friend, g, hostMember, friendMember, s) = await TableAsync();
+        (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
+        (await friend.ClaimAsync(g.Id, s.Id, Salad)).EnsureSuccessStatusCode();
+        (await host.ClaimAsync(g.Id, s.Id, Fries)).EnsureSuccessStatusCode();
+        var reviewed = await host.LockAsync(g.Id, s.Id);
+        Assert.Equal(15000, reviewed.Preview.Single(p => p.Id == hostMember).AmountMinor);
+
+        (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/unlock", new { })).EnsureSuccessStatusCode();
+        (await friend.ClaimAsync(g.Id, s.Id, Fries)).EnsureSuccessStatusCode();
+        await RefusedAsync(host, g.Id, s.Id, reviewed.Version, "review_required");
+        var again = await host.LockAsync(g.Id, s.Id);
+        await RefusedAsync(host, g.Id, s.Id, reviewed.Version, "split_changed");
+
+        var confirmed = await (await host.ConfirmAsync(g.Id, s.Id, again.Version)).ReadAsync<TableSessionDto>();
+        var expense = (await host.GetFromJsonAsync<ExpenseDto>($"/groups/{g.Id}/expenses/{confirmed.ExpenseId}", ApiClientExtensions.Json,
+            TestContext.Current.CancellationToken))!;
+        // What the second lock showed is what was saved.
+        foreach (var member in new[] { hostMember, friendMember })
+            Assert.Equal(again.Preview.Single(p => p.Id == member).AmountMinor, expense.Shares.Single(x => x.MemberId == member).AmountMinor);
+        Assert.Equal(13500, expense.Shares.Single(x => x.MemberId == hostMember).AmountMinor);
+    }
+
+    [Fact]
+    public async Task Locking_a_locked_bill_returns_it_without_changing_the_version()
+    {
+        // How a host reviews a bill that was already locked, for example on another device.
+        var (host, _, g, _, _, s) = await TableAsync();
+        var locked = await host.LockAsync(g.Id, s.Id);
+        var again = await host.LockAsync(g.Id, s.Id);
+        Assert.Equal(("locked", locked.Version), (again.Status, again.Version));
+    }
+
+    [Fact]
+    public async Task A_cancelled_bill_cannot_be_confirmed_even_with_its_version()
+    {
+        var (host, _, g, _, _, s) = await TableAsync();
+        (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
+        await host.LockAsync(g.Id, s.Id);
+        (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/cancel", new { })).EnsureSuccessStatusCode();
+        await RefusedAsync(host, g.Id, s.Id, (await host.GetSessionAsync(g.Id, s.Id)).Version, "session_closed");
     }
 
     [Fact]
@@ -178,7 +295,7 @@ public class TableSessionTests(LedgerApiFactory factory)
         // Fries unclaimed: shared by both.
         using var counter = new ExpenseCounter();
 
-        var confirmed = await (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { })).ReadAsync<TableSessionDto>();
+        var confirmed = await (await host.LockAndConfirmAsync(g.Id, s.Id)).ReadAsync<TableSessionDto>();
         Assert.Equal("confirmed", confirmed.Status);
         Assert.NotNull(confirmed.ExpenseId);
         Assert.Contains((1L, "itemized"), counter.Points); // the dashboard's expenses per day counts table bills too
@@ -202,7 +319,7 @@ public class TableSessionTests(LedgerApiFactory factory)
     {
         var (host, _, g, _, _, s) = await TableAsync(currency);
         (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
-        var r = await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { });
+        var r = await host.LockAndConfirmAsync(g.Id, s.Id);
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         var confirmed = await r.ReadAsync<TableSessionDto>();
         return (await host.GetFromJsonAsync<ExpenseFxDto>($"/groups/{g.Id}/expenses/{confirmed.ExpenseId}", ApiClientExtensions.Json,
@@ -212,7 +329,7 @@ public class TableSessionTests(LedgerApiFactory factory)
     [Fact]
     public async Task Table_confirm_in_foreign_currency_stores_the_rate()
     {
-        // The bill is dated the day the table was opened (today, UTC).
+        // The bill is dated the day the table was opened (today, UTC+2).
         factory.Fx.Set("EUR", "ZAR", DateOnly.FromDateTime(DateTime.UtcNow), 19.1987m);
 
         var expense = await ConfirmedExpenseAsync("EUR");
@@ -239,9 +356,16 @@ public class TableSessionTests(LedgerApiFactory factory)
     {
         var (host, _, g, _, _, s) = await TableAsync();
         (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
-        var first = await (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { })).ReadAsync<TableSessionDto>();
-        var second = await (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { })).ReadAsync<TableSessionDto>();
-        Assert.Equal(first.ExpenseId, second.ExpenseId);
+        var locked = await host.LockAsync(g.Id, s.Id);
+        var first = await (await host.ConfirmAsync(g.Id, s.Id, locked.Version)).ReadAsync<TableSessionDto>();
+        Assert.NotNull(first.ExpenseId);
+        // A retry after a lost answer finds the bill confirmed, whatever version it carries.
+        foreach (var version in new int?[] { locked.Version, locked.Version - 1, first.Version, null })
+        {
+            var again = await host.ConfirmAsync(g.Id, s.Id, version);
+            Assert.Equal(HttpStatusCode.OK, again.StatusCode);
+            Assert.Equal(first.ExpenseId, (await again.ReadAsync<TableSessionDto>()).ExpenseId);
+        }
 
         var page = (await host.GetFromJsonAsync<ExpensePageDto>($"/groups/{g.Id}/expenses", ApiClientExtensions.Json,
             TestContext.Current.CancellationToken))!;
@@ -252,8 +376,11 @@ public class TableSessionTests(LedgerApiFactory factory)
     public async Task Confirm_with_nobody_claiming_returns_400()
     {
         var (host, _, g, _, _, s) = await TableAsync();
-        var r = await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { });
+        var locked = await host.LockAsync(g.Id, s.Id);
+        var r = await host.ConfirmAsync(g.Id, s.Id, locked.Version);
         Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode);
+        var after = await host.GetSessionAsync(g.Id, s.Id);
+        Assert.Equal(("locked", locked.Version, (Guid?)null), (after.Status, after.Version, after.ExpenseId));
     }
 
     [Fact]

@@ -345,9 +345,7 @@ export function useHostBill(initial: TableSession, groupId: string): HostBill {
     });
   const cancel = () => end(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/cancel", path));
   const confirm = async (expectedVersion: number) => {
-    // Ship the reviewed version before the ledger rollout. The current generated client only knows the path.
-    // Remove this type projection when ConfirmTableSession declares expectedVersion in the live schema.
-    const params = { ...path.params, query: { expectedVersion } } as typeof path.params;
+    const params = { ...path.params, query: { expectedVersion } };
     const done = await end(() => ledger.POST("/groups/{groupId}/table-sessions/{sessionId}/confirm", { params }));
     // Never sent again from here: the bill may have changed, or be confirmed already, so show how it is now.
     if (!done) refresh();

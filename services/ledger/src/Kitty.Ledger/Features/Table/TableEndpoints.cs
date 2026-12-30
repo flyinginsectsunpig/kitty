@@ -261,10 +261,11 @@ public static class TableEndpoints
 
     /// <summary>
     /// Turns the session into one itemized expense. Idempotent: confirming again returns the same expense.
-    /// The status update takes the session row lock first, so no claim can land between reading and confirming;
+    /// Only a locked bill still at the version the host reviewed is confirmed, so what they saw is what is saved.
+    /// The status update checks both and takes the session row lock first, so nothing can land between reading and confirming;
     /// any validation failure after it leaves the transaction uncommitted, so the status rolls back.
     /// </summary>
-    private static async Task<IResult> ConfirmAsync(Guid groupId, Guid sessionId, HttpContext http, LedgerDbContext db,
+    private static async Task<IResult> ConfirmAsync(Guid groupId, Guid sessionId, int? expectedVersion, HttpContext http, LedgerDbContext db,
         TableSessionService svc, AuditWriter audit, Outbox outbox, ExpenseRates rates, Notifier notifier, TimeProvider clock,
         CancellationToken ct)
     {
@@ -273,7 +274,7 @@ public static class TableEndpoints
         if (existing is null) return ApiError.NotFound();
         if (existing.HostUserId != caller.User.Id) return HostOnly();
         if (existing.Status == SessionStatus.Confirmed) return Results.Ok(await svc.ToDtoAsync((await svc.LoadAsync(groupId, sessionId, ct))!, Viewer(http), ct));
-        if (existing.Status == SessionStatus.Cancelled) return SessionClosed();
+        if (NotReviewed(existing, expectedVersion) is { } refused) return refused;
 
         // Asked before the transaction, so a slow pulse never holds it open. Pulse down → saved without a rate.
         var groupCurrency = await ExpenseEndpoints.GroupCurrencyAsync(db, groupId, ct);
@@ -285,15 +286,16 @@ public static class TableEndpoints
         if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
         var now = clock.NowMicros();
         var claimed = await db.ReceiptSessions
-            .Where(s => s.Id == sessionId && (s.Status == SessionStatus.Open || s.Status == SessionStatus.Locked))
+            .Where(s => s.Id == sessionId && s.Status == SessionStatus.Locked && s.Version == expectedVersion)
             .ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, SessionStatus.Confirmed).SetProperty(s => s.Version, s => s.Version + 1)
                 .SetProperty(s => s.UpdatedAt, now), ct);
         if (claimed == 0)
         {
-            // Someone else confirmed or cancelled in the meantime.
+            // Confirmed, cancelled, unlocked or changed in the meantime.
             await tx.RollbackAsync(ct);
             var after = (await svc.LoadAsync(groupId, sessionId, ct))!;
-            return after.Status == SessionStatus.Confirmed ? Results.Ok(await svc.ToDtoAsync(after, Viewer(http), ct)) : SessionClosed();
+            if (after.Status == SessionStatus.Confirmed) return Results.Ok(await svc.ToDtoAsync(after, Viewer(http), ct));
+            return NotReviewed(after, expectedVersion) ?? SplitChanged();
         }
 
         var session = (await svc.LoadAsync(groupId, sessionId, ct))!;
@@ -357,6 +359,18 @@ public static class TableEndpoints
     /// <summary>The 409 for an action the session's current state doesn't allow.</summary>
     internal static IResult WrongState(string status) =>
         status is SessionStatus.Confirmed or SessionStatus.Cancelled ? SessionClosed() : SessionLocked();
+
+    /// <summary>Why the split can't be confirmed as reviewed, or null when it is locked at exactly that version.</summary>
+    private static IResult? NotReviewed(ReceiptSession s, int? expectedVersion)
+    {
+        if (s.Status is SessionStatus.Confirmed or SessionStatus.Cancelled) return SessionClosed();
+        if (s.Status != SessionStatus.Locked || expectedVersion is null)
+            return ApiError.Conflict(ErrorCodes.ReviewRequired, "Lock the bill and review the split before confirming it.");
+        return s.Version == expectedVersion ? null : SplitChanged();
+    }
+
+    private static IResult SplitChanged() =>
+        ApiError.Conflict(ErrorCodes.SplitChanged, "The bill changed after this split was reviewed. Review it again before confirming.");
 
     internal static IResult HostOnly() => ApiError.Problem(StatusCodes.Status403Forbidden, ErrorCodes.HostOnly, "Only the person running this table can do that.");
     public static IResult SessionLocked() => ApiError.Conflict(ErrorCodes.SessionLocked, "The host has locked this bill.");

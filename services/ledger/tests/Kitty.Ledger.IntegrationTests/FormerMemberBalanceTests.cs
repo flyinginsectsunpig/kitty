@@ -519,20 +519,21 @@ public class FormerMemberBalanceTests(LedgerApiFactory factory)
         await Ok(c.PutItemsAsync(h.G, paidBySam.Id, (round, "Round", 30000)));
         await Ok(c.ClaimAsync(h.G, paidBySam.Id, round), HttpStatusCode.NoContent);
         await Ok(RemoveSamAsync(h));
+        // Reviewed at the version they are at, so only who is on them stands in the way.
+        var (claimedLocked, paidBySamLocked) = (await c.LockAsync(h.G, claimed.Id), await c.LockAsync(h.G, paidBySam.Id));
         var before = await LedgerAsync(h.G);
 
-        await RefusedAsync(await c.PostJsonAsync($"/groups/{h.G}/table-sessions/{claimed.Id}/confirm", new { }),
-            "this bill can't be split onto them");
-        await RefusedAsync(await c.PostJsonAsync($"/groups/{h.G}/table-sessions/{paidBySam.Id}/confirm", new { }),
-            "cancel the bill and start it again");
+        await RefusedAsync(await c.ConfirmAsync(h.G, claimed.Id, claimedLocked.Version), "this bill can't be split onto them");
+        await RefusedAsync(await c.ConfirmAsync(h.G, paidBySam.Id, paidBySamLocked.Version), "cancel the bill and start it again");
         Assert.Equal(before, await LedgerAsync(h.G));
-        Assert.Equal(("open", (Guid?)null), ((await c.GetSessionAsync(h.G, claimed.Id)).Status, (await c.GetSessionAsync(h.G, claimed.Id)).ExpenseId));
+        Assert.Equal(("locked", (Guid?)null), ((await c.GetSessionAsync(h.G, claimed.Id)).Status, (await c.GetSessionAsync(h.G, claimed.Id)).ExpenseId));
 
         // Replacing what they claimed lets a member claim it, and the bill confirms on current members alone.
         var salad2 = Guid.NewGuid();
+        await Ok(c.PostJsonAsync($"/groups/{h.G}/table-sessions/{claimed.Id}/unlock", new { }));
         await Ok(c.PutItemsAsync(h.G, claimed.Id, (burger, "Burger", 20000), (salad2, "Salad", 20000)));
         await Ok(c.ClaimAsync(h.G, claimed.Id, salad2), HttpStatusCode.NoContent);
-        await Ok(c.PostJsonAsync($"/groups/{h.G}/table-sessions/{claimed.Id}/confirm", new { }));
+        await Ok(c.LockAndConfirmAsync(h.G, claimed.Id));
         var bill = await ExpenseAsync(h, (await c.GetSessionAsync(h.G, claimed.Id)).ExpenseId!.Value);
         Assert.Equal([h.Me], bill.Shares.Select(s => s.MemberId));
         await Ok(c.PostJsonAsync($"/groups/{h.G}/table-sessions/{paidBySam.Id}/cancel", new { }));

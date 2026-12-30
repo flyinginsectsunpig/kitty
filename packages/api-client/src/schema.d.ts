@@ -4098,7 +4098,9 @@ export interface operations {
     };
     ConfirmTableSession: {
         parameters: {
-            query?: never;
+            query?: {
+                expectedVersion?: number;
+            };
             header?: never;
             path: {
                 groupId: string;

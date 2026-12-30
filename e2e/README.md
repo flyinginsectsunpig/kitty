@@ -7,7 +7,7 @@ Journeys played by two people on two phones (separate browser contexts), against
 | --- | --- |
 | `join.spec.ts` | Joining a group by invite link. |
 | `split-and-settle.spec.ts` | An equal split, then Mark as paid squares both phones and shows in Paid; a payment deleted by mistake (after Esc keeps it once) brings the debt back. |
-| `live-table.spec.ts` | Dinner: items claimed live across phones, a tip shared in proportion. The host locks the bill and checks the split before Confirm and split shows; unlocked for a late claim, it's checked again, and exactly that split becomes one expense. Both phones show the same expense and who owes whom. |
+| `live-table.spec.ts` | Dinner: items claimed live across phones, a tip shared in proportion. The host locks the bill and checks the split before Confirm and split shows; unlocked for a late claim, it's checked again, and exactly that split becomes one expense. Both phones show the same expense and who owes whom. With the bill open on two of the host's screens, a split that changed on one is refused on the other, and nothing is saved until the new one is checked. |
 | `change-expense.spec.ts` | Editing and deleting an expense. |
 | `roulette.spec.ts`, `wrapped.spec.ts`, `sign-in*.spec.ts` | "Who pays?", Kitty Wrapped, signing in. |
 | `plan-journeys.spec.ts` | The plans as they're started today, from a group's Plans tab with Kitty's cards: a trip pot (money in from both phones, its holder spends from it, nobody owes); a household's monthly estimated bill (claimed, paid from household money, split by shares and as one's own, its total confirmed, closed); a shared grocery list (adds and ticks reach the other phone, Done shopping counted against a linked budget). |

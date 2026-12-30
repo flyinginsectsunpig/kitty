@@ -269,6 +269,59 @@ public class ReleaseConcurrencyTests(LedgerApiFactory factory)
         Assert.Equal(HttpStatusCode.Created, (await f.Owner.PostJsonAsync(url, body, key)).StatusCode);
     }
 
+    /// <summary>A table bill the owner has claimed in full, locked for review.</summary>
+    private static async Task<TableSessionDto> LockedBillAsync(Flat f)
+    {
+        var bill = await f.Owner.CreateSessionAsync(f.G, f.Me);
+        var burger = Guid.NewGuid();
+        await OkAsync(await f.Owner.PutItemsAsync(f.G, bill.Id, (burger, "Burger", 12000)));
+        await OkAsync(await f.Owner.ClaimAsync(f.G, bill.Id, burger));
+        return await f.Owner.LockAsync(f.G, bill.Id);
+    }
+
+    [Fact]
+    public async Task A_table_bill_confirmed_twice_at_once_is_saved_once_and_both_hear_the_same_expense()
+    {
+        var f = await FlatAsync(factory.NewUser("Owner"));
+        var bill = await LockedBillAsync(f);
+        var before = await WrittenAsync(f.G);
+        HttpResponseMessage first = null!, second = null!;
+
+        // Both passed the version check before either saved, and each has its own request key.
+        await BehindGroupAsync(f.G,
+            async () => first = await f.Owner.ConfirmAsync(f.G, bill.Id, bill.Version),
+            async () => second = await f.Owner.ConfirmAsync(f.G, bill.Id, bill.Version));
+
+        await OkAsync(first);
+        await OkAsync(second);
+        var (one, two) = (await first.ReadAsync<TableSessionDto>(), await second.ReadAsync<TableSessionDto>());
+        Assert.NotNull(one.ExpenseId);
+        Assert.Equal((one.ExpenseId, "confirmed", bill.Version + 1), (two.ExpenseId, two.Status, two.Version));
+        Assert.Equal((before.Expenses + 1, before.Settlements, before.Audit + 2), await WrittenAsync(f.G));
+    }
+
+    [Theory]
+    [InlineData(SessionStatus.Locked, "split_changed")]
+    [InlineData(SessionStatus.Open, "review_required")]
+    [InlineData(SessionStatus.Cancelled, "session_closed")]
+    public async Task A_change_landing_while_a_table_confirm_waits_refuses_it_and_saves_nothing(string status, string code)
+    {
+        var f = await FlatAsync(factory.NewUser("Owner"));
+        var bill = await LockedBillAsync(f);
+        var before = await WrittenAsync(f.G);
+        HttpResponseMessage confirmed = null!;
+
+        // The version still matched when the confirm looked, so only the update itself can catch this.
+        await InOrderAsync(db => db.ReceiptSessions.Where(s => s.Id == bill.Id)
+                .ExecuteUpdateAsync(u => u.SetProperty(s => s.Status, status).SetProperty(s => s.Version, s => s.Version + 1), Ct),
+            commit: true, async () => confirmed = await f.Owner.ConfirmAsync(f.G, bill.Id, bill.Version));
+
+        Assert.Equal((HttpStatusCode.Conflict, code), (confirmed.StatusCode, await confirmed.ReadCodeAsync()));
+        Assert.Equal(before, await WrittenAsync(f.G));
+        var after = await f.Owner.GetSessionAsync(f.G, bill.Id);
+        Assert.Equal((status, bill.Version + 1, (Guid?)null), (after.Status, after.Version, after.ExpenseId));
+    }
+
     [Fact]
     public async Task Someone_removed_while_their_expense_waits_is_not_told_whether_its_id_exists()
     {

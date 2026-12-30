@@ -99,7 +99,7 @@ public class GuestTests(LedgerApiFactory factory)
         var join = await JoinAsync(factory.CreateClient(), s.Id);
         var guest = AsGuest(factory.CreateClient(), join.GuestToken);
         (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
-        (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { })).EnsureSuccessStatusCode();
+        (await host.LockAndConfirmAsync(g.Id, s.Id)).EnsureSuccessStatusCode();
 
         Assert.Equal(HttpStatusCode.NotFound, (await guest.GetAsync($"/guest/table-sessions/{s.Id}", Ct)).StatusCode);
     }
@@ -188,13 +188,45 @@ public class GuestTests(LedgerApiFactory factory)
         (await guest.PutAsync($"/guest/table-sessions/{s.Id}/items/{Salad}/claim", null, Ct)).EnsureSuccessStatusCode();
         (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
 
-        var unmapped = await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { });
+        var locked = await host.LockAsync(g.Id, s.Id);
+        var unmapped = await host.ConfirmAsync(g.Id, s.Id, locked.Version);
         Assert.Equal("guests_unmapped", await unmapped.ReadCodeAsync());
 
-        (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/guests/{join.GuestId}/map", new { memberId = gran.Id })).EnsureSuccessStatusCode();
-        var confirmed = await (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/confirm", new { })).ReadAsync<TableSessionDto>();
+        var mapped = await (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/guests/{join.GuestId}/map", new { memberId = gran.Id }))
+            .ReadAsync<TableSessionDto>();
+        var confirmed = await (await host.ConfirmAsync(g.Id, s.Id, mapped.Version)).ReadAsync<TableSessionDto>();
         var expense = (await host.GetFromJsonAsync<ExpenseDto>($"/groups/{g.Id}/expenses/{confirmed.ExpenseId}", ApiClientExtensions.Json, Ct))!;
         Assert.Equal(8000, expense.Shares.Single(x => x.MemberId == gran.Id).AmountMinor);
+    }
+
+    [Fact]
+    public async Task Matching_a_guest_to_someone_else_makes_the_reviewed_split_stale()
+    {
+        var (host, g, _, s) = await TableAsync();
+        var gran = await host.AddPlaceholderAsync(g.Id, "Gran");
+        var joe = await host.AddPlaceholderAsync(g.Id, "Joe");
+        var join = await JoinAsync(factory.CreateClient(), s.Id);
+        var guest = AsGuest(factory.CreateClient(), join.GuestToken);
+        (await guest.PutAsync($"/guest/table-sessions/{s.Id}/items/{Salad}/claim", null, Ct)).EnsureSuccessStatusCode();
+        (await host.ClaimAsync(g.Id, s.Id, Burger)).EnsureSuccessStatusCode();
+        await host.LockAsync(g.Id, s.Id);
+        async Task<TableSessionDto> MatchAsync(Guid memberId) =>
+            await (await host.PostJsonAsync($"/groups/{g.Id}/table-sessions/{s.Id}/guests/{join.GuestId}/map", new { memberId })).ReadAsync<TableSessionDto>();
+
+        // The bill stays locked throughout, so only the version tells the two splits apart.
+        var reviewed = await MatchAsync(gran.Id);
+        var current = await MatchAsync(joe.Id);
+        var stale = await host.ConfirmAsync(g.Id, s.Id, reviewed.Version);
+        Assert.Equal((HttpStatusCode.Conflict, "split_changed"), (stale.StatusCode, await stale.ReadCodeAsync()));
+        var refused = await host.GetSessionAsync(g.Id, s.Id);
+        Assert.Equal(("locked", current.Version, (Guid?)null), (refused.Status, refused.Version, refused.ExpenseId));
+
+        var confirmed = await (await host.ConfirmAsync(g.Id, s.Id, current.Version)).ReadAsync<TableSessionDto>();
+        var page = (await host.GetFromJsonAsync<ExpensePageDto>($"/groups/{g.Id}/expenses", ApiClientExtensions.Json, Ct))!;
+        Assert.Single(page.Items);
+        var expense = (await host.GetFromJsonAsync<ExpenseDto>($"/groups/{g.Id}/expenses/{confirmed.ExpenseId}", ApiClientExtensions.Json, Ct))!;
+        Assert.Equal(8000, expense.Shares.Single(x => x.MemberId == joe.Id).AmountMinor);
+        Assert.DoesNotContain(expense.Shares, x => x.MemberId == gran.Id);
     }
 
     [Fact]
