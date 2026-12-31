@@ -8,9 +8,12 @@ const refreshSession = auth(() => undefined);
 /** The companion site serves only what companionRoute names; the rest is turned away here, before a page or an action runs. */
 export default function proxy(...args: Parameters<typeof refreshSession>) {
   const [request] = args;
+  const route = companionRoute(request.method, request.nextUrl.pathname);
+  // A poll can finish after sign-out. Its Set-Cookie would sign the browser back in.
+  // Both modes authenticate these requests in lib/table.ts without rewriting the session.
+  if (route.kind === "tableRequest") return NextResponse.next();
   if (fullWeb()) return refreshSession(...args);
 
-  const route = companionRoute(request.method, request.nextUrl.pathname);
   switch (route.kind) {
     case "session":
       return refreshSession(...args);

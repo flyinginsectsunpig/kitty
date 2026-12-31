@@ -134,7 +134,9 @@ test("a guest scans the QR code and a member signs in, and each sees the other's
     await member.getByRole("button", { name: "Sign in" }).click();
     await signInToKeycloak(member, thandi);
     await expect(member.getByText(`Claiming as ${thandi.displayName}.`)).toBeVisible();
-    await memberReady;
+    // A late polling response must never restore the session cookie after sign-out.
+    const state = await memberReady;
+    expect((await state.headerValues("set-cookie")).some((h) => h.includes("authjs.session-token"))).toBe(false);
 
     // Neither page is reloaded from here on.
     await itemRow(guest, "Salad").getByRole("button").click();

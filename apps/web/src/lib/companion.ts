@@ -19,6 +19,8 @@ export type CompanionRoute =
   | { kind: "public" }
   /** A table: Auth.js runs first, so a member's sign-in is refreshed. */
   | { kind: "session" }
+  /** Table handlers check access themselves. Never renew a cookie on a background response. */
+  | { kind: "tableRequest" }
   | { kind: "redirect"; to: string }
   | { kind: "missing" }
   | { kind: "refuse"; status: 403 | 405 };
@@ -44,7 +46,8 @@ export function companionRoute(method: string, pathname: string): CompanionRoute
   const takesPost = table || path === "/sign-in" || path === "/wrapped/card";
   if (method !== "GET" && method !== "HEAD" && !(method === "POST" && takesPost)) return { kind: "refuse", status: 405 };
 
-  if (table || TABLE_READ.test(path)) return { kind: "session" };
+  if (table && method === "GET") return { kind: "session" };
+  if (table || TABLE_READ.test(path)) return { kind: "tableRequest" };
   if (PAGES.has(path) || INVITE.test(path) || DRAFT.test(path) || path.startsWith("/_next/")) return { kind: "public" };
   if (under(path, "/groups")) {
     const id = path.split("/")[2];

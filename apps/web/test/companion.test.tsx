@@ -147,7 +147,11 @@ describe("which addresses are served", () => {
     expect(companionRoute("HEAD", path)).toEqual({ kind: "public" });
   });
 
-  test.each([`/t/${S}`, `/t/${S}/`, `/t/${S}/state`, `/t/${S}/listen-token`])("%s has its session refreshed", (path) => {
+  test.each([`/t/${S}/state`, `/t/${S}/listen-token`])("%s cannot renew a signed-out session", (path) => {
+    expect(companionRoute("GET", path)).toEqual({ kind: "tableRequest" });
+  });
+
+  test.each([`/t/${S}`, `/t/${S}/`])("%s has its session refreshed", (path) => {
     expect(companionRoute("GET", path)).toEqual({ kind: "session" });
   });
 
@@ -187,9 +191,11 @@ describe("the proxy", () => {
     expect(site.refresh).not.toHaveBeenCalled();
   });
 
-  test("a table has its session refreshed, for reading and for claiming", async () => {
+  test("only the initial table page renews the session", async () => {
     expect((await ask(`/t/${S}?g=${G}`)).headers.get("x-session")).toBe("refreshed");
-    expect((await ask(`/t/${S}?g=${G}`, { method: "POST", headers: { "Next-Action": "abc" } })).headers.get("x-session")).toBe("refreshed");
+    expect((await ask(`/t/${S}?g=${G}`, { method: "POST", headers: { "Next-Action": "abc" } })).headers.get("x-session")).toBeNull();
+    expect((await ask(`/t/${S}/state`)).headers.get("x-session")).toBeNull();
+    expect((await ask(`/t/${S}/listen-token`)).headers.get("x-session")).toBeNull();
   });
 
   test("an old page goes to the app's page on this site, without what was in its query", async () => {
