@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { expectHero, groupWithTwo } from "../support/group";
 import { zar } from "../support/money";
 import { act, choose, fact, latest, literal, openPlan, openPlans, startPlan, today } from "../support/plans";
@@ -93,7 +93,13 @@ test("a household's monthly estimate: claimed, paid three ways, its total confir
   await expect(fact(thandi.page, bill, "Repeats")).toHaveText("Every month");
 
   // Sipho says he'll handle it: nothing is paid by claiming.
-  await openPlan(sipho.page, groupId, bill);
+  // The scheduler may already have added next month's bill under the same name.
+  const occurrence = new URL(thandi.page.url()).searchParams.get("plan");
+  expect(occurrence).toBeTruthy();
+  const currentBill = (page: Page) => page.locator(`a[data-plan="${occurrence}"]`);
+  await openPlans(sipho.page, groupId);
+  await currentBill(sipho.page).filter({ hasText: bill }).click();
+  await expect(sipho.page.getByRole("heading", { level: 2, name: bill })).toBeVisible();
   await act(sipho.page, "Handling and invoices", {
     button: "I'll handle it",
     said: [`You'll handle ${bill}`, "Claiming doesn't pay it. Nothing is paid or recorded, and nobody owes anything."],
@@ -154,7 +160,7 @@ test("a household's monthly estimate: claimed, paid three ways, its total confir
   const address = sipho.page.url();
   await openPlans(thandi.page, groupId);
   await expect(thandi.page.getByRole("button", { name: "Start a plan" })).toBeVisible();
-  await expect(thandi.page.getByRole("link", { name: new RegExp(bill) })).toHaveCount(0);
+  await expect(currentBill(thandi.page)).toHaveCount(0);
   await thandi.page.goto(address);
   await expect(fact(thandi.page, bill, "Handled by")).toHaveText(s);
   await expect(fact(thandi.page, bill, "Amount")).toHaveText(zar(131240));
