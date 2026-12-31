@@ -1,5 +1,6 @@
 import NextAuth from "next-auth";
 import Keycloak from "next-auth/providers/keycloak";
+import { fullWeb } from "@/lib/companion";
 import { refreshAccessToken, type AuthToken } from "./refresh";
 
 declare module "next-auth" {
@@ -16,7 +17,8 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
   providers: [Keycloak],
   session: { strategy: "jwt" },
   trustHost: true,
-  pages: { signIn: "/" },
+  // The companion site's front page has no sign-in: its own page takes people back to their table when one fails.
+  pages: fullWeb() ? { signIn: "/" } : { signIn: "/sign-in", error: "/sign-in" },
   callbacks: {
     async jwt({ token, account }) {
       if (account) {

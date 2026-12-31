@@ -1,14 +1,28 @@
 import "server-only";
 import { getToken } from "next-auth/jwt";
 import { headers } from "next/headers";
+import { fullWeb } from "@/lib/companion";
 import { refreshAccessToken, type AuthToken } from "./refresh";
 
 /**
- * The caller's Keycloak access token, read from the encrypted session cookie on the server.
+ * The caller's Keycloak access token, for the full website. On the companion site it's always null, so nothing
+ * retired reads or changes a member's data, however its server action was reached.
+ */
+export async function getAccessToken(): Promise<string | null> {
+  return fullWeb() ? readAccessToken() : null;
+}
+
+/** The caller's token for a table they were sent to by its QR code, on either site. Only lib/table.ts may use it. */
+export async function getTableAccessToken(): Promise<string | null> {
+  return readAccessToken();
+}
+
+/**
+ * Read from the encrypted session cookie on the server.
  * The proxy refreshes and re-saves the cookie; if this request still carries an expiring token
  * we refresh in memory too, so the ledger call never goes out with a dead token.
  */
-export async function getAccessToken(): Promise<string | null> {
+async function readAccessToken(): Promise<string | null> {
   const secret = process.env.AUTH_SECRET;
   if (!secret) throw new Error("AUTH_SECRET must be set.");
 

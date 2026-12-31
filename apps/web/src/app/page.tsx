@@ -1,10 +1,20 @@
 import { redirect } from "next/navigation";
+import { Landing, onAndroid } from "@/components/Companion";
 import { PlainPage } from "@/components/frame/PlainPage";
 import { auth, signIn } from "@/auth/config";
+import { fullWeb, sharedLink } from "@/lib/companion";
 import { safeNext } from "@kitty/core";
 
 export default async function Home({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  const target = safeNext((await searchParams).next);
+  const { next } = await searchParams;
+  if (!fullWeb()) {
+    // An old sign-in address, from before the companion site: straight on to what it was for.
+    const shared = sharedLink(next);
+    if (shared) redirect(shared);
+    return <Landing android={await onAndroid()} />;
+  }
+
+  const target = safeNext(next);
   const session = await auth();
   if (session && !session.error) redirect(target);
 
