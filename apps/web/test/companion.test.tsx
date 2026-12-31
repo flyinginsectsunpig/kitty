@@ -1,3 +1,4 @@
+import { parseFragment, type DefaultTreeAdapterMap } from "parse5";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { NextRequest } from "next/server";
@@ -121,7 +122,18 @@ afterEach(() => {
 /** A page as the server sends it, with its async parts done. */
 const draw = async (node: ReactNode) => new Response(await renderToReadableStream(node)).text();
 const decode = (s: string) => s.replace(/&#x27;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
-const words = (markup: string) => decode(markup.replace(/<script[\s\S]*?<\/script>/g, "").replace(/<!--[\s\S]*?-->/g, "").replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+function words(markup: string): string {
+  const text: string[] = [];
+  function visit(node: DefaultTreeAdapterMap["node"]) {
+    if ("tagName" in node && node.tagName === "script") return;
+    if ("value" in node) text.push(node.value);
+    if ("tagName" in node) text.push(" ");
+    if ("childNodes" in node) node.childNodes.forEach(visit);
+    if ("tagName" in node) text.push(" ");
+  }
+  visit(parseFragment(markup));
+  return text.join("").replace(/\s+/g, " ").trim();
+}
 const title = (markup: string) => words(/<h1[^>]*>([\s\S]*?)<\/h1>/.exec(markup)?.[1] ?? "");
 const links = (markup: string) => Object.fromEntries([...markup.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map((m) => [words(m[2]!), decode(/href="([^"]*)"/.exec(m[1]!)?.[1] ?? "")]));
 const search = <T extends object>(value: T) => Promise.resolve(value);
