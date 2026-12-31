@@ -1,3 +1,4 @@
+import type { LedgerProblem } from "@kitty/api-client";
 import { accountingDay, allocateCovers, coverLines, coverNote, describeRate, draftMoney, errorMessage, type OpenItem, dayMonth, type Transfer } from "@kitty/core";
 import { convertMinor, formatMoney, parseRate } from "@kitty/money";
 import { randomUUID } from "expo-crypto";
@@ -19,6 +20,10 @@ import { Folding, PaidStamp } from "./Stamp";
 
 const FACE = 40;
 
+/** What the ledger answers when something was recorded since the card was loaded: the balances, or this very payment. */
+const OUTDATED = ["suggestion_changed", "already_exists"] as const;
+export type OutdatedCode = (typeof OUTDATED)[number];
+
 type Props = {
   transfer: Transfer;
   /** Goes up when the page has loaded again: what's open is fetched again, and what was ticked and typed stays. */
@@ -27,6 +32,8 @@ type Props = {
   remind: boolean;
   /** It's been saved. */
   onPaid: (settlementId: string) => void;
+  /** The ledger didn't record it, because the balances it came from are out of date. */
+  onOutdated: (code: OutdatedCode) => void;
   /** It's been paid, and is being stamped: nothing on it can be pressed. Then it folds away. */
   stamped: boolean;
   onGone: () => void;
@@ -34,7 +41,7 @@ type Props = {
 };
 
 /** One payment that would settle a debt: who pays whom, how, what it covers, and "Mark as paid". */
-export function TransferCard({ transfer: t, reloads, remind, onPaid, stamped, onGone, reduceMotion }: Props) {
+export function TransferCard({ transfer: t, reloads, remind, onPaid, onOutdated, stamped, onGone, reduceMotion }: Props) {
   const styles = useStyles();
   const c = useColors();
   const ledger = useLedger();
@@ -55,23 +62,22 @@ export function TransferCard({ transfer: t, reloads, remind, onPaid, stamped, on
   const fxRate = typed ? (parseRate(typed) ?? typed) : foreign && inGroupCurrency ? ecb?.rate : undefined;
   const { items, ticked, setTicked } = useOpenItems(t, reloads, stamped);
   const covers = useMemo(() => allocateCovers(items, ticked, t.amountMinor).covers, [items, ticked, t.amountMinor]);
-  const pay = useAction(
-    useCallback(
-      (key: string) =>
-        ledger.POST("/groups/{groupId}/settlements", {
-          params: { path: { groupId: group.id } },
-          body: {
-            id, fromMemberId: t.fromMemberId, toMemberId: t.toMemberId, currency: t.currency, amountMinor: t.amountMinor,
-            ...(fxRate ? { fxRate } : {}),
-            paidInGroupCurrency: foreign && inGroupCurrency,
-            // Nothing ticked: a payment not tied to an item, as before.
-            ...(covers.length > 0 ? { covers } : {}),
-          },
-          headers: { "Idempotency-Key": key },
-        }),
-      [ledger, group.id, id, t, fxRate, foreign, inGroupCurrency, covers],
-    ),
-  );
+  const body = {
+    id, fromMemberId: t.fromMemberId, toMemberId: t.toMemberId, currency: t.currency, amountMinor: t.amountMinor,
+    ...(fxRate ? { fxRate } : {}),
+    paidInGroupCurrency: foreign && inGroupCurrency,
+    // Nothing ticked: a payment not tied to an item, as before.
+    ...(covers.length > 0 ? { covers } : {}),
+    // The ledger records it only while this is still what it suggests, so two people can't both mark it as paid.
+    ...(t.suggestionVersion ? { suggestionVersion: t.suggestionVersion } : {}),
+  };
+  const refusal = useRef<string | undefined>(undefined); // the last answer's problem code
+  const pay = useAction(async (key: string) => {
+    refusal.current = undefined;
+    const result = await ledger.POST("/groups/{groupId}/settlements", { params: { path: { groupId: group.id } }, body, headers: { "Idempotency-Key": key } });
+    refusal.current = (result.error as LedgerProblem | undefined)?.code;
+    return result;
+  });
   useEffect(() => {
     if (pay.error === errorMessage("fx_rate_required")) setNeedsRate(true);
   }, [pay.error]);
@@ -81,8 +87,20 @@ export function TransferCard({ transfer: t, reloads, remind, onPaid, stamped, on
   const details = group.members.find((m) => m.id === t.toMemberId)?.paymentDetails ?? null;
 
   const [folding, setFolding] = useState(false);
-  const told = useRef(onPaid); // the page may have changed by the time the payment is saved
-  told.current = onPaid;
+  const told = useRef({ onPaid, onOutdated }); // the page may have changed by the time the payment is saved
+  told.current = { onPaid, onOutdated };
+  const sent = useRef<string | null>(null);
+  const markPaid = async () => {
+    // Retried after no answer, the same request replays under its key. One changed since (a tick, newer balances) needs a
+    // new key; its id stays, so if the first did get through the ledger says so instead of recording another.
+    const request = JSON.stringify(body);
+    if (sent.current !== null && sent.current !== request) pay.renew();
+    sent.current = request;
+    const r = await pay.run();
+    if (r.ok) return told.current.onPaid(id);
+    const outdated = OUTDATED.find((code) => code === refusal.current);
+    if (outdated) told.current.onOutdated(outdated);
+  };
 
   return (
     <Folding folding={folding} onFolded={onGone}>
@@ -116,7 +134,7 @@ export function TransferCard({ transfer: t, reloads, remind, onPaid, stamped, on
             )}
             {items.length > 0 && <CoversPicker items={items} ticked={ticked} onTicked={setTicked} covers={covers} currency={t.currency} />}
             <ErrorBanner message={pay.error} />
-            <Button title="Mark as paid" variant={mine ? "primary" : "secondary"} busy={pay.busy} onPress={() => void pay.run().then((r) => r.ok && told.current(id))} />
+            <Button title="Mark as paid" variant={mine ? "primary" : "secondary"} busy={pay.busy} onPress={() => void markPaid()} />
             {remind && <Remind memberId={t.fromMemberId} />}
           </View>
           {stamped && <PaidStamp reduceMotion={reduceMotion} onDone={() => (reduceMotion ? onGone() : setFolding(true))} />}

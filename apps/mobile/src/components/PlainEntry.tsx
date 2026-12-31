@@ -168,9 +168,10 @@ export function PlainEntry({
     useCallback(
       (key: string) =>
         // The settlement id is the request's key, as for an expense: a retry replays instead of paying twice.
+        // Manual: what the person said they paid, not a suggestion, so it may repeat an earlier payment.
         ledger.POST("/groups/{groupId}/settlements", {
           params: { path: { groupId: draft!.groupId! } },
-          body: toSettlementWriteDto(draft!, key),
+          body: { ...toSettlementWriteDto(draft!, key), manual: true },
           headers: { "Idempotency-Key": key },
         }),
       [ledger, draft],

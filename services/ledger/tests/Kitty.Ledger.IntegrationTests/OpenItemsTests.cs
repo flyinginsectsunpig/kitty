@@ -69,6 +69,24 @@ public class OpenItemsTests(LedgerApiFactory factory)
     }
 
     [Fact]
+    public async Task Two_payments_at_once_cant_both_cover_the_same_item()
+    {
+        var (c, g, me, joe, uber) = await FlatAsync();
+        Task<HttpResponseMessage> PayAsync() => c.PostJsonAsync($"/groups/{g}/settlements", new
+        {
+            id = Guid.NewGuid(), fromMemberId = me, toMemberId = joe, currency = "ZAR", amountMinor = 2500, manual = true,
+            covers = new[] { new { expenseId = uber, amountMinor = 2500 } },
+        });
+        HttpResponseMessage first = null!, second = null!;
+
+        await factory.QueueBehindGroupAsync(g, async () => first = await PayAsync(), async () => second = await PayAsync());
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal((HttpStatusCode.BadRequest, "cover_invalid"), (second.StatusCode, await second.ReadCodeAsync()));
+        Assert.Equal(MoneyDto.Of(9500), (await ZarAsync(c, g, me, joe)).FromOwesTotal);
+    }
+
+    [Fact]
     public async Task Both_directions_are_listed()
     {
         var (c, g, me, joe, _) = await FlatAsync();

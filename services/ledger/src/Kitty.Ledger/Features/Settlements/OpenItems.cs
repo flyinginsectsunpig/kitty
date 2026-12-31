@@ -35,8 +35,9 @@ public static class OpenItems
 
     /// <summary>
     /// How much each cover really counts, taking the payments in the order they were recorded: never more than was still
-    /// owed on the item between that pair. A race can over-cover an item; the later cover is clamped. A cover on a deleted
-    /// expense, or on one whose currency has since been edited away from the payment's, counts nothing.
+    /// owed on the item between that pair. An edited share, or a race before covers were checked under the group lock, can
+    /// leave an item over-covered; the later cover is clamped. A cover on a deleted expense, or on one whose currency has
+    /// since been edited away from the payment's, counts nothing.
     /// </summary>
     public static Dictionary<(Guid SettlementId, Guid ExpenseId), long> Effective(List<Expense> expenses, List<Settlement> liveSettlements)
     {

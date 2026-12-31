@@ -2,12 +2,16 @@ using Kitty.Ledger.Data;
 using Kitty.Ledger.Domain;
 using Kitty.Ledger.Domain.Balances;
 using Kitty.Ledger.Domain.Splits;
+using Kitty.Ledger.Features.Settlements;
 using Microsoft.EntityFrameworkCore;
 
 namespace Kitty.Ledger.Features.Balances;
 
 public sealed record MemberNetDto(Guid MemberId, long NetMinor);
-public sealed record TransferDto(Guid FromMemberId, Guid ToMemberId, long AmountMinor);
+/// <summary>
+/// SuggestionVersion: opaque; send it back when marking this payment as paid. Null on converted transfers, which can't be paid.
+/// </summary>
+public sealed record TransferDto(Guid FromMemberId, Guid ToMemberId, long AmountMinor, string? SuggestionVersion = null);
 public sealed record CurrencyBalanceDto(string Currency, IReadOnlyList<MemberNetDto> Members, IReadOnlyList<TransferDto> Transfers);
 /// <summary>
 /// Everyone's net in the group's currency, from each row's stored rate. ExcludedCount: foreign rows with no rate yet.
@@ -25,16 +29,20 @@ public static class BalanceEndpoints
 
     private static async Task<IResult> GetAsync(Guid groupId, LedgerDbContext db, CancellationToken ct)
     {
+        // One snapshot, so each suggestion's version is of the very rows its amount came from.
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct);
         var rows = await BalanceQueries.LoadAsync(db, groupId, ct);
-        var nets = rows.NetByCurrency();
+        var basis = await SuggestionBasis.LoadAsync(db, groupId, ct);
         var memberIds = MemberOrder.Sort(await db.Members.Where(m => m.GroupId == groupId).Select(m => m.Id).ToListAsync(ct));
+        var groupCurrency = (await db.Groups.Where(g => g.Id == groupId).Select(g => g.BaseCurrency).SingleAsync(ct)).Trim();
+        await tx.CommitAsync(ct);
 
+        var nets = rows.NetByCurrency();
         var currencies = nets.OrderBy(kv => kv.Key, StringComparer.Ordinal).Select(kv => new CurrencyBalanceDto(
             kv.Key,
             memberIds.Select(id => new MemberNetDto(id, kv.Value.GetValueOrDefault(id))).ToList(),
-            Transfers(kv.Value))).ToList();
+            SuggestionBasis.Transfers(groupId, kv.Key, kv.Value, basis[kv.Key]))).ToList();
 
-        var groupCurrency = (await db.Groups.Where(g => g.Id == groupId).Select(g => g.BaseCurrency).SingleAsync(ct)).Trim();
         var everyoneSquare = nets.Values.All(n => n.Values.All(v => v == 0));
         var onlyGroupCurrency = nets.Keys.All(c => c == groupCurrency);
         ConvertedBalanceDto? converted = null;
@@ -43,14 +51,11 @@ public static class BalanceEndpoints
             var (convertedNets, excluded) = rows.Converted(groupCurrency);
             converted = new ConvertedBalanceDto(groupCurrency,
                 memberIds.Select(id => new MemberNetDto(id, convertedNets.GetValueOrDefault(id))).ToList(),
-                Transfers(convertedNets), excluded);
+                DebtSimplifier.Simplify(convertedNets).Select(t => new TransferDto(t.From, t.To, t.Minor)).ToList(), excluded);
         }
 
         return Results.Ok(new BalancesDto(currencies, converted));
     }
-
-    private static List<TransferDto> Transfers(IReadOnlyDictionary<Guid, long> nets) =>
-        DebtSimplifier.Simplify(nets).Select(t => new TransferDto(t.From, t.To, t.Minor)).ToList();
 }
 
 /// <summary>A group's non-deleted expenses and settlements, as balances need them.</summary>

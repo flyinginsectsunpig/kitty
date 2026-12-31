@@ -6849,6 +6849,18 @@
             "items": {
               "$ref": "#/components/schemas/CoverDto"
             }
+          },
+          "suggestionVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "manual": {
+            "type": [
+              "null",
+              "boolean"
+            ]
           }
         }
       },
@@ -7403,6 +7415,12 @@
           "amountMinor": {
             "type": "integer",
             "format": "int64"
+          },
+          "suggestionVersion": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
