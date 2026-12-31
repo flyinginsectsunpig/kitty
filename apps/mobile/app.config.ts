@@ -23,14 +23,14 @@ const config: ExpoConfig = {
   name: "Kitty",
   slug: "kitty",
   scheme: "kitty",
-  version: "0.1.1",
+  version: "0.1.2",
   orientation: "portrait",
   userInterfaceStyle: "automatic",
   // The cat hugging a coin, from the shared iconBack and iconFront artwork.
   icon: "./assets/icon/icon.png",
   android: {
     package: "za.kitty.app",
-    versionCode: 2, // one more for every release, or phones refuse the update
+    versionCode: 3, // one more for every release, or phones refuse the update
     adaptiveIcon: {
       foregroundImage: "./assets/icon/adaptive-foreground.png",
       monochromeImage: "./assets/icon/adaptive-monochrome.png",
