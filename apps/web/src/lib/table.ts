@@ -2,15 +2,16 @@ import "server-only";
 import {
   createAnonymousLedgerClient,
   createGuestLedgerClient,
+  createLedgerClient,
   type LedgerClient,
   type ListenTokenDto,
   type TableSessionDto,
 } from "@kitty/api-client";
 import { cookies, headers } from "next/headers";
-import { getAccessToken } from "@/auth/token";
+import { getTableAccessToken } from "@/auth/token";
 import { forwardedFor } from "./client-ip";
 import { isUuid } from "@kitty/core";
-import { getLedger, problemCode } from "./ledger";
+import { problemCode } from "./ledger";
 
 /** A way into one table: as a signed-in member of its group, or as a guest holding that table's cookie. */
 type Access = { kind: "member"; ledger: LedgerClient; groupId: string } | { kind: "guest"; ledger: LedgerClient };
@@ -43,7 +44,8 @@ export function tableLink(sessionId: string, groupId: string): string {
 
 async function accessOptions(sessionId: string, groupId: string | null): Promise<Access[]> {
   const options: Access[] = [];
-  if (isUuid(groupId) && (await getAccessToken())) options.push({ kind: "member", ledger: await getLedger(), groupId });
+  const token = isUuid(groupId) ? await getTableAccessToken() : null;
+  if (groupId && token) options.push({ kind: "member", ledger: createLedgerClient(ledgerUrl(), async () => token), groupId });
   const guestToken = (await cookies()).get(guestCookie(sessionId))?.value;
   if (guestToken) options.push({ kind: "guest", ledger: createGuestLedgerClient(ledgerUrl(), guestToken) });
   return options;

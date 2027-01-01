@@ -152,4 +152,37 @@ public class SettlementFxTests(LedgerApiFactory factory)
         var balances = (await owner.GetFromJsonAsync<BalancesDto>($"/groups/{g}/balances", ApiClientExtensions.Json, Ct))!;
         Assert.All(balances.Currencies.Single(c => c.Currency == "EUR").Members, m => Assert.Equal(0, m.NetMinor));
     }
+
+    [Fact]
+    public async Task A_foreign_suggestion_outlives_a_change_in_another_currency_and_is_paid_once()
+    {
+        factory.Fx.Set("EUR", "ZAR", new DateOnly(2026, 11, 15), 19.1987m);
+        var (owner, g, me, gran) = await GroupAsync();
+        await owner.AddEqualAsync(g, 4000, me, [me, gran], currency: "EUR"); // Gran owes me EUR 20.00
+        var suggested = await owner.SuggestedAsync(g, "EUR");
+        await owner.AddEqualAsync(g, 1000, me, [me, gran]);
+        Task<HttpResponseMessage> PayAsync() => owner.PostJsonAsync($"/groups/{g}/settlements", new
+        {
+            id = Guid.NewGuid(), fromMemberId = gran, toMemberId = me, currency = "EUR", amountMinor = suggested.AmountMinor,
+            fxRate = "19.5", paidInGroupCurrency = true, suggestionVersion = suggested.SuggestionVersion,
+        });
+
+        Assert.Equal(39000, (await CreatedAsync(await PayAsync())).ConvertedAmountMinor);
+        var again = await PayAsync();
+
+        Assert.Equal((HttpStatusCode.Conflict, "suggestion_changed"), (again.StatusCode, await again.ReadCodeAsync()));
+    }
+
+    [Fact]
+    public async Task Converted_transfers_have_no_version_because_they_cant_be_paid()
+    {
+        factory.Fx.Set("EUR", "ZAR", new DateOnly(2026, 11, 15), 19.1987m);
+        var (owner, g, me, gran) = await GroupAsync();
+        await owner.AddEqualAsync(g, 4000, me, [me, gran], currency: "EUR");
+
+        var balances = await owner.VersionedBalancesAsync(g);
+
+        Assert.NotNull(Assert.Single(Assert.Single(balances.Currencies).Transfers).SuggestionVersion);
+        Assert.Null(Assert.Single(balances.Converted!.Transfers).SuggestionVersion);
+    }
 }

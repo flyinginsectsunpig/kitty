@@ -3,6 +3,8 @@
 import type { TableSessionDto } from "@kitty/api-client";
 import { redirect } from "next/navigation";
 import { isUuid } from "@kitty/core";
+import { signIn } from "@/auth/config";
+import { tablePath } from "@/lib/companion";
 import { joinAsGuest, loadTable, setClaim } from "@/lib/table";
 
 /**
@@ -28,4 +30,13 @@ export async function joinTable(form: FormData) {
   const back = `/t/${sessionId}${isUuid(groupId) ? `?g=${groupId}` : ""}`;
   const error = await joinAsGuest(sessionId, String(form.get("displayName") ?? "").trim());
   redirect(error ? `${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(error)}` : back);
+}
+
+/** Signs a member of the group in and brings them back to this table: the only place the companion site signs anyone in. */
+export async function signInAtTable(form: FormData) {
+  const sessionId = String(form.get("sessionId") ?? "");
+  const groupId = String(form.get("groupId") ?? "");
+  if (!isUuid(sessionId) || !isUuid(groupId)) redirect("/");
+
+  await signIn("keycloak", { redirectTo: tablePath(sessionId, groupId) });
 }

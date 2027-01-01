@@ -21,9 +21,12 @@ namespace Kitty.Ledger.Features.Settlements;
 /// <summary>
 /// FxRate: typed by a person (omit to use the ECB rate). PaidInGroupCurrency: paid in the group's currency instead.
 /// Covers: the expenses this payment pays for, and how much of each (omit for a plain payment).
+/// SuggestionVersion: from the suggested transfer being marked as paid; refused once that suggestion has changed.
+/// Manual: true for a payment a person entered themselves, which may repeat an earlier one.
 /// </summary>
 public sealed record SettlementWriteDto(Guid Id, Guid FromMemberId, Guid ToMemberId, string Currency, long AmountMinor,
-    string? FxRate = null, bool PaidInGroupCurrency = false, IReadOnlyList<CoverDto>? Covers = null);
+    string? FxRate = null, bool PaidInGroupCurrency = false, IReadOnlyList<CoverDto>? Covers = null,
+    string? SuggestionVersion = null, bool? Manual = null);
 
 public sealed record CoverDto(Guid ExpenseId, long AmountMinor);
 
@@ -60,6 +63,8 @@ public static class SettlementEndpoints
         if (body.AmountMinor is < 1 or > SplitCalculator.MaxTotalMinor) return ApiError.Validation("amountMinor must be between 1 and 10,000,000,000.");
         if (!Currencies.IsSupported(body.Currency ?? ""))
             return ApiError.BadRequest(ErrorCodes.CurrencyUnsupported, $"'{body.Currency}' is not a supported currency.");
+        if (body.SuggestionVersion is not null && body.Manual == true)
+            return ApiError.Validation("A payment is either a suggestion marked as paid or a manual one, not both.");
 
         async Task<bool> BothActiveAsync() => await db.Members.CountAsync(m => m.FormerUserId == null && m.GroupId == groupId &&
             (m.Id == body.FromMemberId || m.Id == body.ToMemberId), ct) == 2;
@@ -93,17 +98,26 @@ public static class SettlementEndpoints
         var rate = decision as RateDecision.Rate;
 
         var covers = body.Covers ?? [];
-        if (covers.Count > 0 && await CoverProblemAsync(db, groupId, body, covers, ct) is { } coverProblem)
-            // This same payment, saved since the check above, is what may have used the covers up.
-            return await db.Settlements.AnyAsync(s => s.Id == body.Id, ct)
-                ? ApiError.Conflict(ErrorCodes.AlreadyExists)
-                : ApiError.BadRequest(ErrorCodes.CoverInvalid, coverProblem);
-
         var caller = GroupMemberFilter.CallerMember(http);
         // Rechecked under the group lock removal takes (the rate lookup stays outside it), so neither can leave before it saves.
+        // Every ledger write takes it, so what is owed and what is open can't change before it saves either.
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         if (!await FormerMemberGuard.LockedMemberAsync(db, groupId, caller, ct)) return ApiError.NotFound();
+        // First: this same payment, saved since the check above, is what may have changed the suggestion or used the covers up.
+        if (await db.Settlements.AnyAsync(s => s.Id == body.Id, ct)) return ApiError.Conflict(ErrorCodes.AlreadyExists);
         if (!await BothActiveAsync()) return NotBothInGroup();
+        if (body.SuggestionVersion is not null)
+        {
+            if (!await SuggestionBasis.IsCurrentAsync(db, groupId, body, ct))
+                return ApiError.Conflict(ErrorCodes.SuggestionChanged,
+                    "The balances changed since this payment was suggested, so it wasn't recorded. Refresh to see what is owed now.");
+        }
+        // Older apps already have words for this code that say to reload.
+        else if (body.Manual != true && await SuggestionBasis.MayRepeatAsync(db, groupId, body, ct))
+            return ApiError.Conflict(ErrorCodes.VersionConflict,
+                "This payment is already recorded. Refresh to see what is owed now. To record another one like it, update Kitty first.");
+        if (covers.Count > 0 && await CoverProblemAsync(db, groupId, body, covers, ct) is { } coverProblem)
+            return ApiError.BadRequest(ErrorCodes.CoverInvalid, coverProblem);
         var settlement = new Settlement
         {
             Id = body.Id, GroupId = groupId, FromMemberId = body.FromMemberId, ToMemberId = body.ToMemberId,
@@ -124,7 +138,7 @@ public static class SettlementEndpoints
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException
             { SqlState: PostgresErrorCodes.UniqueViolation, ConstraintName: "PK_Settlements" })
         {
-            // The same id was saved after the check above, by a request with another key.
+            // The same id was saved in another group, whose lock is not this one, after the check above.
             return ApiError.Conflict(ErrorCodes.AlreadyExists);
         }
         await tx.CommitAsync(ct);
@@ -154,8 +168,8 @@ public static class SettlementEndpoints
     }
 
     /// <summary>
-    /// Why these covers can't be recorded, or null when they can. No row locking: two payments racing can over-cover an
-    /// item, and <see cref="OpenItems.Effective"/> then clamps the later one.
+    /// Why these covers can't be recorded, or null when they can. Asked under the group lock, so two payments racing can't
+    /// both cover the same item.
     /// </summary>
     private static async Task<string?> CoverProblemAsync(LedgerDbContext db, Guid groupId, SettlementWriteDto body,
         IReadOnlyList<CoverDto> covers, CancellationToken ct)

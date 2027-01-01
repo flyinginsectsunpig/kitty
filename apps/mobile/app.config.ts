@@ -1,7 +1,7 @@
 import type { ExpoConfig } from "expo/config";
 
-// Android App Links: the site's /invite, /t (table) and /d (an assistant's draft) links open in the app. Only for an https site (the deployed one);
-// the site confirms it with /.well-known/assetlinks.json once ANDROID_CERT_SHA256 is set there.
+// Android App Links: the site's /invite, /t (table), /d (an assistant's draft) and /groups (what emails link to) links open in the app. Only for an
+// https site (the deployed one); the site confirms it with /.well-known/assetlinks.json once ANDROID_CERT_SHA256 is set there.
 const web = new URL(process.env.EXPO_PUBLIC_WEB_URL ?? "http://localhost:3000");
 const appLinks =
   web.protocol === "https:"
@@ -9,7 +9,7 @@ const appLinks =
         {
           action: "VIEW",
           autoVerify: true,
-          data: ["/invite/", "/t/", "/d/"].map((pathPrefix) => ({ scheme: "https", host: web.host, pathPrefix })),
+          data: ["/invite/", "/t/", "/d/", "/groups"].map((pathPrefix) => ({ scheme: "https", host: web.host, pathPrefix })),
           category: ["BROWSABLE", "DEFAULT"],
         },
       ]
@@ -23,14 +23,14 @@ const config: ExpoConfig = {
   name: "Kitty",
   slug: "kitty",
   scheme: "kitty",
-  version: "0.1.1",
+  version: "0.1.2",
   orientation: "portrait",
   userInterfaceStyle: "automatic",
   // The cat hugging a coin, from the shared iconBack and iconFront artwork.
   icon: "./assets/icon/icon.png",
   android: {
     package: "za.kitty.app",
-    versionCode: 2, // one more for every release, or phones refuse the update
+    versionCode: 3, // one more for every release, or phones refuse the update
     adaptiveIcon: {
       foregroundImage: "./assets/icon/adaptive-foreground.png",
       monochromeImage: "./assets/icon/adaptive-monochrome.png",

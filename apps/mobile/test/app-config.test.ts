@@ -1,9 +1,40 @@
 import config from "../app.config";
 import { light } from "../src/theme";
 
-test("0.1.1 installs over the published 0.1.0: the same app, with a higher version code", () => {
-  expect(config.version).toBe("0.1.1");
-  expect(config.android).toMatchObject({ package: "za.kitty.app", versionCode: 2 });
+/** The config as a build for this website reads it. */
+function configFor(webUrl: string): typeof config {
+  const before = process.env.EXPO_PUBLIC_WEB_URL;
+  process.env.EXPO_PUBLIC_WEB_URL = webUrl;
+  try {
+    let built = config;
+    jest.isolateModules(() => {
+      built = jest.requireActual<{ default: typeof config }>("../app.config").default;
+    });
+    return built;
+  } finally {
+    if (before === undefined) delete process.env.EXPO_PUBLIC_WEB_URL;
+    else process.env.EXPO_PUBLIC_WEB_URL = before;
+  }
+}
+
+test("0.1.2 installs over the published 0.1.1: the same app, with a higher version code", () => {
+  expect(config).toMatchObject({ name: "Kitty", slug: "kitty", scheme: "kitty", version: "0.1.2" });
+  expect(config.android).toMatchObject({ package: "za.kitty.app", versionCode: 3 }); // 0.1.1 was 2
+});
+
+test("a release build asks Android to verify the site's group links, with the invite, table and draft ones", () => {
+  expect(configFor("https://kitty.example").android?.intentFilters).toEqual([
+    {
+      action: "VIEW",
+      autoVerify: true,
+      data: ["/invite/", "/t/", "/d/", "/groups"].map((pathPrefix) => ({ scheme: "https", host: "kitty.example", pathPrefix })),
+      category: ["BROWSABLE", "DEFAULT"],
+    },
+  ]);
+});
+
+test("a build for a site without https claims no web links", () => {
+  expect(configFor("http://localhost:3000").android?.intentFilters).toEqual([]);
 });
 
 test("Android's date dialog uses Kitty's orange, not the system teal", () => {

@@ -3,7 +3,10 @@ import { createLedgerClient, type LedgerClient, type LedgerProblem } from "@kitt
 import { notFound, redirect } from "next/navigation";
 import { getAccessToken } from "@/auth/token";
 
-/** A ledger client for the signed-in user; sends them to sign in when there is no valid session. */
+/**
+ * A ledger client for the signed-in user; sends them to sign in when there is no valid session. On the companion site
+ * there never is one here, so every retired page and action stops at this redirect.
+ */
 export async function getLedger(): Promise<LedgerClient> {
   const baseUrl = process.env.LEDGER_URL;
   if (!baseUrl) throw new Error("LEDGER_URL must be set.");

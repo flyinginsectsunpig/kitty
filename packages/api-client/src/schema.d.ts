@@ -1997,6 +1997,8 @@ export interface components {
             /** @default false */
             paidInGroupCurrency: boolean;
             covers?: null | components["schemas"]["CoverDto"][];
+            suggestionVersion?: null | string;
+            manual?: null | boolean;
         };
         ShareDto: {
             /** Format: uuid */
@@ -2145,6 +2147,7 @@ export interface components {
             toMemberId: string;
             /** Format: int64 */
             amountMinor: number;
+            suggestionVersion?: null | string;
         };
         UpdateGroupDto: {
             name?: null | string;

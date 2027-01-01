@@ -444,7 +444,8 @@ describe("a payment card", () => {
 
     expect(await screen.findByText("Payment recorded.")).toBeTruthy();
     const post = calls.find((c) => c.method === "POST" && c.path === `/groups/${G}/settlements`)!;
-    expect(post.body).toMatchObject({ fromMemberId: ME, toMemberId: SAM, currency: "ZAR", amountMinor: 2500, covers: [{ expenseId: UBER, amountMinor: 2500 }] });
+    expect(post.body).toMatchObject({ fromMemberId: ME, toMemberId: SAM, currency: "ZAR", amountMinor: 2500, covers: [{ expenseId: UBER, amountMinor: 2500 }], manual: true });
+    expect(post.body).not.toHaveProperty("suggestionVersion");
     expect(post.headers.get("Idempotency-Key")).toBe(post.body.id);
   });
 

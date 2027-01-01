@@ -1,19 +1,32 @@
-import { redirect } from "next/navigation";
+import type { Metadata } from "next";
+import { notFound, redirect } from "next/navigation";
 import { getAccessToken } from "@/auth/token";
+import { InviteHandoff, onAndroid } from "@/components/Companion";
 import { ErrorBanner } from "@/components/ErrorBanner";
 import { PlainPage } from "@/components/frame/PlainPage";
+import { fullWeb, sharedLink } from "@/lib/companion";
 import { getLedger, problemCode } from "@/lib/ledger";
 import { acceptInvite } from "../../groups/actions";
+
+/** The companion site's address for an invite is the invite: no other site hears it, and no search engine keeps it. */
+export function generateMetadata(): Metadata {
+  return fullWeb() ? {} : { title: "You're invited — Kitty", referrer: "no-referrer", robots: { index: false, follow: false } };
+}
 
 export default async function InvitePage({
   params,
   searchParams,
 }: {
   params: Promise<{ token: string }>;
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; app?: string }>;
 }) {
   const { token } = await params;
-  const { error: actionError } = await searchParams;
+  const { error: actionError, app } = await searchParams;
+  if (!fullWeb()) {
+    const path = sharedLink(`/invite/${token}`);
+    if (!path) notFound();
+    return <InviteHandoff path={path} android={await onAndroid()} missing={app === "missing"} />;
+  }
   if (!(await getAccessToken())) redirect(`/?next=${encodeURIComponent(`/invite/${token}`)}`);
 
   const ledger = await getLedger();

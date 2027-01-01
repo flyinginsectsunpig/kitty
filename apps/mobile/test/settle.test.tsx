@@ -115,6 +115,141 @@ test("paying the same amount to the same person again records a second payment",
   expect(posts()[0]!.headers.get("Idempotency-Key")).not.toBe(posts()[1]!.headers.get("Idempotency-Key"));
 });
 
+describe("a suggestion with a version", () => {
+  const suggested = (suggestionVersion: string) => ({
+    currencies: [{ currency: "ZAR", members: [], transfers: [{ fromMemberId: ME, toMemberId: SAM, amountMinor: 5000, suggestionVersion }] }],
+  });
+  const CHANGED = /^Nothing was recorded\. The balances changed/;
+  const open = async (answer: () => Response, balances: () => object) => {
+    const { client, calls } = fakeLedger(
+      groupRoutes({ [`GET /groups/${G}/balances`]: () => json(200, balances()), [`POST /groups/${G}/settlements`]: answer }),
+    );
+    await renderApp(routes, client, `/groups/${G}/settle`);
+    await screen.findByText("Mark as paid");
+    return {
+      posts: () => calls.filter((c) => c.method === "POST"),
+      loads: () => calls.filter((c) => c.path === `/groups/${G}/balances`).length,
+    };
+  };
+  const key = (c: { headers: Headers }) => c.headers.get("Idempotency-Key");
+
+  test("marking it as paid sends the version back", async () => {
+    const { posts } = await open(() => json(201, {}), () => suggested("v1"));
+    await fireEvent.press(screen.getByText("Mark as paid"));
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
+    expect(posts()[0]!.body).toMatchObject({ amountMinor: 5000, suggestionVersion: "v1" });
+    expect(posts()[0]!.body).not.toHaveProperty("manual");
+  });
+
+  test("someone else marked it first: it says so, loads the new balances and never stamps", async () => {
+    let theyPaid = false;
+    const { posts, loads } = await open(
+      () => {
+        theyPaid = true;
+        return json(409, { code: "suggestion_changed" });
+      },
+      () => (theyPaid ? settled : suggested("v1")),
+    );
+    await fireEvent.press(screen.getByText("Mark as paid"));
+
+    expect(await screen.findByText(CHANGED)).toBeTruthy();
+    expect(await screen.findByText("Nobody owes anybody anything.")).toBeTruthy();
+    expect(screen.queryByText("Mark as paid")).toBeNull();
+    expect(screen.queryByTestId("paid-stamp")).toBeNull();
+    expect(screen.queryByTestId("all-square-landing")).toBeNull();
+    expect(screen.queryByText("Something went wrong. Please try again.")).toBeNull();
+    expect([posts().length, loads()]).toEqual([1, 2]);
+  });
+
+  test("still owed after a refusal: a new card with its own id and key, sent at the new version", async () => {
+    let version = "v1";
+    const { posts } = await open(
+      () => {
+        if (version === "v2") return json(201, {});
+        version = "v2";
+        return json(409, { code: "suggestion_changed" });
+      },
+      () => suggested(version),
+    );
+    await fireEvent.press(screen.getByText("Mark as paid"));
+    await screen.findByText(CHANGED);
+    await fireEvent.press(await screen.findByText("Mark as paid"));
+
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
+    expect(screen.queryByText(CHANGED)).toBeNull();
+    const [stale, fresh] = posts();
+    expect([stale!.body.suggestionVersion, fresh!.body.suggestionVersion]).toEqual(["v1", "v2"]);
+    expect(fresh!.body.id).not.toBe(stale!.body.id);
+    expect(key(fresh!)).not.toBe(key(stale!));
+  });
+
+  test("refused, but the new balances can't be fetched: the old payment can't be pressed again, and Try again brings them", async () => {
+    let refused = false;
+    let down = true;
+    await open(
+      () => {
+        refused = true;
+        return json(409, { code: "suggestion_changed" });
+      },
+      () => {
+        if (refused && down) throw new TypeError("Network request failed");
+        return refused ? settled : suggested("v1");
+      },
+    );
+    await fireEvent.press(screen.getByText("Mark as paid"));
+    const again = await screen.findByRole("button", { name: "Try again" });
+    expect(screen.queryByText("Mark as paid")).toBeNull();
+    expect(screen.getByText(CHANGED)).toBeTruthy();
+
+    down = false;
+    await fireEvent.press(again);
+    expect(await screen.findByText("Nobody owes anybody anything.")).toBeTruthy();
+  });
+
+  test("no answer: trying again sends the very same request", async () => {
+    let tries = 0;
+    const { posts } = await open(
+      () => {
+        if (++tries === 1) throw new TypeError("Network request failed");
+        return json(201, {});
+      },
+      () => suggested("v1"),
+    );
+    await fireEvent.press(screen.getByText("Mark as paid"));
+    await screen.findByText("Couldn't reach Kitty. Check your connection and try again.");
+    await fireEvent.press(screen.getByText("Mark as paid"));
+
+    expect(await screen.findByTestId("paid-stamp")).toBeTruthy();
+    const [first, second] = posts();
+    expect(second!.body).toEqual(first!.body);
+    expect(key(second!)).toBe(key(first!));
+  });
+
+  test("no answer, then newer balances: the id stays with a new key, so a payment that did get through isn't added again", async () => {
+    let version = "v1";
+    let tries = 0;
+    const { posts, loads } = await open(
+      () => {
+        if (++tries === 1) throw new TypeError("Network request failed");
+        return json(409, { code: "already_exists" });
+      },
+      () => suggested(version),
+    );
+    await fireEvent.press(screen.getByText("Mark as paid"));
+    await screen.findByText("Couldn't reach Kitty. Check your connection and try again.");
+    version = "v2";
+    await act(async () => screen.getByTestId("screen").props.refreshControl.props.onRefresh());
+    await waitFor(() => expect(loads()).toBe(2));
+    await fireEvent.press(screen.getByText("Mark as paid"));
+
+    expect(await screen.findByText(/^This payment was already recorded/)).toBeTruthy();
+    expect(screen.queryByTestId("paid-stamp")).toBeNull();
+    const [first, second] = posts();
+    expect(second!.body).toEqual({ ...first!.body, suggestionVersion: "v2" });
+    expect(key(second!)).not.toBe(key(first!));
+  });
+});
+
 describe("a debt in another currency", () => {
   const euros = { currencies: [{ currency: "EUR", members: [], transfers: [{ fromMemberId: ME, toMemberId: SAM, amountMinor: 2000 }] }] };
   const ecb = () => json(200, { rate: "19.1987", rateDate: "2026-11-20", source: "ecb" });

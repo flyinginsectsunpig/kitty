@@ -45,6 +45,7 @@ public static class ErrorCodes
     public const string UploadTooLarge = "upload_too_large";
     public const string UploadNotImage = "upload_not_image";
     public const string NoSuggestion = "no_suggestion";
+    public const string SuggestionChanged = "suggestion_changed";
     public const string FxRateUnavailable = "fx_rate_unavailable";
     public const string NothingOwed = "nothing_owed";
     public const string NoAccount = "no_account";

@@ -130,7 +130,7 @@ builds and runs with push off.
 
 ### Rolling out data-only push
 
-An app without `kitty-push` (0.1.1 and older) shows nothing for the new messages, and an app with it shows nothing for
+An app without `kitty-push` (0.1.0 and older) shows nothing for the new messages, and an app with it shows nothing for
 the old ones. An old pulse's messages also carry a notification block, which Android shows whoever is signed in. So keep
 push off in production until both sides are out:
 
@@ -151,9 +151,10 @@ it manually for a candidate. Tags trigger no Android workflow. It points the app
 at `https://kitty-split.duckdns.org` unless the repository variables `EXPO_PUBLIC_WEB_URL`, `EXPO_PUBLIC_API_URL`
 and `EXPO_PUBLIC_AUTH_ISSUER` say otherwise.
 
-- **Raise `version` and `android.versionCode`** in `app.config.ts` for every release (0.1.0 was code 1, 0.1.1 is
-  code 2), and tag it `mobile-v<version>`. Phones refuse an update whose code isn't higher, and Me → Check for updates
-  only offers a published, stable `mobile-vX.Y.Z` release with its `kitty-mobile-vX.Y.Z.apk` attached.
+- **Raise `version` and `android.versionCode`** in `app.config.ts` for every release (0.1.0 was code 1, 0.1.1
+  code 2, 0.1.2 is code 3), and tag it `mobile-v<version>`. Phones refuse an update whose code isn't higher, and
+  Me → Check for updates only offers a published, stable `mobile-vX.Y.Z` release with its `kitty-mobile-vX.Y.Z.apk`
+  attached.
 
 A branch push that changes the native build's inputs (`package.json`, `app.config.ts`, the lockfile) also runs it,
 to prove the app still builds. Those runs compile native code for arm64 only, so they're faster; releases build all
@@ -172,24 +173,58 @@ gh secret set ANDROID_KEY_PASSWORD
 keytool -list -v -keystore kitty-release.keystore -alias kitty | grep SHA256   # → ANDROID_CERT_SHA256 on the server
 ```
 
-Keep the keystore out of the repository. Setting `ANDROID_CERT_SHA256` on the server makes invite and table links
-open in the installed app (Android App Links).
+Keep the keystore out of the repository. Setting `ANDROID_CERT_SHA256` on the server makes invite, table, draft and
+(from 0.1.2) group links open in the installed app (Android App Links).
 
-### Rolling out 0.1.1
+### Rolling out 0.1.2
 
-Ship the app before separately rolling out a ledger that requires the reviewed split version. The
-0.1.0 app cannot send that version and has no update checker. This mobile change leaves the ledger alone.
+0.1.2 (code 3) goes out on GitHub Releases only. It keeps the package `za.kitty.app` and the signing key, so it installs
+over 0.1.1. Its release notes are `docs/releases/mobile-v0.1.2.md`.
 
-1. Build locally or run the manual Android job at the reviewed revision. Use the production Firebase
-   configuration and signing key. Test the signed file over 0.1.0 without uninstalling. Verify the session,
-   saved data, push delivery, tap destination, expiry cleanup and bill confirmation on the existing ledger.
-2. Record the tested SHA-256 and source commit. From the repository root, run
-   `node apps/mobile/scripts/stage-release.cjs <tested.apk> <approved-sha256> 0.1.1 2 <new-directory>`
-   with ANDROID_BUILD_TOOLS set to the SDK build-tools version directory. It creates a fresh local directory and never uploads.
-3. Only after approval, tag the exact reviewed commit containing the build-only workflow as
-   `mobile-v0.1.1`. Confirm the remote tag points to it. Create a **new draft** with
-   `gh release create mobile-v0.1.1 --verify-tag --draft <directory>/kitty-mobile-v0.1.1.apk <directory>/kitty-mobile-v0.1.1.apk.sha256`.
+**Server readiness**
+
+- Full protection for suggested payments requires the updated ledger. Verify the deployed version before announcing protection. Older apps can be asked to refresh when a payment resembles an earlier one.
+- The GitHub 0.1.1 build already includes kitty-push. Check server compatibility before enabling push or changing notification settings.
+- Publishing an APK and deploying the server require separate approval. Merging this branch to main can trigger deployment.
+
+1. **Local preflight.** Nothing here signs, uploads or tags. From the repository root, at the reviewed commit:
+
+   ```bash
+   git status --short                                  # prints nothing
+   git rev-parse HEAD                                  # the source commit: write it down
+   git ls-remote --tags origin mobile-v0.1.2           # prints nothing: the tag isn't taken
+   pnpm install --frozen-lockfile
+   pnpm --filter mobile test
+   pnpm --filter mobile typecheck
+   pnpm --filter mobile export
+   node --test apps/mobile/scripts/stage-release.test.cjs
+   ```
+
+   Stop at the first failure.
+2. **Make a signed candidate** from that commit: build locally or run the manual Android job, with the production
+   Firebase configuration, web address and signing key.
+3. **Test the signed file on a phone with 0.1.1**, signed in and with an expense waiting to sync. Install with
+   `adb install -r <candidate.apk>`, never uninstalling, then check:
+   - Me shows 0.1.2, the session is still there and the waiting expense syncs.
+   - `adb shell pm get-app-links za.kitty.app` says `verified` for the site. If not, run
+     `adb shell pm verify-app-links --re-verify za.kitty.app`, wait a minute and look again. It needs
+     `ANDROID_CERT_SHA256` on the server to match the signing key.
+   - `https://<site>/groups` and `https://<site>/groups/<id>`, tapped in another app, open Kitty and not the browser.
+     So do an invite and a table link.
+   - A suggested payment and a bill can be confirmed on the ledger that's live now. If that's the updated one, open the
+     same suggestion on two phones and mark it as paid on both: only one payment is recorded.
+   - Alerts and taps, as step 2 of "Rolling out data-only push" describes, against a test pulse.
+4. **Stage it.** Record the tested file's SHA-256, then run
+   `node apps/mobile/scripts/stage-release.cjs <tested.apk> <approved-sha256> 0.1.2 3 <new-directory>`
+   with `ANDROID_BUILD_TOOLS` set to the SDK build-tools version directory. It checks the package, version, code and
+   signing certificate, creates a fresh local directory and never uploads.
+5. **Only after owner approval, tag and draft.** Tag the source commit from step 1 as `mobile-v0.1.2` and confirm the
+   remote tag points to it. Create a **new draft** with
+   `gh release create mobile-v0.1.2 --verify-tag --draft --title "Kitty 0.1.2" --notes-file docs/releases/mobile-v0.1.2.md <directory>/kitty-mobile-v0.1.2.apk <directory>/kitty-mobile-v0.1.2.apk.sha256`.
    Stop if the tag or release already exists unexpectedly. Never overwrite or rebuild.
-4. Compare the draft asset digest and filename with the approved values. Publish the draft only with
-   owner approval. Verify the public digest and Me > Check for updates. Tell 0.1.0 users to install
-   over the old app. Uninstalling deletes pending expenses. If a correction is needed, raise both versions.
+6. **Publish.** Compare the draft's asset digest and filename with the approved values, and read the notes once more.
+   Publish the draft only with owner approval. Then verify the public digest, and Me → Check for updates on 0.1.1.
+
+Tell people to install over the old app: uninstalling deletes expenses still waiting to sync. 0.1.0 has no update check,
+so its users need the link. Phones can't go back to a lower code, so a correction is a new release with both the version
+and the code raised.
