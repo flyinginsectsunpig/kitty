@@ -310,8 +310,10 @@ test("a repeat can have an end date, and lose it", async () => {
   await fireEvent.press(screen.getByLabelText("Repeat: Doesn't repeat"));
   await fireEvent.press(screen.getByRole("radio", { name: "Every month" }));
   expect(screen.getByLabelText("Repeat: Every month").props.accessibilityState).toMatchObject({ expanded: false });
-  await pickDate("Ends (optional)", "2027-06-01");
-  expect(screen.getByText("1 Jun 2027")).toBeTruthy();
+  // The picker only shows the year for a date outside the current year.
+  const nextYear = new Date().getFullYear() + 1;
+  await pickDate("Ends (optional)", `${nextYear}-06-01`);
+  expect(screen.getByText(`1 Jun ${nextYear}`)).toBeTruthy();
   await fireEvent.press(screen.getByText("Clear"));
   await fireEvent.press(screen.getByText(/^Save expense/));
   expect(await screen.findByText("Group home")).toBeTruthy();
