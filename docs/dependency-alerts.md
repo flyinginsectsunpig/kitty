@@ -25,7 +25,32 @@ Only other packages ask for these, so the fix is in `overrides` in `pnpm-workspa
 
 An override can go once its callers ask for a patched release themselves.
 
-A separate pnpm audit still reports five moderate findings in existing dependencies, two in minimatch 10.2.6 and three in css-what 6.2.2. These are outside the fourteen open GitHub alerts.
+## npm: five pnpm audit findings
+
+`pnpm audit` also reported five moderate findings outside the fourteen GitHub alerts. They're fixed the same way, and the
+same test covers them.
+
+| Package | Findings | Locked before | Override | Asked for by |
+|---|---|---|---|---|
+| minimatch 10 | 2 | 10.2.6 | `^11.0.8` | `@expo/fingerprint`, `test-exclude` |
+| css-what 6 | 3 | 6.2.2 | `8.1.0` | `css-select` 5, for `react-native-svg` |
+
+- **minimatch** moves up one major version, for two build and test tools. `glob` already uses 11.0.31.
+  `@redocly/openapi-core` stays on 5.1.9, which isn't affected.
+- **css-what** moves up two major versions and is pinned exactly, like domutils. `css-select` comes with `react-native-svg`,
+  so this one can reach the app's bundle. Kitty's own code draws SVG elements and never passes `react-native-svg` a CSS
+  string or an SVG file.
+
+**Compatibility checks**
+
+The lockfile resolves minimatch 11.0.31 and css-what 8.1.0. The full pnpm audit reported zero findings.
+Android fingerprint generation, Android export and the web build passed. All 1,506 mobile Jest tests passed
+with and without coverage. Repeat these checks after any override change.
+
+Jest needs to transform css-what 8 as an ES module. The SVG test applies a style to one path and checks that a
+second path keeps its own colour. This exercises the custom adapter that react-native-svg supplies to css-select.
+The default css-select 5 adapter expects isTag, which the existing domutils 4.1.0 override lacks. Direct use of
+that default adapter fails. Recheck this before adding any consumer that relies on it.
 
 ## Pillow: #16 and #24
 

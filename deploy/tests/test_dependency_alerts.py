@@ -1,5 +1,6 @@
-"""The npm packages behind Dependabot alerts #33-44 stay on patched releases in pnpm-lock.yaml. These are floors, not
-pins: any later release passes, and so does dropping the package. Why: docs/dependency-alerts.md."""
+"""The npm packages behind Dependabot alerts #33-44 and the five pnpm audit findings stay on patched releases in
+pnpm-lock.yaml. These are floors, not pins: any later release passes, and so does dropping the package. Why:
+docs/dependency-alerts.md."""
 
 import pytest
 import yaml
@@ -7,9 +8,12 @@ import yaml
 from helpers import REPO
 
 # The first patched release of each major version in use, oldest first. Majors after the last are newer than the fix.
+# minimatch 5 isn't affected, so its floor is only the release that was locked when this was checked.
 FLOORS = {
+    "css-what": ["8.1.0"],
     "glob": ["15.0.14"],
     "js-yaml": ["3.15.3", "4.3.3"],
+    "minimatch": ["5.1.9", "11.0.8"],
     "ws": ["7.5.16", "8.23.4"],
 }
 
@@ -51,6 +55,16 @@ def test_ws_and_js_yaml_overrides_keep_each_callers_major():
             assert wanted.startswith(f"^{major}."), f"{selector}: {wanted}"
 
 
+def test_minimatch_and_css_what_overrides_move_only_the_affected_major():
+    overrides = yaml.safe_load((REPO / "pnpm-workspace.yaml").read_text(encoding="utf-8"))["overrides"]
+    for selector, wanted in overrides.items():
+        name, _, major = selector.rpartition("@")
+        assert selector not in ("minimatch", "css-what"), f"{selector} would move callers that aren't affected"
+        if name in ("minimatch", "css-what"):
+            assert (name, major) in (("minimatch", "10"), ("css-what", "6")), f"{selector} isn't an affected major"
+            assert patched(name, wanted.removeprefix("^")), f"{selector}: {wanted}"
+
+
 @pytest.mark.parametrize("name, version, ok", [
     ("ws", "7.5.14", False), ("ws", "7.5.16", True), ("ws", "7.6.0", True),
     ("ws", "8.23.0", False), ("ws", "8.23.4", True), ("ws", "8.100.0", True), ("ws", "9.0.0", True),
@@ -59,6 +73,11 @@ def test_ws_and_js_yaml_overrides_keep_each_callers_major():
     ("js-yaml", "4.3.2", False), ("js-yaml", "4.3.3", True), ("js-yaml", "5.0.0", True),
     ("glob", "13.0.7", False), ("glob", "14.9.9", False), ("glob", "15.0.14-rc.1", False),
     ("glob", "15.0.14", True), ("glob", "15.0.21", True), ("glob", "16.0.0", True),
+    ("minimatch", "5.1.9", True), ("minimatch", "5.2.0", True), ("minimatch", "9.0.9", False),
+    ("minimatch", "10.2.6", False), ("minimatch", "10.9.9", False), ("minimatch", "11.0.7", False),
+    ("minimatch", "11.0.8", True), ("minimatch", "11.0.31", True), ("minimatch", "12.0.0", True),
+    ("css-what", "6.2.2", False), ("css-what", "7.0.0", False), ("css-what", "8.0.9", False),
+    ("css-what", "8.1.0", True), ("css-what", "8.1.1", True), ("css-what", "9.0.0", True),
 ])  # fmt: skip
 def test_a_floor_refuses_older_releases_and_takes_newer_ones(name, version, ok):
     assert patched(name, version) is ok

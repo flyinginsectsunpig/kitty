@@ -18,6 +18,10 @@ overrides:
   # on Node 24. Pinned exactly, because each new version needs that checked again.
   "domutils": "4.1.0"
   "parse5": "8.1.1"
+  # Patched releases for the five pnpm audit findings (docs/dependency-alerts.md). Only the affected majors move:
+  # @redocly/openapi-core keeps minimatch 5. css-what is two majors past what css-select 5 asks for, so it's pinned too.
+  "minimatch@10": "^11.0.8"
+  "css-what@6": "8.1.0"
 allowBuilds:
   # Optional file watcher for jest; it ships prebuilt binaries, so its install script is not needed.
   "@parcel/watcher": false
