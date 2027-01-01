@@ -183,6 +183,18 @@ def test_accepted_findings_stay_visible_in_the_security_tab():
     assert "--ignorefile" not in steps(scan)[gate_index(scan)]["run"]  # the gate honours .trivyignore
 
 
+def assert_ships_only_the_upgraded_runtime_stage(service: str) -> None:
+    """no-cache-filters matches a stage by name: `runtime` must be the one that upgrades, and all that ships (the last
+    stage) must come from it, so nothing in the image can be older than that build's upgrade."""
+    dockerfile = (REPO / "services" / service / "Dockerfile").read_text(encoding="utf-8")
+    *_, runtime, image = re.split(r"^(?=FROM )", dockerfile, flags=re.M)
+    assert re.match(r"FROM python:\S+ AS runtime\n", runtime)
+    assert re.search(r"^RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y\b", runtime, re.M)
+    assert image.startswith("FROM scratch AS image\n")
+    copies = re.findall(r"^(?:COPY|ADD) .*", image, re.M)
+    assert copies and all(copy.startswith("COPY --from=runtime /") for copy in copies), copies
+
+
 def test_ai_runtime_security_updates_are_never_served_from_cache():
     # The ai runtime stage runs apt-get upgrade: a cached layer would freeze it at the first build's packages.
     build = workflow("images.yml")["jobs"]["build"]
@@ -190,9 +202,7 @@ def test_ai_runtime_security_updates_are_never_served_from_cache():
     assert ai["no-cache-filters"] == "runtime"
     push = next(s for s in steps(build) if "docker/build-push-action" in s.get("uses", ""))
     assert "matrix.no-cache-filters" in push["with"]["no-cache-filters"]
-    dockerfile = (REPO / "services" / "ai" / "Dockerfile").read_text(encoding="utf-8")
-    assert re.search(r"^FROM python:\S+ AS runtime$", dockerfile, re.M)
-    assert "DEBIAN_FRONTEND=noninteractive" in dockerfile
+    assert_ships_only_the_upgraded_runtime_stage("ai")
 
 
 def test_ledger_runtime_security_updates_are_never_served_from_cache():
@@ -202,11 +212,7 @@ def test_ledger_runtime_security_updates_are_never_served_from_cache():
     assert ledger.get("no-cache-filters") == "runtime"
     push = next(s for s in steps(build) if "docker/build-push-action" in s.get("uses", ""))
     assert push["with"]["no-cache-filters"] == "${{ matrix.no-cache-filters }}"
-    # The filter matches a stage by name: it must be the stage that ships (the last one) and the one that upgrades.
-    dockerfile = (REPO / "services" / "ledger" / "Dockerfile").read_text(encoding="utf-8")
-    runtime = dockerfile[[m.start() for m in re.finditer(r"^FROM ", dockerfile, re.M)][-1]:]
-    assert re.match(r"FROM python:\S+ AS runtime\n", runtime)
-    assert re.search(r"^RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y\b", runtime, re.M)
+    assert_ships_only_the_upgraded_runtime_stage("ledger")
 
 
 def test_web_runtime_gets_alpine_security_updates_never_from_cache():

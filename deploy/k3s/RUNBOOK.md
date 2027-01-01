@@ -71,6 +71,25 @@ upgrade and how to turn it off.
 - **Where to look:** the repo's Security tab. Code scanning has Trivy's results, one category per image
   (`trivy-kitty-*`), next to CodeQL's. Dependabot has its alerts. Secret scanning, with push protection, is on too.
 
+### What the ai and ledger images ship
+
+Most of their alerts were for Debian packages with no fix yet, so these images leave out the packages they don't need.
+In both Dockerfiles the `runtime` stage upgrades Debian and installs everything. `services/runtime_root.py` then copies
+what's needed into an empty image (`FROM scratch`), which is the one that ships.
+
+- **What's in it:** the base packages in the script (OS identity, certificates, locale, port names, time zones), the
+  packages the Dockerfile names (Poppler and fonts, for the ledger), the packages of every library that Python, the
+  wheels or .NET link to, and all their dependencies.
+- **What isn't:** apt, dpkg, debconf, Perl, GPG, shells and admin commands (`NOT_SHIPPED` in the script). Where a shipped
+  package depends on one of those, the build log lists it under "dependencies left out".
+- **Scans still see everything that ships.** Packages are copied whole, with their unedited records from dpkg's database.
+  The build fails on a file under `/usr` that no package accounts for, outside Python's and .NET's own folders. Nothing is
+  hidden or ignored: an alert only goes away when its package isn't in the image.
+- **No shell:** `kubectl exec … -- sh` doesn't work in them. Use `python3 -c "…"`, or `kubectl debug` with another image.
+- **When a build fails** in one of the checks at the end of a Dockerfile, the message names what's missing. For a library
+  that's only loaded while running, add its package to `assemble --packages` in that Dockerfile. Don't copy single files
+  out of a package: scanners would no longer see it.
+
 ### The alert baseline
 
 `dependency-baseline.json` lists Trivy's and Dependabot's open alerts at one moment (`asOf`), to review and

@@ -2,6 +2,7 @@
 extension, and Kitty's photo code does without it. Why, and when to undo it: services/ai/README.md."""
 
 import io
+import json
 import re
 import subprocess
 import sys
@@ -28,8 +29,9 @@ def only(lines: list[str], part: str) -> int:
 
 
 def python_check(line: str) -> str:
-    """The program a RUN gives `python -c`, which has to compile and to find the extension gone."""
-    code = re.search(r'-c "([^"]+)"$', line)[1]
+    """The program a RUN gives `python -c`, which has to compile and to find the extension gone. The images that ship have
+    no shell, so a RUN in them is a JSON array."""
+    code = json.loads(line.removeprefix("RUN "))[-1] if line.startswith("RUN [") else re.search(r'-c "([^"]+)"$', line)[1]
     compile(code, "Dockerfile", "exec")
     assert "assert importlib.util.find_spec('PIL._imagingmath') is None" in code
     return code
@@ -54,6 +56,10 @@ def test_ai_leaves_the_extension_out_before_the_runtime_stage_copies_the_environ
     check = python_check(lines[removal])
     for needed in ("prepare_image", "'JPEG', 'PNG', 'WEBP'"):
         assert needed in check
+    # And once more in the image that ships, where the OCR engine has to read a receipt.
+    shipped = only(lines, "RapidOcr().read(")
+    assert shipped > only(lines, "FROM scratch")
+    assert "import kitty_ai.main" in python_check(lines[shipped])
 
 
 def test_ledger_takes_the_extension_out_in_the_step_that_installs_pillow():
@@ -66,8 +72,10 @@ def test_ledger_takes_the_extension_out_in_the_step_that_installs_pillow():
     assert "--require-hashes" in steps[install]
     assert steps[install + 1] == f"rm /usr/local/{SITE}/{EXTENSION}"
     assert not any("pip install" in line for line in lines[removal + 1:])
-    check = python_check(lines[only(lines, "Features/Documents/sanitize.py")])
-    for needed in ("'JPEG', 'PNG', 'WEBP'", "'PDF'"):
+    smoke = only(lines, "Features/Documents/sanitize.py")
+    assert smoke > only(lines, "FROM scratch")  # in the image that ships
+    check = python_check(lines[smoke])
+    for needed in ("'JPEG', 'PNG', 'WEBP'", "'PDF'", "/BaseFont /Helvetica", "b'not a document'"):
         assert needed in check
 
 

@@ -27,13 +27,38 @@ FROM python:3.13.18-slim-trixie AS runtime
 # Debian's security fixes published since the base image was built, and no pip at runtime: the service never
 # installs anything, and pip's bundled urllib3 and msgpack only add vulnerabilities (phase 5c's Trivy gate).
 # images.yml rebuilds this stage without cache (no-cache-filters: runtime), so each build gets that day's fixes.
+# ensurepip is pip again, as a bundled wheel.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
- && python -m pip uninstall -y pip
+ && python -m pip uninstall -y pip && rm -rf /usr/local/lib/python3.13/ensurepip
 RUN useradd --system --uid 10001 --no-create-home kitty
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY contracts/currencies.json /app/contracts/currencies.json
-ENV PATH="/app/.venv/bin:$PATH" KITTY_CURRENCIES=/app/contracts/currencies.json PYTHONUNBUFFERED=1
+# Only the Debian packages Python and the wheels need, whole and with their dpkg records (deploy/k3s/RUNBOOK.md, "What
+# the ai and ledger images ship").
+RUN --mount=type=bind,source=services,target=/mnt \
+    python -B /mnt/runtime_root.py assemble /runtime-root --programs /usr/local /app
+
+# What ships. There's no shell in here, so every RUN below has to be a JSON array.
+FROM scratch AS image
+COPY --from=runtime /runtime-root/ /
+COPY --from=runtime /usr/local/ /usr/local/
+COPY --from=runtime /app/ /app/
+ENV PATH=/app/.venv/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin LANG=C.UTF-8 \
+    KITTY_CURRENCIES=/app/contracts/currencies.json PYTHONUNBUFFERED=1
+WORKDIR /app
 USER kitty
+# Smoke, as the service's user: the filesystem itself (TLS, DNS, time zones, /tmp, Python's modules, dpkg's records), then
+# the whole app imports and the OCR engine reads a receipt, without ImageMath.
+RUN --mount=type=bind,source=services,target=/mnt \
+    ["/usr/local/bin/python3", "-I", "-B", "/mnt/runtime_root.py", "check", "--uid", "10001", "--programs", "/usr/local", "/app"]
+RUN ["python", "-I", "-B", "-c", "import importlib.util, io; from PIL import Image, ImageDraw, ImageFont; \
+import kitty_ai.main; from kitty_ai.receipts.ocr import RapidOcr; \
+assert importlib.util.find_spec('PIL._imagingmath') is None, 'ImageMath'; \
+photo = Image.new('RGB', (640, 220), 'white'); draw = ImageDraw.Draw(photo); font = ImageFont.load_default(size=36); \
+[draw.text((30, y), line, fill='black', font=font) for y, line in ((30, 'Burger      120,00'), (95, 'TOTAL       120,00'))]; \
+out = io.BytesIO(); photo.save(out, 'JPEG', quality=95); text = RapidOcr().read(out.getvalue()); \
+assert 'Burger' in text and '120' in text and 'TOTAL' in text.upper(), text"]
+RUN ["uvicorn", "--version"]
 EXPOSE 8000
 CMD ["uvicorn", "kitty_ai.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]
