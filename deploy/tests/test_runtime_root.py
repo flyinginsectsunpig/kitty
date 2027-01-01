@@ -8,6 +8,7 @@ import re
 import stat
 import struct
 import sys
+from types import SimpleNamespace
 
 import pytest
 
@@ -248,8 +249,93 @@ def test_links_and_permissions_survive(debian):
 # ---- the Dockerfiles ----
 
 
+TERMINAL = ["_curses", "_curses_panel", "readline"]
+REMOVED = {"ai": ["_sqlite3", *TERMINAL], "ledger": TERMINAL}
+
+
 def json_run(line: str) -> list[str]:
     return json.loads(re.sub(r"^RUN (--mount=\S+ )*", "", line))
+
+
+@pytest.mark.parametrize("service", ["ai", "ledger"])
+def test_only_the_unused_python_modules_are_deleted_and_before_packages_are_chosen(service):
+    lines = instructions(service)
+    removal = only(lines, "lib-dynload")
+    assert only(lines, " AS runtime") < removal < only(lines, " assemble ")
+    # Not `rm -f`: a Python without one of these files has to stop the build, so this gets looked at.
+    files = " ".join(f"{name}.*.so" for name in REMOVED[service])
+    assert lines[removal].endswith(f" && (cd /usr/local/lib/python3.13/lib-dynload && rm {files})")
+
+
+TERMINAL_PACKAGES = {"libncursesw6", "libreadline8t64", "libtinfo6", "readline-common"}
+
+
+@pytest.mark.parametrize(
+    ("deleted", "packages", "expected"),
+    [
+        ([], [], {"libsqlite3-0"} | TERMINAL_PACKAGES),
+        (REMOVED["ai"], [], set()),
+        (REMOVED["ledger"], ["libnss3"], {"libnss3", "libsqlite3-0"}),
+    ],
+    ids=["nothing deleted", "ai", "ledger"],
+)
+def test_the_libraries_only_deleted_modules_link_to_dont_ship(debian, deleted, packages, expected):
+    debian.package("libsqlite3-0", [f"{LIB}/libsqlite3.so.0"], depends="libc6")
+    debian.package("libtinfo6", [f"{LIB}/libtinfo.so.6"], depends="libc6")
+    debian.package("libncursesw6", [f"{LIB}/libncursesw.so.6", f"{LIB}/libpanelw.so.6"], depends="libtinfo6")
+    debian.package("readline-common", ["/usr/share/readline/inputrc"])
+    debian.package("libreadline8t64", [f"{LIB}/libreadline.so.8"], depends="readline-common, libtinfo6")
+    debian.package("libnss3", [f"{LIB}/libnss3.so"], depends="libsqlite3-0")
+    links = {"_sqlite3": ["libsqlite3.so.0"], "_curses": ["libncursesw.so.6", "libtinfo.so.6"],
+             "_curses_panel": ["libpanelw.so.6", "libncursesw.so.6"], "readline": ["libreadline.so.8"]}  # fmt: skip
+    assert links.keys() == runtime_root.OPTIONAL_MODULES.keys()
+    for name in links.keys() - set(deleted):
+        debian.write(f"/app/lib-dynload/{name}.cpython-313-aarch64-linux-gnu.so", elf(*links[name]))
+    target, _ = debian.assemble(packages)
+    assert shipped(target) == BASE | expected
+    # And `check --removed` looks for exactly the packages that went.
+    looked_for = {package for name in deleted for package in runtime_root.OPTIONAL_MODULES[name]}
+    assert looked_for == ({"libsqlite3-0"} | TERMINAL_PACKAGES) - expected
+
+
+def test_a_deleted_module_and_its_packages_have_to_be_gone(monkeypatch):
+    removed = ["_sqlite3", "readline"]
+    for name in removed:
+        monkeypatch.setitem(sys.modules, name, None)  # can't be imported
+    monkeypatch.setattr(runtime_root, "installed", lambda root: dict.fromkeys(BASE))
+    assert list(runtime_root.removal_problems(removed)) == []
+    monkeypatch.setitem(sys.modules, "readline", SimpleNamespace(__spec__="found"))
+    monkeypatch.setattr(runtime_root, "installed", lambda root: dict.fromkeys(BASE | {"libsqlite3-0", "libtinfo6"}))
+    modules, packages = runtime_root.removal_problems(removed)
+    assert modules.endswith("['readline']")
+    assert packages.endswith("['libsqlite3-0', 'libtinfo6']")
+
+
+def test_no_service_uses_a_deleted_module():
+    sources = [p for service in REMOVED for p in (REPO / "services" / service / "src").rglob("*.py")]
+    assert len(sources) > 1
+    used = re.compile(r"^\s*(?:import|from)\s+_?(?:sqlite3|curses|readline)\b", re.M)
+    assert [p.name for p in sources if used.search(p.read_text(encoding="utf-8"))] == []
+
+
+def test_the_ai_image_builds_its_mcp_server_on_the_real_sdk():
+    lines = instructions("ai")
+    smoke = only(lines, "from mcp.server import MCPServer")
+    assert smoke > only(lines, "USER kitty") > only(lines, "FROM scratch")
+    code = json_run(lines[smoke])[-1]
+    compile(code, "Dockerfile", "exec")
+    for needed in ("create_app(Settings(", "mcp_public_url=", "assert '/mcp' in "):
+        assert needed in code
+
+
+@pytest.mark.parametrize("service", ["ai", "ledger"])
+def test_the_builds_mount_only_the_script(service):
+    """services/ on a developer's machine has local artifacts and may have secrets."""
+    lines = [line for line in instructions(service) if "--mount" in line or "runtime_root.py" in line]
+    assert len(lines) == 2  # assemble and check
+    for line in lines:
+        mounts = re.findall(r"--mount=(\S+)", line)
+        assert mounts == ["type=bind,source=services/runtime_root.py,target=/mnt/runtime_root.py"]
 
 
 @pytest.mark.parametrize(("service", "uid"), [("ai", "10001"), ("ledger", "1654")])
@@ -272,7 +358,7 @@ def test_the_image_is_the_assembled_filesystem_and_checks_itself(service, uid):
     commands = [json_run(image[i]) for i in runs]
     (check,) = [command for command in commands if "/mnt/runtime_root.py" in command]
     script = check.index("/mnt/runtime_root.py")
-    assert check[script + 1 :] == ["check", "--uid", uid, "--programs", *programs]
+    assert check[script + 1 :] == ["check", "--uid", uid, "--programs", *programs, "--removed", *REMOVED[service]]
 
 
 @pytest.mark.parametrize("service", ["ai", "ledger"])

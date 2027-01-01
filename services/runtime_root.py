@@ -6,13 +6,14 @@ Whole packages only, each with its own record from dpkg's database. Scanners rea
 from Debian stays visible to them, fixed or not. Standard library only.
 
     runtime_root.py assemble <new directory> --programs <tree>... [--packages <name>...] [--generated <path>...]
-    runtime_root.py check --uid <uid> --programs <tree>...
+    runtime_root.py check --uid <uid> --programs <tree>... [--removed <Python module>...]
 
 `assemble` runs as root in the image's upgraded `runtime` stage. `check` runs in the finished image, as its user.
 """
 
 import argparse
 import importlib
+import importlib.util
 import locale
 import os
 import platform
@@ -45,6 +46,15 @@ NOT_SHIPPED = frozenset(
     ncurses-bin passwd perl perl-base sed sensible-utils sqv sysvinit-utils tar ucf util-linux""".split()
 )
 COMMANDS_NOT_SHIPPED = ("sh", "bash", "apt-get", "dpkg", "perl", "gpg", "gpgv", "pip", "pip3")
+
+# Extension modules of Python's that a Dockerfile may delete before `assemble`, as its service never uses them, and the
+# Debian packages that then have nothing left linking to them.
+OPTIONAL_MODULES = {
+    "_sqlite3": ("libsqlite3-0",),
+    "_curses": ("libncursesw6", "libtinfo6"),
+    "_curses_panel": ("libncursesw6", "libtinfo6"),
+    "readline": ("libreadline8t64", "libtinfo6", "readline-common"),
+}
 
 # Written by install scripts, so in no package's file list.
 GENERATED = ("/etc/passwd", "/etc/group", "/etc/nsswitch.conf", "/etc/ssl/certs")
@@ -323,8 +333,22 @@ def python_problems() -> Iterator[str]:
             yield f"Python can't import {name}: {e}"
 
 
-def check(uid: int, programs: list[str]) -> list[str]:
-    return [*identity_problems(uid), *package_problems(programs), *system_problems(), *python_problems()]
+def removal_problems(removed: Iterable[str]) -> Iterator[str]:
+    if present := [name for name in removed if importlib.util.find_spec(name)]:
+        yield f"Python modules that should have been removed: {present}"
+    unused = {package for name in removed for package in OPTIONAL_MODULES[name]}
+    if left := unused & installed(Path("/")).keys():
+        yield f"packages only removed Python modules needed: {sorted(left)}"
+
+
+def check(uid: int, programs: list[str], removed: list[str]) -> list[str]:
+    return [
+        *identity_problems(uid),
+        *package_problems(programs),
+        *system_problems(),
+        *python_problems(),
+        *removal_problems(removed),
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -336,13 +360,16 @@ def main(argv: list[str] | None = None) -> int:
     assembling.add_argument("--generated", nargs="+", default=[], help="paths no package owns, copied with contents")
     checking = commands.add_parser("check")
     checking.add_argument("--uid", type=int, required=True)
+    checking.add_argument(
+        "--removed", nargs="+", default=[], choices=OPTIONAL_MODULES, help="Python modules the Dockerfile deleted"
+    )
     for command in (assembling, checking):
         command.add_argument("--programs", nargs="+", required=True, help="trees the image has besides Debian's packages")
     args = parser.parse_args(argv)
     if args.command == "assemble":
         print("\n".join(assemble(Path("/"), args.target, args.programs, args.packages, args.generated)))
         return 0
-    problems = check(args.uid, args.programs)
+    problems = check(args.uid, args.programs, args.removed)
     print("\n".join(problems or ["the image has what it needs, and dpkg's records match it"]))
     return 1 if problems else 0
 

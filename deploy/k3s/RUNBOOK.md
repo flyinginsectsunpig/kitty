@@ -82,6 +82,11 @@ what's needed into an empty image (`FROM scratch`), which is the one that ships.
   wheels or .NET link to, and all their dependencies.
 - **What isn't:** apt, dpkg, debconf, Perl, GPG, shells and admin commands (`NOT_SHIPPED` in the script). Where a shipped
   package depends on one of those, the build log lists it under "dependencies left out".
+- **Python modules taken out:** `curses` and `readline` in both images, and SQLite in ai. No service uses them, and they
+  were all that brought in Debian's ncurses, readline and (in ai) SQLite libraries. They're deleted before the packages
+  are chosen, and the build fails if a module or its packages are still there. The ledger keeps SQLite, which Poppler
+  needs through NSS. If ai ever needs `sqlite3` (the MCP SDK's client can store sign-ins in it), drop `_sqlite3` from
+  both the `rm` and `--removed` in its Dockerfile.
 - **Scans still see everything that ships.** Packages are copied whole, with their unedited records from dpkg's database.
   The build fails on a file under `/usr` that no package accounts for, outside Python's and .NET's own folders. Nothing is
   hidden or ignored: an alert only goes away when its package isn't in the image.

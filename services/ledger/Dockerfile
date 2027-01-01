@@ -25,13 +25,17 @@ FROM python:3.13.18-slim-trixie AS runtime
 # runtime: nothing is installed after this. Pillow's ImageMath extension, which the renderer never uses, is taken out:
 # CVE-2026-137940 has no fixed Pillow yet (services/ai/README.md, "Pillow without ImageMath"). ensurepip is pip again, as
 # a bundled wheel. The font cache is made below, in the image that ships.
+# Python's terminal modules go too, before `assemble` below looks at what Python links to: the renderer never uses them,
+# and they alone bring in Debian's ncurses and readline. SQLite's stays: Poppler needs that library anyway, through NSS.
+# No -f: a Python without one of these files fails here, to be looked at.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends poppler-utils fonts-liberation fontconfig \
  && rm -rf /var/lib/apt/lists/* /var/cache/fontconfig/* \
  && printf '%s\n' 'pillow==13.0.0 --hash=sha256:19b66ca0a4d25cc0200b381ce824c7ea090db61427315e73cfb05dbf1b35c369 --hash=sha256:5f56499c1a74d2b862beb0c33b8016f99d095858455df9d21583bbbc1c15b582' > /tmp/renderer.txt \
  && pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/renderer.txt \
  && rm /usr/local/lib/python3.13/site-packages/PIL/_imagingmath.*.so \
- && rm /tmp/renderer.txt && python -m pip uninstall -y pip && rm -rf /usr/local/lib/python3.13/ensurepip
+ && rm /tmp/renderer.txt && python -m pip uninstall -y pip && rm -rf /usr/local/lib/python3.13/ensurepip \
+ && (cd /usr/local/lib/python3.13/lib-dynload && rm _curses.*.so _curses_panel.*.so readline.*.so)
 # The same non-root user as the .NET images (uid 1654), numeric so Kubernetes can check runAsNonRoot. Its home is empty:
 # --create-home would put bash's files in it.
 RUN useradd --uid 1654 --user-group --no-create-home --shell /usr/sbin/nologin app \
@@ -40,8 +44,8 @@ COPY --from=dotnet /usr/share/dotnet /usr/share/dotnet
 WORKDIR /app
 COPY --from=build /app .
 # Only the Debian packages Poppler, Python and .NET need, whole and with their dpkg records (deploy/k3s/RUNBOOK.md, "What
-# the ai and ledger images ship").
-RUN --mount=type=bind,source=services,target=/mnt \
+# the ai and ledger images ship"). Only the script is mounted: services/ can hold local files and secrets.
+RUN --mount=type=bind,source=services/runtime_root.py,target=/mnt/runtime_root.py \
     python3 -B /mnt/runtime_root.py assemble /runtime-root --programs /usr/local /usr/share/dotnet /app \
     --packages poppler-utils fonts-liberation fontconfig --generated /etc/fonts /var/cache/fontconfig /home/app
 
@@ -58,8 +62,9 @@ WORKDIR /app
 USER 1654
 RUN ["fc-cache", "-f"]
 # Smoke, as the ledger's user: the filesystem itself (TLS, DNS, time zones, /tmp, Python's modules, dpkg's records).
-RUN --mount=type=bind,source=services,target=/mnt \
-    ["python3", "-I", "-B", "/mnt/runtime_root.py", "check", "--uid", "1654", "--programs", "/usr/local", "/usr/share/dotnet", "/app"]
+RUN --mount=type=bind,source=services/runtime_root.py,target=/mnt/runtime_root.py \
+    ["python3", "-I", "-B", "/mnt/runtime_root.py", "check", "--uid", "1654", "--programs", "/usr/local", "/usr/share/dotnet", "/app", \
+    "--removed", "_curses", "_curses_panel", "readline"]
 # Then the renderer as the ledger runs it (an environment with only PATH, -I -B): without ImageMath, a JPEG, a PNG, a WebP
 # and a PDF come back rebuilt, so does a PDF whose Helvetica has to come from the image's fonts, and anything else is
 # refused (exit 2). A build without a working renderer fails here, not on someone's upload. .NET only lists its runtimes:
