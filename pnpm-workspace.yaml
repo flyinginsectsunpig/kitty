@@ -4,13 +4,24 @@ packages:
   - "e2e" # Playwright journeys (phase 5d)
 overrides:
   # Jest's coverage (babel-plugin-istanbul) asks for test-exclude 7, which pulls in glob 10 (GHSA-3g3m-2fjr-6pw4).
-  # test-exclude 8 has the same API on glob 13, which has the fix; Dependabot can't move a transitive dependency.
+  # test-exclude 8 has the same API on a newer glob; Dependabot can't move a transitive dependency.
   "test-exclude": "^8.0.0"
+  # Patched releases for open Dependabot alerts (docs/dependency-alerts.md). ws and js-yaml stay on the major version each
+  # caller asks for. glob 13 has no fix of its own, so Jest and test-exclude get 15, which can still be required.
+  "ws@7": "^7.5.16"
+  "ws@8": "^8.23.4"
+  "js-yaml@3": "^3.15.3"
+  "js-yaml@4": "^4.3.3"
+  "glob": "^15.0.14"
   # The patched releases of what css-select 5 (react-native-svg) and jsdom 26 (jest-environment-jsdom) ask for as
   # domutils 3 and parse5 7. Both are a major version up and ES modules only, which their CommonJS callers can require
   # on Node 24. Pinned exactly, because each new version needs that checked again.
   "domutils": "4.1.0"
   "parse5": "8.1.1"
+  # Patched releases for the five pnpm audit findings (docs/dependency-alerts.md). Only the affected majors move:
+  # @redocly/openapi-core keeps minimatch 5. css-what is two majors past what css-select 5 asks for, so it's pinned too.
+  "minimatch@10": "^11.0.8"
+  "css-what@6": "8.1.0"
 allowBuilds:
   # Optional file watcher for jest; it ships prebuilt binaries, so its install script is not needed.
   "@parcel/watcher": false

@@ -1,8 +1,7 @@
 const { transformIgnorePatterns } = require("jest-expo/jest-preset");
 
-// css-select 5 (react-native-svg) requires domutils, which pnpm-workspace.yaml pins to 4. That's ES modules only, and
-// so is everything it imports, so Babel has to transform them all.
-const esmOnly = ["domutils", "dom-serializer", "domhandler", "domelementtype", "entities"];
+// css-select 5 loads ES modules from the domutils 4 and css-what 8 overrides. Babel must transform both trees.
+const esmOnly = ["css-what", "domutils", "dom-serializer", "domhandler", "domelementtype", "entities"];
 
 /** @type {import('jest').Config} */
 module.exports = {
